@@ -1,0 +1,14 @@
+node_modules/
+dist/
+data/
+*.sqlite*
+.env*
+*.log
+.playwright/
+tmp/
+*.tsbuildinfo
+/private-notes/
+/AGENTS.md
+/release/
+.wrangler/
+.dev.vars*

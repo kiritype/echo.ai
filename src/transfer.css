@@ -1,0 +1,64 @@
+.work-transfer {
+  overflow-wrap: anywhere;
+  line-height: 1.55;
+  word-break: keep-all;
+}
+.transfer-pickers,
+.transfer-formats {
+  display: grid;
+  gap: 10px;
+}
+.transfer-pickers {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.transfer-pickers button,
+.transfer-formats label {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 13px;
+  cursor: pointer;
+  padding: 15px;
+}
+.transfer-pickers button {
+  flex-direction: column;
+  white-space: normal;
+  gap: 5px;
+  padding: 18px 6px;
+}
+.transfer-pickers svg {
+  color: var(--accent);
+  margin-bottom: 5px;
+}
+.transfer-formats label {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+.transfer-formats input {
+  margin: 4px 0 0;
+}
+.transfer-formats small {
+  display: block;
+  margin-top: 4px;
+}
+.work-transfer .chosen {
+  background: var(--tint);
+  border-color: var(--accent);
+}
+.transfer-pickers button:hover:not(:disabled),
+.transfer-formats label:hover {
+  border-color: var(--accent);
+}
+.transfer-selection {
+  font-size: 13px;
+  background: var(--soft);
+  padding: 10px 12px;
+  border-radius: 10px;
+}
+.transfer-selection svg {
+  color: var(--accent);
+}
+.transfer-selection small {
+  margin-left: auto;
+  white-space: nowrap;
+}

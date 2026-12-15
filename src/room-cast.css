@@ -1,0 +1,188 @@
+.room-cast {
+  min-width: 0;
+}
+.story-rail .room-cast {
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 14px;
+}
+.dialog-content .room-cast .rail-title {
+  margin-top: 0;
+}
+.cast-total {
+  color: var(--accent);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.cast-lookup {
+  display: flex;
+  align-items: center;
+  position: relative;
+  margin: 0 0 10px;
+}
+.cast-lookup svg {
+  position: absolute;
+  left: 11px;
+  color: var(--muted);
+}
+.room-cast .cast-lookup input[type='search'] {
+  padding: 7px 10px 7px 32px;
+  background: var(--bg);
+  font-size: 13px;
+}
+.cast-section + .cast-section {
+  margin-top: 10px;
+}
+.cast-group-head,
+.cast-line {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+.cast-group-head {
+  border-radius: 9px;
+  background: var(--bg);
+  padding: 2px 5px 2px 2px;
+  margin-bottom: 4px;
+}
+.cast-fold,
+.cast-bulk {
+  font-size: 12px;
+  min-height: 32px;
+  gap: 5px;
+  padding: 0 6px;
+  border-radius: 7px;
+}
+.cast-fold {
+  flex: 1;
+  min-width: 0;
+  justify-content: flex-start;
+  color: var(--text);
+}
+.cast-fold b,
+.cast-member-name {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.cast-fold small {
+  color: var(--muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.cast-fold:disabled {
+  opacity: 1;
+}
+.cast-fold:disabled svg {
+  visibility: hidden;
+}
+.cast-bulk {
+  color: var(--accent);
+  font-weight: 620;
+  flex: none;
+}
+.cast-bulk:enabled:hover {
+  background: var(--tint);
+}
+.cast-line {
+  border-radius: 10px;
+}
+.cast-line:hover,
+.cast-fold:enabled:hover {
+  background: var(--soft);
+}
+.cast-line .cast-toggle {
+  flex: 1;
+  min-width: 0;
+  min-height: 46px;
+  padding: 5px 6px;
+  justify-content: flex-start;
+  gap: 9px;
+  font-weight: 600;
+  font-size: 14px;
+  border-radius: 10px;
+}
+.cast-toggle .portrait {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  flex: none;
+}
+.cast-toggle .portrait.placeholder {
+  background: var(--tint);
+  color: var(--accent);
+  font-size: 14px;
+}
+.cast-toggle[aria-pressed='false'] .portrait {
+  opacity: 0.38;
+  filter: grayscale(1);
+}
+.cast-toggle[aria-pressed='false'] .cast-member-name {
+  color: var(--muted);
+  font-weight: 480;
+  opacity: 0.75;
+}
+.cast-line .cast-toggle:disabled {
+  opacity: 1;
+  cursor: wait;
+}
+.cast-switch {
+  border-radius: 20px;
+  display: flex;
+  align-items: center;
+  flex: none;
+  width: 28px;
+  height: 16px;
+  padding: 3px;
+  margin-left: auto;
+  background: var(--thumb);
+  transition: background 0.15s;
+}
+.cast-switch:before {
+  content: '';
+  width: 10px;
+  height: 10px;
+  background: #fff;
+  border-radius: 50%;
+  transition: transform 0.15s;
+}
+.cast-toggle[aria-pressed='true'] .cast-switch {
+  background: var(--action);
+}
+.cast-toggle[aria-pressed='true'] .cast-switch:before {
+  transform: translateX(12px);
+}
+.cast-line .cast-about.icon {
+  width: 30px;
+  height: 34px;
+}
+.cast-fold[aria-expanded='true'] svg,
+.cast-about[aria-expanded='true'] svg {
+  transform: rotate(90deg);
+}
+.cast-bio {
+  padding: 7px 10px 9px;
+  font-size: 12px;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+  color: var(--muted);
+}
+.cast-bio p {
+  white-space: pre-wrap;
+  margin: 5px 0 0;
+  line-height: 1.6;
+  font-size: 13px;
+}
+.cast-hint {
+  display: block;
+  margin: 7px 5px 0;
+  font-size: 12px;
+  line-height: 1.55;
+  word-break: keep-all;
+}
+@media (prefers-reduced-motion: reduce) {
+  .cast-switch,
+  .cast-switch:before {
+    transition: none;
+  }
+}

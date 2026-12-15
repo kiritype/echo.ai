@@ -1,0 +1,407 @@
+import assert from 'node:assert/strict'
+import { randomBytes, randomUUID } from 'node:crypto'
+import { once } from 'node:events'
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { createServer } from 'node:http'
+import { tmpdir } from 'node:os'
+import { dirname, join, resolve } from 'node:path'
+import { buffer } from 'node:stream/consumers'
+import test, { type TestContext } from 'node:test'
+import sharp from 'sharp'
+import yauzl from 'yauzl'
+import yazl from 'yazl'
+import { createApp } from '../server/app.ts'
+import { seeds } from '../server/seeds.ts'
+import type { Bot } from '../shared.ts'
+import { widgetKey } from '../widgetKey.ts'
+
+const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
+const privateMarker = 'local-only-' + randomUUID()
+
+async function instance(t: TestContext) {
+  const root = resolve(tmpdir())
+  const dir = await mkdtemp(join(root, 'echo-transfer-'))
+  const { app, db } = createApp(dir)
+  const server = createServer(app)
+  t.after(async () => {
+    await server[Symbol.asyncDispose]()
+    db.db.close()
+    assert.equal(dirname(dir), root)
+    await rm(dir, { recursive: true, maxRetries: 3 })
+  })
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  const address = server.address()
+  assert.ok(address && typeof address !== 'string')
+  const origin = 'http://127.0.0.1:' + address.port
+  function request(
+    path: string,
+    data?: unknown,
+    mime = Buffer.isBuffer(data) ? 'application/zip' : 'application/json',
+  ) {
+    return fetch(origin + '/api/' + path, {
+      redirect: 'error',
+      method: data === undefined ? 'GET' : 'POST',
+      headers: { Origin: origin, 'Content-Type': mime },
+      body: Buffer.isBuffer(data) ? new Uint8Array(data) : JSON.stringify(data),
+    })
+  }
+  async function api(path: string, data?: unknown) {
+    const res = await request(path, data)
+    const result = await res.json()
+    assert.ok(res.ok, path + ' · ' + result.error)
+    return result
+  }
+  async function download(bot: Bot, format: 'echo' | 'atelier') {
+    const path = 'bots/' + bot.id + '/export'
+    assert.deepEqual(await api(path + '-check', { format }), { ok: true })
+    const res = await request(path + '?format=' + format)
+    assert.equal(res.status, 200)
+    assert.match(res.headers.get('content-type') ?? '', /^application\/zip/)
+    assert.match(res.headers.get('content-disposition') ?? '', /^attachment;.*\.zip/i)
+    return Buffer.from(await res.arrayBuffer())
+  }
+  async function imported(path: string, data: unknown) {
+    const { id } = await api('works/' + path, data)
+    assert.match(id, uuid)
+    return db.bot(id)
+  }
+  return { dir, db, request, api, download, imported }
+}
+
+async function unpack(bytes: Buffer) {
+  const zip = await yauzl.fromBufferPromise(bytes)
+  const entries = new Map<string, Buffer>()
+  try {
+    for await (const entry of zip.eachEntry()) {
+      if (entry.fileName.endsWith('/')) continue
+      assert.ok(!entries.has(entry.fileName), 'Duplicate entry ' + entry.fileName)
+      const data = await buffer(await zip.openReadStreamPromise(entry))
+      assert.ok(!data.includes(privateMarker), 'Private data in ' + entry.fileName)
+      entries.set(entry.fileName, data)
+    }
+  } finally {
+    zip.close()
+  }
+  return entries
+}
+
+function pack(manifest: unknown, files: [string, Buffer][]) {
+  const zip = new yazl.ZipFile()
+  const bytes = buffer(zip.outputStream)
+  zip.addBuffer(Buffer.from(JSON.stringify(manifest)), 'work.json', {
+    compress: false,
+  })
+  for (const [path, data] of files) zip.addBuffer(data, path)
+  zip.end()
+  return bytes
+}
+
+function story(cover: string, portrait: string): Bot {
+  const [lead, guest] = seeds[0].characters
+  return {
+    ...seeds[0],
+    id: randomUUID(),
+    cover,
+    prompt: '잊힌 목소리를 기록한다.',
+    greeting: '첫 방송을 시작합니다.',
+    openings: [{ id: 'roof', title: '옥상', content: '지붕에 빗방울이 떨어진다.' }],
+    characters: [
+      { ...lead, avatar: cover, group: '방송국' },
+      {
+        ...guest,
+        avatar: portrait,
+        always: false,
+        keywords: ['잡음'],
+        scanTurns: 4,
+        includeOpening: false,
+      },
+    ],
+    initialRelations: [
+      {
+        fromId: lead.id,
+        toId: guest.id,
+        label: '경쟁자',
+        detail: '같은 방송 시간을 원한다.',
+      },
+    ],
+    images: [
+      { id: 'dawn', name: '새벽', url: cover, description: '아침 방송' },
+      { id: 'guest', name: '손님', url: portrait, characterId: guest.id },
+    ],
+  }
+}
+
+test('imported room defaults and widget selection are preserved without overriding a branch', async (t) => {
+  const target = await instance(t)
+  const base = { ...story('', ''), images: [] }
+  const stateWidget = { name: base.components[0].name, keywordProps: ['line'] }
+  const roomDefaults = {
+    loreBudget: 7500,
+    summaryGuide: '변경된 역만 기록한다.',
+  }
+  const bot = { ...base, stateWidget, roomDefaults, loreIncludeOpening: false, preferLongerNames: true }
+  const zip = (bot: Bot) => pack({ format: 'echo.ai/work', version: 1, bot }, [])
+  const imported = await target.imported('import', await zip(bot))
+  assert.deepEqual(imported, { ...bot, id: imported.id })
+  const room = target.db.start(imported)
+  assert.equal(room.prefs.loreBudget, 7500)
+  assert.equal(room.prefs.summaryGuide, roomDefaults.summaryGuide)
+  const changed = { ...imported, roomDefaults: undefined }
+  target.db.saveBot(changed)
+  const fresh = target.db.start(changed)
+  assert.equal(fresh.prefs.loreBudget, 4000)
+  assert.equal(fresh.prefs.summaryGuide, '')
+  assert.deepEqual(target.db.create(changed, room, room.count).prefs, room.prefs)
+  const invalid = { ...bot, components: [] }
+  assert.equal((await target.request('works/import', await zip(invalid))).status, 400)
+  const oversized = {
+    ...bot,
+    roomDefaults: { ...roomDefaults, loreBudget: 32001 },
+  }
+  assert.equal((await target.request('works/import', await zip(oversized))).status, 400)
+})
+
+test('long titles keep emoji intact when naming the download and its imported copy', async (t) => {
+  const app = await instance(t)
+  const prefix = '가'.repeat(69) + '🧡' + '나'.repeat(23)
+  const bot = { ...story('', ''), images: [], title: prefix + '🌙제목' }
+  app.db.saveBot(bot)
+  const data = await app.download(bot, 'echo')
+  const copy = await app.imported('import', data)
+  assert.equal(copy.title, prefix + ' (사본)')
+  assert.equal(app.db.bot(bot.id).title, bot.title)
+})
+
+test('Echo ZIP moves only the current work and its original images, including shared and built-in assets', async (t) => {
+  const source = await instance(t)
+  const target = await instance(t)
+  const defaults = target.db.library().settings
+  // A lossless noise fixture keeps the ZIP above the ordinary 6 MiB JSON body limit.
+  const side = 1536
+  const pixels = randomBytes(side * side * 3)
+  const original = await sharp(pixels, {
+    raw: { width: side, height: side, channels: 3 },
+  })
+    .webp({ lossless: true, effort: 0 })
+    .toBuffer()
+  const upload = 'uploads/' + randomUUID() + '.webp'
+  const art = 'art/zero.webp'
+  const builtIn = await readFile(new URL('../public/' + art, import.meta.url))
+  await writeFile(join(source.dir, upload), original)
+  await writeFile(join(source.dir, 'uploads', 'unused.webp'), privateMarker)
+  const bot = story('/' + upload, '/' + art)
+  const { db } = source
+  db.saveBot({ ...bot, prompt: privateMarker })
+  db.saveBot(bot)
+  db.favorite(bot.id)
+  db.saveSettings({
+    ...db.settings,
+    persona: privateMarker,
+    chat: { ...db.settings.chat, apiKey: privateMarker },
+  })
+  const room = db.start(bot)
+  db.replaceAfter(room.id, room.count, [{ role: 'user', content: privateMarker }])
+  db.savePrefs(room, room.title, { ...room.prefs, note: privateMarker })
+  db.saveMemory(
+    room,
+    {
+      processed: 0,
+      memory: {
+        summary: privateMarker,
+        facts: [
+          {
+            id: randomUUID(),
+            content: privateMarker,
+            keywords: [],
+            pinned: true,
+          },
+        ],
+        relations: [{ ...room.memory.relations[0], label: privateMarker }],
+      },
+    },
+    '직접 편집',
+  )
+  const key = await widgetKey(bot.id, bot.components[0])
+  await mkdir(join(source.dir, 'widgets'), { recursive: true })
+  await writeFile(join(source.dir, 'widgets', key + '.js'), privateMarker)
+
+  const zip = await source.download(bot, 'echo')
+  assert.ok(zip.length > 6 * 1024 * 1024)
+  const entries = await unpack(zip)
+  assert.deepEqual(new Set(entries.keys()), new Set(['work.json', upload, art]))
+  assert.deepEqual(JSON.parse(entries.get('work.json')!.toString()), {
+    format: 'echo.ai/work',
+    version: 1,
+    bot,
+  })
+  assert.ok(entries.get(upload)?.equals(original))
+  assert.ok(entries.get(art)?.equals(builtIn))
+
+  const copy = await target.imported('import', zip)
+  assert.notEqual(copy.id, bot.id)
+  const portrait = copy.characters[1].avatar
+  assert.notEqual(copy.cover, bot.cover)
+  assert.notEqual(copy.cover, portrait)
+  for (const url of [copy.cover, portrait]) assert.match(url, /^\/uploads\/[a-f0-9-]{36}\.webp$/)
+  assert.deepEqual(copy, { ...story(copy.cover, portrait), id: copy.id })
+  assert.equal((await readdir(join(target.dir, 'uploads'))).length, 2)
+  assert.ok((await readFile(join(target.dir, copy.cover))).equals(original))
+  assert.ok((await readFile(join(target.dir, portrait))).equals(builtIn))
+  const library = target.db.library()
+  assert.deepEqual(library.settings, defaults)
+  assert.deepEqual(library.rooms, [])
+  assert.equal(library.bots[0].favorite, false)
+  const history = await target.api('bots/' + copy.id + '/history')
+  assert.equal(history.length, 1)
+  assert.deepEqual(history[0].value, copy)
+  const copyKey = await widgetKey(copy.id, copy.components[0])
+  assert.deepEqual(await target.api('widgets/' + copyKey), { script: null })
+
+  const duplicate = await source.imported('import', zip)
+  assert.notEqual(duplicate.id, bot.id)
+  assert.notEqual(duplicate.title, bot.title)
+  assert.notEqual(duplicate.cover, bot.cover)
+  const duplicateKey = await widgetKey(duplicate.id, duplicate.components[0])
+  assert.deepEqual(await source.api('widgets/' + duplicateKey), {
+    script: null,
+  })
+  assert.equal(db.library().bots.length, 2)
+  assert.deepEqual(db.bot(bot.id), bot)
+  assert.equal(db.history('bot:' + bot.id).length, 2)
+  assert.equal(db.room(room.id).memory.summary, privateMarker)
+  assert.ok((await readFile(join(source.dir, upload))).equals(original))
+})
+
+test('invalid archives leave no new uploads or works, including an error after a valid image', async (t) => {
+  const { db, dir, request } = await instance(t)
+  const a = 'uploads/' + randomUUID() + '.webp'
+  const b = 'uploads/' + randomUUID() + '.webp'
+  const bot = story('/' + a, '/' + b)
+  const manifest = { format: 'echo.ai/work', version: 1, bot }
+  const image = await sharp({
+    create: { width: 2, height: 3, channels: 3, background: '#123456' },
+  })
+    .webp()
+    .toBuffer()
+  // A missing ZIP entry must not silently use a pre-existing file at the same local URL.
+  await writeFile(join(dir, b), image)
+  const prior = await readdir(join(dir, 'uploads'))
+  const files: [string, Buffer][] = [
+    [a, image],
+    [b, image],
+  ]
+  // Keep a valid UUID and JSON after changing the payload, leaving the ZIP checksum stale.
+  const tampered = await pack(manifest, files)
+  const offset = tampered.indexOf(bot.id)
+  assert.notEqual(offset, -1)
+  tampered[offset] = bot.id[0] === 'a' ? 98 : 97
+  for (const invalid of [
+    Buffer.from('not a ZIP'),
+    tampered,
+    await pack({ ...manifest, version: 999 }, files),
+    await pack({ ...manifest, bot: { ...bot, cover: '/uploads/../other.webp' } }, files),
+    await pack(manifest, [...files, [a, image]]),
+    await pack(manifest, [...files, ['widgets/extra.js', Buffer.from(privateMarker)]]),
+    await pack(manifest, [[a, image]]),
+    await pack(manifest, [
+      [a, image],
+      [b, Buffer.from('not WebP')],
+    ]),
+  ]) {
+    const res = await request('works/import', invalid)
+    assert.equal(res.status, 400)
+    assert.ok((await res.json()).error)
+    assert.deepEqual(db.library().bots, [])
+    assert.deepEqual(await readdir(join(dir, 'uploads')), prior)
+    assert.ok(!(await readdir(dir)).some((name) => name.startsWith('.work-')))
+    assert.ok((await readFile(join(dir, b))).equals(image))
+  }
+  const wrongType = await request('works/import', await pack(manifest, files), 'text/plain')
+  assert.ok([400, 415].includes(wrongType.status))
+  assert.deepEqual(db.library().bots, [])
+  assert.deepEqual(await readdir(join(dir, 'uploads')), prior)
+})
+
+test('export checks report missing local assets before a download starts', async (t) => {
+  const { db, request } = await instance(t)
+  const bot = story('/uploads/' + randomUUID() + '.webp', '/art/zero.webp')
+  db.saveBot(bot)
+  const check = await request('bots/' + bot.id + '/export-check', {
+    format: 'echo',
+  })
+  assert.equal(check.status, 400)
+  assert.ok((await check.json()).error)
+  assert.deepEqual(db.bot(bot.id), bot)
+})
+
+test('AtelierX ZIP and a selected folder restore the same active manuscript, with no artwork or approvals', async (t) => {
+  const source = await instance(t)
+  const target = await instance(t)
+  const bot = story('/art/frequency.webp', '/art/zero.webp')
+  bot.characters[0].enabled = false
+  bot.characters[0].description = privateMarker
+  bot.lore.push({
+    ...bot.lore[0],
+    id: 'off',
+    title: '생략',
+    enabled: false,
+    content: privateMarker,
+  })
+  source.db.saveBot(bot)
+  const archive = await source.download(bot, 'atelier')
+  const entries = await unpack(archive)
+  assert.ok(entries.has('_keywords.md'))
+  assert.ok(entries.has('메인.md'))
+  assert.ok([...entries.keys()].every((path) => /\.(md|jsx)$/.test(path)))
+  const title = '새 라디오'
+  const fromZip = await target.imported('import?title=' + encodeURIComponent(title), archive)
+  const files = Array.from(entries, ([name, data]) => ({
+    path: '원고 폴더/' + name,
+    text: data.toString(),
+  }))
+  const fromFolder = await target.imported('manuscript', {
+    title: '폴더 원고',
+    files,
+  })
+  assert.equal(fromZip.title, title)
+  assert.equal(fromFolder.title, '폴더 원고')
+  assert.equal(new Set([fromZip.id, fromFolder.id, bot.id]).size, 3)
+  for (const copy of [fromZip, fromFolder]) {
+    assert.equal(copy.prompt, bot.prompt)
+    assert.equal(copy.greeting, bot.greeting)
+    assert.equal(copy.openings?.[0].content, bot.openings?.[0].content)
+    assert.equal(copy.openings?.[0].title, bot.openings?.[0].title)
+    const guest = bot.characters[1]
+    assert.equal(copy.characters.length, 1)
+    assert.equal(copy.characters[0].name, guest.name)
+    assert.equal(copy.characters[0].description, guest.description)
+    assert.equal(copy.characters[0].always, false)
+    assert.deepEqual(copy.characters[0].keywords, guest.keywords)
+    assert.equal(copy.characters[0].avatar, '')
+    assert.deepEqual(copy.lore, [bot.lore[0]])
+    assert.equal(copy.components[0].name, bot.components[0].name)
+    assert.equal(copy.components[0].code, bot.components[0].code)
+    assert.equal(copy.cover, '')
+    assert.deepEqual(copy.images, [])
+    assert.deepEqual(copy.tags, [])
+    assert.equal(copy.initialRelations?.length ?? 0, 0)
+    const key = await widgetKey(copy.id, copy.components[0])
+    assert.deepEqual(await target.api('widgets/' + key), { script: null })
+  }
+  assert.deepEqual(await readdir(join(target.dir, 'uploads')), [])
+
+  for (const bad of [
+    files.filter(({ path }) => !path.endsWith('_keywords.md')),
+    [...files, files[0]],
+    [...files, { path: '../메인.md', text: '오류' }],
+  ]) {
+    const res = await target.request('works/manuscript', {
+      title: '원고 오류',
+      files: bad,
+    })
+    assert.equal(res.status, 400)
+    assert.ok((await res.json()).error)
+  }
+  assert.equal(target.db.library().bots.length, 2)
+})
