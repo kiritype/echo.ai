@@ -1,6 +1,16 @@
 import type { Bot } from '../shared.ts'
+
+// All local requests use the launcher's HttpOnly session cookie, including
+// uploads and streaming responses that do not pass through request().
+export async function localFetch(url: string, options?: RequestInit) {
+  const response = await fetch(url, options)
+  if (response.status === 401 || response.status === 423)
+    window.dispatchEvent(new Event('echo-session-check'))
+  return response
+}
+
 export async function request<T>(path: string, body?: unknown): Promise<T> {
-  const response = await fetch(
+  const response = await localFetch(
     '/api/' + path,
     body === undefined
       ? {}

@@ -12,7 +12,8 @@ import {
 } from 'lucide-react'
 import { keyMask, providers, type ModelConnection, type ModelOption, type Provider } from '../shared.ts'
 import { activeModel, runsLocally, type ConnectedSettings } from '../modelRoutes.ts'
-import { request, errorText } from './api.ts'
+import { localFetch, request, errorText } from './api.ts'
+import { useSecurity } from './Security.tsx'
 import { keyRequired } from '../modelChoices.ts'
 import { vertexUrl, vertexTarget } from '../vertexTarget.ts'
 import { ProviderMark } from './ProviderMark.tsx'
@@ -40,7 +41,7 @@ export function useCatalogs() {
     pending.current.set(id, controller)
     put({ loading: true, options: [] })
     try {
-      const response = await fetch('/api/models', {
+      const response = await localFetch('/api/models', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         signal: controller.signal,
@@ -89,7 +90,10 @@ export function InspectButton({ item, registry }: { item: ModelConnection; regis
 }
 
 function OpenRouterApproval({ id, accept }: { id: string; accept: (receipt: string) => void }) {
+  const { status } = useSecurity()
   const [pending, setPending] = useState<{ url: string; receipt: string }>()
+  const [limit, setLimit] = useState('')
+  const [expiration, setExpiration] = useState('')
   const [error, setError] = useState('')
   const [starting, setStarting] = useState(false)
   const acceptLatest = useRef(accept)
@@ -129,6 +133,11 @@ function OpenRouterApproval({ id, accept }: { id: string; accept: (receipt: stri
     }
   }, [pending])
   async function start() {
+    const amount = limit.trim()
+    if (amount && (!/^\d{1,6}(\.\d{1,2})?$/.test(amount) || Number(amount) <= 0)) {
+      setError('사용 한도는 0.01부터 999999.99까지 소수점 두 자리 이내로 입력하세요.')
+      return
+    }
     setError('')
     setStarting(true)
     const tab = window.open('about:blank', '_blank')
@@ -136,6 +145,8 @@ function OpenRouterApproval({ id, accept }: { id: string; accept: (receipt: stri
     try {
       const response = await request<{ url: string; receipt: string }>('openrouter/authorize', {
         connectionId: id,
+        ...(amount && { limit: Number(amount) }),
+        ...(expiration && { expiration }),
       })
       if (new URL(response.url).origin !== 'https://openrouter.ai') throw Error('승인 주소를 확인하세요.')
       setPending(response)
@@ -149,6 +160,52 @@ function OpenRouterApproval({ id, accept }: { id: string; accept: (receipt: stri
   }
   return (
     <div className="ai-approval">
+      <details className="secure-limits">
+        <summary>승인 한도 및 만료일 (선택)</summary>
+        <div className="fields">
+          <label className="field">
+            사용 한도 (USD)
+            <input
+              type="text"
+              inputMode="decimal"
+              autoComplete="off"
+              maxLength={9}
+              value={limit}
+              placeholder="예) 5.00"
+              disabled={starting || !!pending}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') e.preventDefault()
+              }}
+              onChange={(e) => {
+                setLimit(e.target.value)
+                setError('')
+              }}
+            />
+          </label>
+          <label className="field">
+            키 만료
+            <select
+              value={expiration}
+              disabled={starting || !!pending}
+              onChange={(e) => setExpiration(e.target.value)}
+            >
+              <option value="">기본값 사용</option>
+              <option value="1-hour">1시간 후</option>
+              <option value="1-day">1일 후</option>
+              <option value="7-days">7일 후</option>
+              <option value="30-days">30일 후</option>
+              <option value="90-days">90일 후</option>
+              <option value="180-days">180일 후</option>
+              <option value="1-year">1년 후</option>
+              <option value="never">만료 없음</option>
+            </select>
+          </label>
+        </div>
+        <small>
+          새로 승인할 키에만 적용됩니다. 비워 두면 한도와 만료일이 없을 수 있습니다. OpenRouter 승인 화면에서
+          최종 값을 확인하세요.
+        </small>
+      </details>
       <div className="ai-line">
         {pending ? (
           <>
@@ -161,7 +218,7 @@ function OpenRouterApproval({ id, accept }: { id: string; accept: (receipt: stri
             <span role="status">승인 대기 중</span>
           </>
         ) : (
-          <button type="button" disabled={starting} className="secondary" onClick={start}>
+          <button type="button" disabled={starting || status.demo} className="secondary" onClick={start}>
             <ExternalLink size={14} />
             브라우저로 승인
           </button>
@@ -240,11 +297,17 @@ type Props = {
 
 export function Connections({ draft, active, open, add, update, remove, registry, defaults }: Props) {
   const [provider, choose] = useState<Provider>('custom')
+  const { status: security } = useSecurity()
+  const keyHint = security.rememberKeys
+    ? security.mode === 'windows'
+      ? '이 PC의 Windows 계정으로 API 키를 암호화해 저장합니다.'
+      : 'Echo 비밀번호로 보호되는 저장소에 API 키를 암호화해 저장합니다.'
+    : 'API 키는 서버 메모리에만 보관하며 서버를 종료하면 사라집니다.'
   return (
     <>
       <p className="hint">
         하나의 연결을 여러 역할에 배정할 수 있습니다. 목록 조회는 해당 서버에 인증 정보만 전달하고 대화 내용은
-        보내지 않습니다.
+        보내지 않습니다. {keyHint}
       </p>
       <div className="pick-presets">
         {(['lmstudio', 'strata', 'openrouter', 'vertex'] as const).map((p) => {
@@ -464,7 +527,7 @@ export function Connections({ draft, active, open, add, update, remove, registry
         })}
       </section>
       <p className="hint">
-        API 키는 이 서버의 메모리에만 보관하며 종료하면 사라집니다. 배정한 연결은 다른 연결로 바꾸고 진행 중인
+        키 보관 방식은 보안 및 개인정보에서 바꿀 수 있습니다. 배정한 연결은 다른 연결로 바꾸고 진행 중인
         작업이 끝난 뒤 삭제하세요.
       </p>
     </>

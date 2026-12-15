@@ -1,0 +1,56 @@
+.work-assets.row {
+  gap: 8px 12px;
+  flex-wrap: wrap;
+}
+.work-assets .secondary,
+.work-assets-check {
+  font-size: 13px;
+  min-height: 34px;
+  padding: 4px 10px;
+}
+.work-assets-check {
+  color: var(--muted);
+  flex-wrap: wrap;
+  justify-content: flex-start;
+}
+.work-assets-check b {
+  color: var(--accent);
+}
+.work-assets-check span {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.work-assets-check:hover {
+  color: var(--accent);
+}
+.work-assets-list {
+  max-height: min(42dvh, 380px);
+  overflow-y: auto;
+}
+.work-assets-list .row {
+  border-top: 1px solid var(--line);
+  min-height: 56px;
+  padding: 4px 0;
+}
+.work-assets-list img {
+  width: 44px;
+  height: 44px;
+  border-radius: 8px;
+  object-fit: contain;
+  background: var(--soft);
+}
+.work-assets-list span {
+  flex: 1;
+}
+.work-assets-list span,
+.work-assets-missing {
+  overflow-wrap: anywhere;
+}
+.work-assets-list small {
+  color: var(--accent);
+}
+.work-assets-missing div {
+  white-space: pre-wrap;
+  max-height: 18dvh;
+  overflow: auto;
+}

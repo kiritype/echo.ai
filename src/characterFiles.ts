@@ -1,6 +1,6 @@
 import { characterNameKey, type Character } from '../shared.ts'
 
-type PortableCharacter = Required<Omit<Character, 'id' | 'avatar' | 'group'>> & Pick<Character, 'group'>
+type PortableCharacter = Omit<Character, 'id' | 'avatar' | 'actorSource' | 'assets'>
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -37,6 +37,17 @@ function portableList(input: unknown, existing: Character[]): PortableCharacter[
     if (typeof description !== 'string' || description.length > 100000) {
       throw new Error(prefix + '설명(description)은 100,000자 이내의 문자열이어야 합니다.')
     }
+    const portable: Partial<PortableCharacter> = {}
+    if (entry.portable === true) {
+      const { role = '', expressionMode = 'auto' } = entry
+      if (typeof role !== 'string' || role.length > 3000) {
+        throw new Error(prefix + '배역은 3,000자 이내의 문자열이어야 합니다.')
+      }
+      if (expressionMode !== 'auto' && expressionMode !== 'off') {
+        throw new Error(prefix + '표정 이미지 설정을 확인하세요.')
+      }
+      Object.assign(portable, { portable: true, role, expressionMode })
+    }
     if (typeof enabled !== 'boolean' || typeof always !== 'boolean' || typeof includeOpening !== 'boolean') {
       throw new Error(prefix + 'enabled, always, includeOpening에는 true 또는 false를 사용하세요.')
     }
@@ -51,6 +62,7 @@ function portableList(input: unknown, existing: Character[]): PortableCharacter[
       return word.trim()
     })
     return {
+      ...portable,
       name: name.trim(),
       ...(group?.trim() ? { group: group.trim() } : {}),
       description,

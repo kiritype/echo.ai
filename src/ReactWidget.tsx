@@ -1,12 +1,15 @@
 import { createContext, useContext, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { Bot } from '../shared.ts'
 import { widgetKey } from '../widgetKey.ts'
-import { request } from './api.ts'
+import { localFetch, request } from './api.ts'
 import type { DisplayValue } from './component.ts'
 
 export const WidgetChat = createContext<{ user: string; send: (text: string) => void } | null>(null)
 
 const scripts = new Map<string, Promise<string | null>>()
+export function clearWidgetCache() {
+  scripts.clear()
+}
 export async function preparedScript(id: string, component: Bot['components'][number]) {
   const key = await widgetKey(id, component)
   let script = scripts.get(key)
@@ -51,7 +54,7 @@ async function readImage(images: Bot['images'], source: unknown) {
   if (!name) return
   const url = images.find((i) => i.name === name)?.url
   if (!url || !/^\/(?:uploads|art)\/[\w-]+\.webp$/.test(url)) return
-  const response = await fetch(url, { redirect: 'error' })
+  const response = await localFetch(url, { redirect: 'error' })
   if (!response.ok) return
   const blob = await response.blob()
   if (blob.type !== 'image/webp') return

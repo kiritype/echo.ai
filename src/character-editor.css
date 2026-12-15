@@ -10,7 +10,13 @@
   gap: 9px;
   min-width: 0;
 }
-.cast-index > .primary {
+.cast-add {
+  display: flex;
+  flex-wrap: wrap;
+  grid-column: 1 / -1;
+  gap: 6px;
+}
+.cast-add button {
   padding: 0 12px;
   font-size: 13px;
   min-height: 37px;
@@ -23,13 +29,14 @@
 }
 .cast-files {
   grid-column: 2;
-  grid-row: 2;
+  grid-row: 3;
   justify-content: flex-end;
 }
 .cast-order {
   grid-column: 1;
 }
 .cast-search {
+  grid-column: 1 / -1;
   position: relative;
 }
 .cast-search svg {
@@ -309,6 +316,17 @@
   padding: 14px;
   border-radius: 12px;
 }
+.actor-work.stack {
+  border-radius: 12px;
+  padding: 12px;
+  font-size: 13px;
+  gap: 10px;
+  background: var(--bg);
+}
+.actor-work .secondary {
+  padding-inline: 10px;
+  min-height: 32px;
+}
 .cast-modes {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -333,6 +351,15 @@
   padding-top: 6px;
 }
 @container (max-width: 370px) {
+  .cast-add {
+    flex: 1 0 100%;
+  }
+  .cast-add button {
+    flex: 1;
+    padding: 0 6px;
+    font-size: 12px;
+    gap: 4px;
+  }
   .cast-index {
     display: flex;
     flex-wrap: wrap;
@@ -341,6 +368,9 @@
   .cast-order {
     flex: 1 0 120px;
     min-width: 110px;
+  }
+  .cast-search {
+    flex-basis: 100%;
   }
   .cast-files {
     justify-content: stretch;

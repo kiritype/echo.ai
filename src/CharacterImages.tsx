@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react'
 import { Check, ImagePlus, Images, Link2Off, Plus, Search } from 'lucide-react'
 import type { Bot, Character } from '../shared.ts'
+import { retireExpression } from '../actors.ts'
 import './character-images.css'
 
 type Gallery = Bot['images']
@@ -71,9 +72,9 @@ function GalleryEditor({ person, images, change, upload, insert }: Props) {
   const [search, setSearch] = useState('')
   const [dragging, setDragging] = useState(false)
   const [uploading, setUploading] = useState(false)
-  const linked = images.filter((image) => image.characterId === person.id)
+  const linked = images.filter((image) => !image.retired && image.characterId === person.id)
   const current = linked.find((image) => image.id === selected) ?? linked[0]
-  const available = images.filter((image) => !image.characterId)
+  const available = images.filter((image) => !image.retired && !image.characterId)
   const term = search.trim().toLowerCase()
   const matches = available.filter((image) =>
     (image.name + ' ' + (image.description ?? '')).toLowerCase().includes(term),
@@ -221,10 +222,12 @@ function GalleryEditor({ person, images, change, upload, insert }: Props) {
               <input
                 maxLength={100}
                 value={current.name}
+                readOnly={!!current.expressionId}
                 aria-invalid={!!issue}
                 onChange={(event) => update(current, { name: event.target.value })}
               />
               {issue ? <small role="alert">{issue}</small> : <code title={markup}>{markup}</code>}
+              {current.expressionId && <small>이전 대화에도 쓰이는 고정 참조키입니다.</small>}
             </label>
             <label className="field ci-hint">
               이미지 사용 지침
@@ -240,11 +243,15 @@ function GalleryEditor({ person, images, change, upload, insert }: Props) {
           <div className="ci-actions">
             <button
               type="button"
-              title="공용 갤러리에 남겨 둡니다."
-              onClick={() => update(current, { characterId: undefined })}
+              title={current.expressionId ? '이전 대화에서만 표시합니다.' : '공용 갤러리에 남겨 둡니다.'}
+              onClick={() =>
+                current.expressionId
+                  ? change(images.map((i) => (i === current ? retireExpression(i) : i)))
+                  : update(current, { characterId: undefined })
+              }
             >
               <Link2Off size={15} />
-              연결 해제
+              {current.expressionId ? '표정 제외' : '연결 해제'}
             </button>
             <button type="button" className="secondary" disabled={!!issue} onClick={() => insert(markup)}>
               <Plus size={15} />첫 장면에 삽입

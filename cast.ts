@@ -1,7 +1,19 @@
 import { characterNameKey, type Bot, type Character, type Prefs } from './shared.ts'
 
 // Keep disabled entries present so the prompt builder can exclude their stored relationships too.
-export function forRoom(bot: Bot, prefs: Pick<Prefs, 'disabledCharacterIds'>): Bot {
+type RoomCast = Pick<Prefs, 'disabledCharacterIds' | 'guestCharacters' | 'guestImages'>
+
+export function combinedBot(bot: Bot, prefs: RoomCast): Bot {
+  if (!prefs.guestCharacters?.length && !prefs.guestImages?.length) return bot
+  return {
+    ...bot,
+    characters: [...bot.characters, ...(prefs.guestCharacters ?? [])],
+    images: [...bot.images, ...(prefs.guestImages ?? [])],
+  }
+}
+
+export function forRoom(work: Bot, prefs: RoomCast): Bot {
+  const bot = combinedBot(work, prefs)
   if (!prefs.disabledCharacterIds?.length) return bot
   const off = new Set(prefs.disabledCharacterIds)
   return { ...bot, characters: bot.characters.map((c) => (off.has(c.id) ? { ...c, enabled: false } : c)) }

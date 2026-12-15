@@ -1,9 +1,16 @@
 import type { ModelConfig, Provider, Turn } from './server/providers.ts'
+import type { RouterReasoning } from './openRouterReasoning.ts'
+import type { AssetBinding } from './gallery.ts'
 export type { ModelConfig, Provider, Turn }
 
 export type Character = {
+  assets?: AssetBinding[]
   id: string
   name: string
+  portable?: boolean
+  actorSource?: VaultSource
+  role?: string
+  expressionMode?: 'auto' | 'off'
   group?: string
   description: string
   avatar: string
@@ -19,10 +26,11 @@ export function characterNameKey(name: string) {
 }
 
 export function primaryCharacter(bot: Bot) {
-  return bot.characters.find((person) => person.enabled !== false)
+  return bot.characters.find((person) => !person.portable && person.enabled !== false)
 }
 
 export type Bot = {
+  assets?: AssetBinding[]
   id: string
   sourceId?: string
   title: string
@@ -46,7 +54,15 @@ export type Bot = {
     always: boolean
     enabled: boolean
   }[]
-  images: { id: string; name: string; url: string; description?: string; characterId?: string }[]
+  images: {
+    id: string
+    name: string
+    url: string
+    description?: string
+    characterId?: string
+    expressionId?: string
+    retired?: boolean
+  }[]
   components: { id: string; name: string; code: string; description: string }[]
 }
 export type Memory = {
@@ -95,6 +111,7 @@ export type ModelOption = {
   loaded?: boolean
   contextSize?: number
   structured?: boolean
+  routerOptions?: RouterReasoning[]
 }
 export type Settings = typeof defaultPrompts & {
   userName: string
@@ -155,6 +172,8 @@ export function copyNote({id, version, title, content}: VaultItem): Prefs['notes
 
 export type Prefs = {
   disabledCharacterIds?: string[]
+  guestCharacters?: Character[]
+  guestImages?: Bot['images']
   userName: string
   persona: string
   avatar: string
@@ -176,7 +195,13 @@ export type Prefs = {
   lineHeight: number
   dialogue: boolean
 }
-export type Room = RoomInfo & { messages: Turn[]; memory: Memory; processed: number; prefs: Prefs }
+export type Room = RoomInfo & {
+  messages: Turn[]
+  turnAssets?: Record<number, AssetBinding[]>
+  memory: Memory
+  processed: number
+  prefs: Prefs
+}
 export type Library = {
   bots: Card[]
   rooms: RoomInfo[]

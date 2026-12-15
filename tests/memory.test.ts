@@ -259,6 +259,20 @@ test('gallery shorthand follows Markdown image resolution and leaves JSX and cod
   const image = { id: 'a', name: '부두_밤', url: '/uploads/4a-b.webp' }
   assert.deepEqual(resolveLocalImage(src, [image]), image)
   assert.equal(resolveLocalImage(src, []), undefined)
+  const linked = [{ path: '이슬/평상시 (기본).png', url: image.url }]
+  for (const prefix of [
+    '/images/',
+    'http://127.0.0.1:3321/images/',
+    'http://localhost:44000/images/',
+    'asset:',
+  ]) {
+    const markdown = '![](' + prefix + '이슬/평상시%20%28기본%29.png)'
+    const url = blocks(markdown)[0].html.match(/<img src="([^"]+)"/)[1]
+    assert.equal(resolveLocalImage(url, [], linked)?.url, image.url)
+    assert.equal(resolveLocalImage(url, [image]), undefined)
+    assert.equal(resolveLocalImage(url, [], [{ ...linked[0], url: 'https://example.org/x.webp' }]), undefined)
+  }
+  assert.equal(resolveLocalImage('https://example.org/images/' + linked[0].path, [], linked), undefined)
   for (const url of [
     'https://example.org/x.webp',
     '//example.org/x.webp',

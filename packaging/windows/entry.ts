@@ -1,16 +1,20 @@
 import { createServer } from 'node:http'
 import { isAbsolute, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
-import { createApp } from '../../server/app.ts'
+import { createSecureApp } from '../../server/security.ts'
 import { serveProduction } from '../../server/static.ts'
+import { createUpdater } from './updates.ts'
+
+declare const ECHO_VERSION: string
 
 // The launcher selects and locks the data folder before starting this process.
 const folder = process.env.ECHO_DATA_DIR
 if (!folder || !isAbsolute(folder)) throw Error('Echo.exe를 실행하세요.')
-const { app, db } = createApp(folder)
-serveProduction(app, resolve('manual'))
+const updater = createUpdater(ECHO_VERSION, resolve(folder, '..', 'updates'))
+const runtime = createSecureApp(folder)
+serveProduction(runtime.app, resolve('manual'))
 
-const server = createServer(app)
+const server = createServer(runtime.app)
 let fallback = false
 server.on('error', (error: NodeJS.ErrnoException) => {
   if (fallback || (error.code !== 'EADDRINUSE' && error.code !== 'EACCES')) throw error
@@ -29,9 +33,15 @@ let closing = false
 function close() {
   if (closing) return
   closing = true
-  server.close(() => {
-    db.db.close()
-    process.exit(0)
+  commands.close()
+  const cleanup = updater.close()
+  server.close(async () => {
+    await cleanup
+    const interrupted = runtime.busy()
+    runtime.close()
+    // Let completed GitHub requests drain on Windows. Only force an exit
+    // when the launcher has interrupted an active model job.
+    if (interrupted) process.exit(0)
   })
   // EventSource subscriptions otherwise keep the server alive indefinitely.
   setTimeout(() => server.closeAllConnections(), 750).unref()
@@ -40,11 +50,13 @@ const commands = createInterface({ input: process.stdin })
 commands.on('close', close)
 process.stdin.on('error', close)
 commands.on('line', (line) => {
-  if ((line !== 'stop' && line !== 'status') || closing) return
-  const active = db.db
-    .prepare("SELECT 1 FROM room_jobs WHERE json_extract(body,'$.stage') IN ('answer','memory') LIMIT 1")
-    .get()
-  if (active) console.log('busy')
+  if (closing) return
+  // A lock is a one-way notification. Only requests get a stdout reply.
+  if (line === 'lock') return runtime.lock()
+  if (line === 'ticket') return console.log(runtime.createTicket())
+  if (line.startsWith('update-')) return console.log(updater.command(line))
+  if (line !== 'stop' && line !== 'status') return
+  if (runtime.busy()) console.log('busy')
   else if (line === 'status') console.log('idle')
   else {
     console.log('stopping')

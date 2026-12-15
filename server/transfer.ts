@@ -1,8 +1,8 @@
-import { randomUUID } from 'node:crypto'
-import { createReadStream, createWriteStream, existsSync } from 'node:fs'
-import { lstat, mkdtemp, open, rm, unlink } from 'node:fs/promises'
+import { randomBytes, randomUUID } from 'node:crypto'
+import { createReadStream, existsSync } from 'node:fs'
+import { type FileHandle, lstat, open, unlink } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
-import { Transform, type Readable } from 'node:stream'
+import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { buffer } from 'node:stream/consumers'
 import { crc32 } from 'node:zlib'
@@ -12,9 +12,12 @@ import yauzl from 'yauzl'
 import yazl from 'yazl'
 import { z } from 'zod'
 import type { Bot } from '../shared.ts'
+import { scopedWorkAssets } from '../workAssets.ts'
 import { botSchema } from './schema.ts'
 import type { Store } from './store.ts'
 import { exportManuscript, importManuscript } from './atelier.ts'
+import { BOX_OVERHEAD, openBox, seal } from './cryptoBox.ts'
+import { readMedia, saveUpload } from './media.ts'
 
 const MiB = 1024 * 1024
 const maxZip = 2048 * MiB
@@ -28,9 +31,18 @@ const manuscript = z.object({
 })
 const utf8 = new TextDecoder('utf-8', { fatal: true })
 
+function linkedAssets(bot: Bot) {
+  return [...(bot.assets ?? []), ...bot.characters.flatMap((c) => c.assets ?? [])]
+}
+
 function imageRefs(bot: Bot) {
   return new Set(
-    [bot.cover, ...bot.characters.map((c) => c.avatar), ...bot.images.map((i) => i.url)].filter(Boolean),
+    [
+      bot.cover,
+      ...bot.characters.map((c) => c.avatar),
+      ...bot.images.map((i) => i.url),
+      ...linkedAssets(bot).map((i) => i.url),
+    ].filter(Boolean),
   )
 }
 
@@ -102,18 +114,87 @@ async function readEntry(zip: yauzl.ZipFile, entry: yauzl.Entry) {
   return data
 }
 
+// ZIP needs random access to the central directory and every asset. Stage the
+// upload in authenticated blocks with a disposable key, even in session mode.
+// A crash can leave only ciphertext, and a 2 GiB archive never has to fit in RAM.
+const blockSize = 256 * 1024
+class StagedArchive extends yauzl.RandomAccessReader {
+  file: FileHandle
+  key = randomBytes(32)
+  size = 0
+  cached?: { index: number; bytes: Buffer }
+
+  constructor(file: FileHandle) {
+    super()
+    this.file = file
+  }
+
+  async receive(input: Readable, signal: AbortSignal) {
+    const block = Buffer.allocUnsafe(blockSize)
+    let index = 0
+    let used = 0
+    await pipeline(
+      input,
+      async (chunks) => {
+        for await (const chunk of chunks) {
+          this.size += chunk.length
+          if (this.size > maxZip) throw Error('ZIP 파일은 2 GiB까지 가능합니다.')
+          let offset = 0
+          while (offset < chunk.length) {
+            const count = chunk.copy(block, used, offset)
+            used += count
+            offset += count
+            if (used === blockSize) {
+              await this.file.writeFile(seal(this.key, block, 'zip/' + index++))
+              used = 0
+            }
+          }
+        }
+      },
+      { signal },
+    )
+    if (used) await this.file.writeFile(seal(this.key, block.subarray(0, used), 'zip/' + index))
+    return yauzl.fromRandomAccessReaderPromise(this, this.size, {
+      autoClose: false,
+      strictFileNames: true,
+      validateEntrySizes: true,
+    })
+  }
+
+  async *range(start: number, end: number) {
+    if (start < 0 || start > end || end > this.size) throw Error('손상된 작품 파일입니다.')
+    while (start < end) {
+      const index = Math.floor(start / blockSize)
+      const base = index * blockSize
+      if (this.cached?.index !== index) {
+        const encrypted = Buffer.allocUnsafe(Math.min(this.size - base, blockSize) + BOX_OVERHEAD)
+        let offset = 0
+        while (offset < encrypted.length) {
+          const position = index * (blockSize + BOX_OVERHEAD) + offset
+          const { bytesRead } = await this.file.read(encrypted, offset, encrypted.length - offset, position)
+          if (!bytesRead) throw Error('손상된 작품 파일입니다.')
+          offset += bytesRead
+        }
+        this.cached = { index, bytes: openBox(this.key, encrypted, 'zip/' + index) }
+      }
+      yield this.cached.bytes.subarray(start - base, end - base)
+      start = base + blockSize
+    }
+  }
+
+  _readStreamForRange(start: number, end: number) {
+    return Readable.from(this.range(start, end), { objectMode: false })
+  }
+}
+
 async function importZip(
-  path: string,
+  zip: yauzl.ZipFile,
   title: string,
-  uploads: string,
+  dataDir: string,
   created: string[],
   signal: AbortSignal,
+  key?: Buffer,
 ) {
-  const zip = await yauzl.openPromise(path, {
-    autoClose: false,
-    strictFileNames: true,
-    validateEntrySizes: true,
-  })
   try {
     const files = await indexArchive(zip)
     const meta = files.get('work.json')
@@ -128,7 +209,8 @@ async function importZip(
       }
       return readManuscript(texts, title)
     }
-    const { bot } = manifest.parse(JSON.parse(utf8.decode(await readEntry(zip, meta))))
+    const bot = scopedWorkAssets(manifest.parse(JSON.parse(utf8.decode(await readEntry(zip, meta)))).bot)
+    for (const person of bot.characters) delete person.actorSource
     const refs = imageRefs(bot)
     if (files.size !== refs.size + 1 || [...refs].some((url) => !files.has(url.slice(1))))
       throw Error('작품의 이미지 목록과 ZIP 안의 파일이 일치하지 않습니다.')
@@ -139,20 +221,15 @@ async function importZip(
       const info = await sharp(data, { limitInputPixels: 36000000 }).metadata()
       if (info.format !== 'webp' || data.readUInt32LE(4) + 8 !== data.length)
         throw Error('유효한 WebP 이미지가 필요합니다.')
-      const name = randomUUID() + '.webp'
-      const target = join(uploads, name)
-      const output = await open(target, 'wx')
-      created.push(target)
-      try {
-        await output.writeFile(data)
-      } finally {
-        await output.close()
-      }
-      remap.set(url, '/uploads/' + name)
+      const name = await saveUpload(dataDir, data, key)
+      created.push(join(dataDir, name))
+      remap.set(url, '/' + name)
     }
     bot.cover = remap.get(bot.cover)!
     for (const c of bot.characters) c.avatar = remap.get(c.avatar)!
     for (const image of bot.images) image.url = remap.get(image.url)!
+    // Preserve the author's Markdown paths without looking them up in the recipient's gallery.
+    for (const image of linkedAssets(bot)) image.url = remap.get(image.url)!
     return bot
   } finally {
     zip.close()
@@ -188,21 +265,14 @@ async function receiveArchive(
   dataDir: string,
   db: Store,
   signal: AbortSignal,
+  key?: Buffer,
 ) {
-  const temp = await mkdtemp(join(dataDir, '.work-'))
-  const path = join(temp, 'import.zip')
+  const path = join(dataDir, '.work-' + randomUUID() + '.part')
+  const archive = new StagedArchive(await open(path, 'wx+', 0o600))
   const created: string[] = []
-  let size = 0
   try {
-    const limit = new Transform({
-      transform(chunk, _encoding, done) {
-        size += chunk.length
-        if (size > maxZip) done(Error('ZIP 파일은 2 GiB까지 가능합니다.'))
-        else done(null, chunk)
-      },
-    })
-    await pipeline(input, limit, createWriteStream(path, { flags: 'wx' }), { signal })
-    const bot = await importZip(path, title, join(dataDir, 'uploads'), created, signal)
+    const zip = await archive.receive(input, signal)
+    const bot = await importZip(zip, title, dataDir, created, signal, key)
     signal.throwIfAborted()
     return saveCopy(db, bot)
   } catch (error) {
@@ -210,12 +280,22 @@ async function receiveArchive(
     if (error instanceof z.ZodError || (error instanceof Error && /[가-힣]/.test(error.message))) throw error
     throw Error('작품을 가져오지 못했습니다. ZIP 형식과 파일 손상 여부, 저장 공간을 확인하세요.')
   } finally {
-    await rm(temp, { recursive: true, force: true, maxRetries: 3 }).catch(() => {})
+    archive.key.fill(0)
+    await archive.file.close().catch(() => {})
+    await unlink(path).catch(() => {})
   }
 }
 
 type Asset = { name: string; path: string; bytes: number }
-async function plan(bot: Bot, kind: z.infer<typeof format>, dataDir: string) {
+async function plan(bot: Bot, kind: z.infer<typeof format>, dataDir: string, key?: Buffer) {
+  // A shared copy has its own identity and no link back to the author's library.
+  bot = scopedWorkAssets({
+    ...bot,
+    characters: bot.characters.map(({ actorSource, ...character }) => character),
+    images: bot.images
+      .filter((image) => !image.retired)
+      .map((image) => (image.expressionId ? { ...image, expressionId: randomUUID() } : image)),
+  })
   const texts =
     kind === 'atelier'
       ? exportManuscript(bot)
@@ -238,10 +318,13 @@ async function plan(bot: Bot, kind: z.infer<typeof format>, dataDir: string) {
         const path = url.startsWith('/art/') ? resolve(artRoot, name) : join(dataDir, name)
         const file = await lstat(path).catch(() => null)
         if (!file?.isFile())
-          throw Error('작품에 연결된 이미지 파일이 없습니다. 커버, 인물과 내부 이미지를 확인하세요.')
-        if (!file.size || file.size > maxText)
+          throw Error(
+            '작품에 연결된 이미지 파일이 없습니다. 커버, 인물, 내부 이미지와 마크다운 경로를 확인하세요.',
+          )
+        const bytes = file.size - (key && name.startsWith('uploads/') ? BOX_OVERHEAD : 0)
+        if (bytes <= 0 || bytes > maxText)
           throw Error('이미지 파일의 용량을 확인하세요. 한 장에 32 MiB까지 가능합니다.')
-        return { name, path, bytes: file.size }
+        return { name, path, bytes }
       }),
     )
     for (const asset of batch) {
@@ -257,8 +340,14 @@ async function plan(bot: Bot, kind: z.infer<typeof format>, dataDir: string) {
   return { texts, assets }
 }
 
-async function download(res: Response, bot: Bot, kind: z.infer<typeof format>, dataDir: string) {
-  const { texts, assets } = await plan(bot, kind, dataDir)
+async function download(
+  res: Response,
+  bot: Bot,
+  kind: z.infer<typeof format>,
+  dataDir: string,
+  key?: Buffer,
+) {
+  const { texts, assets } = await plan(bot, kind, dataDir, key)
   if (res.destroyed) return
   const zip = new yazl.ZipFile()
   const output = zip.outputStream as Readable
@@ -272,7 +361,10 @@ async function download(res: Response, bot: Bot, kind: z.infer<typeof format>, d
   for (const asset of assets) {
     zip.addReadStreamLazy(asset.name, { compress: false, size: asset.bytes }, (done) => {
       if (res.destroyed) return
-      active = createReadStream(asset.path)
+      active =
+        key && asset.name.startsWith('uploads/')
+          ? Readable.from([readMedia(dataDir, asset.name, key)], { objectMode: false })
+          : createReadStream(asset.path)
       active.on('error', (error) => output.destroy(error))
       done(null, active)
     })
@@ -281,7 +373,7 @@ async function download(res: Response, bot: Bot, kind: z.infer<typeof format>, d
   await finished
 }
 
-export function registerTransfers(app: Express, db: Store, dataDir: string) {
+export function registerTransfers(app: Express, db: Store, dataDir: string, key?: Buffer) {
   app.post('/api/works/import', async (req, res) => {
     if (!req.is('application/zip')) return res.status(415).json({ error: '작품 ZIP 파일을 선택하세요.' })
     if (Number(req.headers['content-length']) > maxZip) throw Error('ZIP 파일은 2 GiB까지 가능합니다.')
@@ -294,6 +386,7 @@ export function registerTransfers(app: Express, db: Store, dataDir: string) {
         dataDir,
         db,
         abort.signal,
+        key,
       ),
     )
   })
@@ -310,7 +403,19 @@ export function registerTransfers(app: Express, db: Store, dataDir: string) {
     res.json(saveCopy(db, readManuscript(stripRoot(texts), title)))
   })
   app.post('/api/bots/:id/export-check', express.json({ limit: '4kb' }), async (req, res) => {
-    await plan(botSchema.parse(db.bot(req.params.id)), format.parse(req.body?.format), dataDir)
+    const { assets } = await plan(
+      botSchema.parse(db.bot(req.params.id)),
+      format.parse(req.body?.format),
+      dataDir,
+      key,
+    )
+    // Surface authentication failures before the browser starts downloading a ZIP.
+    if (key) {
+      for (const { name } of assets) {
+        if (res.destroyed) return
+        if (name.startsWith('uploads/')) (await readMedia(dataDir, name, key)).fill(0)
+      }
+    }
     res.json({ ok: true })
   })
   app.get('/api/bots/:id/export', async (req, res) => {
@@ -319,6 +424,7 @@ export function registerTransfers(app: Express, db: Store, dataDir: string) {
       botSchema.parse(db.bot(req.params.id)),
       format.parse(req.query.format ?? 'echo'),
       dataDir,
+      key,
     )
   })
 }
