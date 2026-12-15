@@ -1,6 +1,6 @@
 # Echo 웹 매뉴얼 관리
 
-[공개 웹 매뉴얼](https://echo-ai-manual.kiritype.workers.dev/)은 Cloudflare Workers에서 제공하는 정적 사이트입니다. 사용자용 원고는 [첫 채팅 가이드](pages/start.md)에서 시작합니다. 원고와 캡처를 수정한 뒤 다시 빌드하세요.
+[공개 웹 매뉴얼](https://echoai.cftm.net/)은 Cloudflare Workers에서 제공하는 정적 사이트입니다. 사용자용 원고는 [첫 채팅 가이드](pages/start.md)에서 시작합니다. 원고와 캡처를 수정한 뒤 다시 빌드하세요.
 
 ## 열기와 빌드
 
@@ -27,11 +27,11 @@ Node.js 24 이상을 사용합니다. 저장소 루트에서 처음 한 번 `npm
 npx wrangler deploy --strict
 ```
 
-배포 후 [첫 화면](https://echo-ai-manual.kiritype.workers.dev/)과 [채팅 가이드](https://echo-ai-manual.kiritype.workers.dev/chat)에서 검색, 목차 이동과 화면 확대를 확인합니다.
+배포 후 [첫 화면](https://echoai.cftm.net/)과 [채팅 가이드](https://echoai.cftm.net/chat)에서 검색, 목차 이동과 화면 확대를 확인합니다.
 
 ## Cloudflare Workers Builds 연결
 
-Git으로 자동 게시하려면 기존 `echo-ai-manual` Worker에 아래 설정으로 저장소를 연결하세요. 직접 게시와 자동 게시 모두 같은 Wrangler 설정을 사용합니다.
+[echoai.cftm.net](https://echoai.cftm.net/)은 `echo-ai-manual` Worker의 사용자 지정 도메인입니다. 도메인은 Cloudflare 대시보드에서 관리합니다. 직접 게시와 자동 게시 모두 같은 Wrangler 설정을 사용합니다.
 
 | 항목 | 설정 |
 | --- | --- |
@@ -42,9 +42,9 @@ Git으로 자동 게시하려면 기존 `echo-ai-manual` Worker에 아래 설정
 | Node.js | 24 (`.nvmrc`) |
 | Build command | 비워 둡니다. Wrangler가 `npm run manual:build`를 실행합니다. |
 | Deploy command | `npx wrangler deploy` |
-| Preview builds | 기본 운영안에서는 끕니다. |
+| Preview builds | 꺼짐 |
 
-Cloudflare 대시보드에서 Workers Builds를 해당 Git 저장소와 연결하고 **Settings → Build**에서 위 값을 확인하세요. 연결 후 `main`에 푸시하면 Workers Builds가 배포 명령을 실행하고 Wrangler가 매뉴얼을 새로 빌드합니다. 배포 범위는 `manual/dist/`뿐입니다. 로컬 앱 서버와 데이터 폴더는 포함되지 않습니다.
+`main`에 푸시하면 Workers Builds가 배포 명령을 실행하고 Wrangler가 매뉴얼을 새로 빌드합니다. Cloudflare 대시보드의 **설정 → 빌드**에서 위 값을 확인할 수 있습니다. 배포 범위는 `manual/dist/`뿐입니다. 로컬 앱 서버와 데이터 폴더는 포함되지 않습니다.
 
 GitHub Actions는 PR과 주요 브랜치에서 `npm run manual:check`로 검증합니다. 실제 게시를 담당하는 Workers Builds와 별도로 동작하므로 GitHub에 Cloudflare 토큰을 저장할 필요가 없습니다. 공개 후 첫 화면, `/chat`, 검색, 캡처 확대를 확인하세요.
 

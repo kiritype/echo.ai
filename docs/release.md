@@ -49,4 +49,4 @@ git push origin refs/tags/v0.1.0
 
 공개 작업만 `contents: write` 권한을 사용합니다. PR이나 일반 브랜치 푸시, 수동 실행에서는 릴리스를 게시하지 않습니다. 실패한 작업은 원인을 확인하고 같은 태그의 실행을 재시도하세요. 코드 변경이 필요한 경우 새 버전을 사용하세요.
 
-[웹 매뉴얼](https://echo-ai-manual.kiritype.workers.dev/)은 앱과 별도로 관리합니다. 운영자는 [직접 게시](../manual/README.md#cloudflare에-직접-게시하기)하거나 [Workers Builds](../manual/README.md#cloudflare-workers-builds-연결)를 연결해 `main` 푸시 때 게시할 수 있습니다. Windows 배포 태그는 필요하지 않습니다.
+`main`에 푸시하면 [Workers Builds](../manual/README.md#cloudflare-workers-builds-연결)가 [웹 매뉴얼](https://echoai.cftm.net/)을 빌드해 게시합니다. Windows 배포 태그는 필요하지 않습니다. 운영자는 필요할 때 [직접 게시](../manual/README.md#cloudflare에-직접-게시하기)할 수도 있습니다.

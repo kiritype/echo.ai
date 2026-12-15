@@ -2,7 +2,7 @@
 
 Echo AI는 한 사람이 자신의 PC에서 사용하는 한국어 AI 캐릭터 채팅 앱입니다. 같은 장면에서 다른 선택을 해 보고 싶다면 대화를 분기하세요. 원래 대화를 그대로 두고, 그때까지 쌓인 기억과 인물 관계를 새 채팅방에서 이어갈 수 있습니다.
 
-[Windows 릴리스](https://github.com/kiritype/echo.ai/releases) · [첫 채팅 가이드](https://echo-ai-manual.kiritype.workers.dev/) · [모델 연결](https://echo-ai-manual.kiritype.workers.dev/settings) · [캐릭터 만들기](https://echo-ai-manual.kiritype.workers.dev/studio) · [기억과 관계](https://echo-ai-manual.kiritype.workers.dev/memory)
+[Windows 릴리스](https://github.com/kiritype/echo.ai/releases) · [첫 채팅 가이드](https://echoai.cftm.net/) · [모델 연결](https://echoai.cftm.net/settings) · [캐릭터 만들기](https://echoai.cftm.net/studio) · [기억과 관계](https://echoai.cftm.net/memory)
 
 ![Echo AI에서 예시 작품 ‘자정의 주파수’로 대화하며 등장인물과 최근 요약을 확인하는 화면](manual/images/conversation.jpg)
 
@@ -42,12 +42,12 @@ npm start
 
 ## 데이터와 개인정보
 
-Windows 실행 파일은 `%LOCALAPPDATA%\EchoAI\data`에, 소스에서 실행한 앱은 기본적으로 저장소의 `data/`에 작품과 대화를 저장합니다. 기존 자료는 자동으로 옮겨지지 않습니다. [백업과 이전 방법](https://echo-ai-manual.kiritype.workers.dev/#저장-위치와-백업)을 확인하세요.
+Windows 실행 파일은 `%LOCALAPPDATA%\EchoAI\data`에, 소스에서 실행한 앱은 기본적으로 저장소의 `data/`에 작품과 대화를 저장합니다. 기존 자료는 자동으로 옮겨지지 않습니다. [백업과 이전 방법](https://echoai.cftm.net/#저장-위치와-백업)을 확인하세요.
 
 외부 API를 선택하면 해당 제공자에게 프롬프트와 대화, 기억 등이 전송됩니다. 로컬에서만 사용하려면 대화 생성과 기억 정리에 로컬 모델을 선택하세요.
 
 ## 개발과 문서
 
-개발 서버는 `npm run dev`, 테스트는 `npm test`로 실행합니다. [웹 매뉴얼](https://echo-ai-manual.kiritype.workers.dev/)은 온라인에서 바로 읽을 수 있습니다. 원고 수정과 로컬 미리보기는 [매뉴얼 관리 가이드](manual/README.md)를 참고하세요.
+개발 서버는 `npm run dev`, 테스트는 `npm test`로 실행합니다. [웹 매뉴얼](https://echoai.cftm.net/)은 온라인에서 바로 읽을 수 있습니다. 원고 수정과 로컬 미리보기는 [매뉴얼 관리 가이드](manual/README.md)를 참고하세요.
 
 [기여 방법과 커밋 규칙](CONTRIBUTING.md) · [Windows 빌드와 릴리스](docs/release.md) · [MIT 라이선스](LICENSE)
