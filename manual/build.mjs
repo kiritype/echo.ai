@@ -10,6 +10,7 @@ import {
   SlidersHorizontal,
   BookOpen,
   Compass,
+  Images,
   MessageCircle,
   Users,
   WandSparkles,
@@ -31,6 +32,7 @@ const out = join(dir, 'dist')
 const menu = [
   ['start', '시작하기', '첫 채팅 가이드', BookOpen],
   ['library', '메뉴 안내', '대화 목록', Compass],
+  ['characters', '메뉴 안내', '캐릭터와 이미지', Images],
   ['settings', '메뉴 안내', '전체 설정', Settings],
   ['chat', '메뉴 안내', '채팅 화면', MessageCircle],
   ['session', '메뉴 안내', '채팅방 설정', SlidersHorizontal],
@@ -48,7 +50,8 @@ const icon = (type, size = 18) =>
 const escape = (text) =>
   text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;')
 const images = new Map(),
-  pages = []
+  pages = [],
+  references = []
 for (const page of menu) {
   const source = (await readFile(join(dir, 'pages', page.slug + '.md'), 'utf8')).replaceAll('\r\n', '\n')
   const first = source.match(/^# ([^\n]+)\n\n/)
@@ -96,6 +99,16 @@ for (const page of menu) {
         )
       },
       link({ href, tokens }) {
+        // Keep links usable in the Markdown sources, on Workers and in the offline manual.
+        const local = /^([a-z0-9-]+)\.md(?:#([\p{L}\p{N}-]+))?$/u.exec(href)
+        if (local) {
+          const [, slug, anchor] = local
+          const target = menu.find((item) => item.slug === slug)
+          if (!target) throw Error(page.slug + ' 문서 링크 확인 필요 ' + href)
+          if (anchor) references.push({ from: page.slug, slug, anchor })
+          const url = target.file + (anchor ? '#' + anchor : '')
+          return '<a href="' + escape(url) + '">' + this.parser.parseInline(tokens) + '</a>'
+        }
         if (!/^https:\/\/|^http:\/\/127\.0\.0\.1:3210\//.test(href)) throw Error('링크 확인 필요 ' + href)
         return (
           '<a href="' +
@@ -109,7 +122,11 @@ for (const page of menu) {
   })
   const html = compiler.parse(source.slice(first[0].length))
   if (!toc.length || html.includes('**')) throw Error(page.slug + ' 제목 또는 강조 표시 확인 필요')
-  pages.push({ ...page, title: first[1], toc, html })
+  pages.push({ ...page, title: first[1], toc, html, anchors })
+}
+for (const { from, slug, anchor } of references) {
+  if (!pages.find((p) => p.slug === slug)?.anchors.has(anchor))
+    throw Error(from + ' 문서의 제목 링크 확인 필요 ' + slug + '#' + anchor)
 }
 const files = await readdir(join(dir, 'pages'))
 for (const name of files)
