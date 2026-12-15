@@ -13,7 +13,10 @@ import {
   PanelRight,
   Check,
   MessagesSquare,
+  UsersRound,
+  Images,
   LoaderCircle,
+  LockKeyhole,
   FolderOpen,
 } from 'lucide-react'
 import type { Bot, Card, Library as State, Room, Settings, RoomSelection } from '../shared.ts'
@@ -21,6 +24,8 @@ import { Library, Recent, Details } from './Library.tsx'
 import { request, blank, errorText } from './api.ts'
 import { SettingsPanel, type SettingsTab } from './SettingsPanel.tsx'
 import { RoomSetup } from './Vault.tsx'
+import { ActorLibraryPanel } from './ActorLibrary.tsx'
+import { GalleryPage } from './Gallery.tsx'
 import { BotEditor, type EditorHandle, type EditorState } from './BotEditor.tsx'
 import { Chat } from './Chat.tsx'
 import { JobList, useJobFeed } from './jobs.tsx'
@@ -30,6 +35,7 @@ import './style.css'
 import './chat.css'
 import './workspace.css'
 import { Modal } from './Modal.tsx'
+import { SecurityBoundary, startSession, useSecurity } from './Security.tsx'
 
 function StartRoom({
   library,
@@ -64,10 +70,11 @@ function StartRoom({
     </div>
   )
 }
-const fromHash = () => location.hash.slice(1) || 'home'
+const fromHash = () => (location.hash === '#settings/actors' ? 'actors' : location.hash.slice(1) || 'home')
 const isRoom = (path: string) => /^chat\/[\w-]+$/.test(path)
 const emptyEditor = { dirty: false, busy: false, title: '' }
 function App() {
+  const security = useSecurity()
   const [library, setLibrary] = useState<State>()
   const [room, setRoom] = useState<Room>()
   const [route, setRoute] = useState(fromHash)
@@ -95,16 +102,17 @@ function App() {
   const configuring = page === 'settings'
   const editing = page === 'edit'
   const chatMode = isRoom(route)
-  const home = !chatMode && !configuring && !editing
+  const resources = page === 'actors' || page === 'gallery'
+  const home = !chatMode && !configuring && !editing && !resources
   const tab: SettingsTab = (
-    ['connections', 'prompts', 'personas', 'notes', 'jobs', 'preview'] as string[]
+    ['connections', 'prompts', 'personas', 'notes', 'jobs', 'preview', 'security'] as string[]
   ).includes(id)
     ? (id as SettingsTab)
     : 'models'
   const bot = library?.bots.find((b) => b.id === (editing ? id : room?.botId))
   const editorBot = editing ? (bot ?? (opened.current?.id === id ? opened.current : undefined)) : undefined
   const work = library?.bots.find((b) => b.id === detail)
-  const dirty = (editing && editorState.dirty) || (configuring && settingsDirty)
+  const dirty = (editing && editorState.dirty) || ((configuring || chatMode || resources) && settingsDirty)
   guard.current =
     editing && editorState.busy
       ? '저장하는 중입니다. 잠시 후 이동해 주세요.'
@@ -138,6 +146,7 @@ function App() {
   }, [dark])
   useEffect(() => {
     run(refresh)
+    const refreshSettings = () => run(refresh)
     const move = () => {
       const next = fromHash()
       if (next === path.current) return
@@ -148,7 +157,12 @@ function App() {
         }
       }
       guard.current = ''
-      if (!/^(edit|settings)\//.test(path.current)) returnTo.current = path.current
+      if (
+        !/^(edit|settings)\//.test(path.current) &&
+        !(['actors', 'gallery'].includes(path.current) && ['actors', 'gallery'].includes(next))
+      ) {
+        returnTo.current = path.current
+      }
       if (next.startsWith('edit/') && !path.current.startsWith('edit/')) setPreview(true)
       path.current = next
       setSettingsDirty(false)
@@ -186,10 +200,12 @@ function App() {
     window.addEventListener('hashchange', move)
     window.addEventListener('beforeunload', leave)
     window.addEventListener('keydown', keys)
+    window.addEventListener('echo-refresh-library', refreshSettings)
     return () => {
       window.removeEventListener('hashchange', move)
       window.removeEventListener('beforeunload', leave)
       window.removeEventListener('keydown', keys)
+      window.removeEventListener('echo-refresh-library', refreshSettings)
     }
   }, [refresh])
   useEffect(() => {
@@ -255,6 +271,7 @@ function App() {
   }
   async function update(next: Settings) {
     apply(await request<State>('settings', next))
+    window.dispatchEvent(new Event('echo-session-check'))
   }
   function favorite(b: Bot) {
     run(async () => apply(await request<State>('bots/' + b.id + '/favorite', {})))
@@ -280,6 +297,25 @@ function App() {
     </div>
   )
   const tasks = <JobList library={library} jobs={jobs} connected={connected} chat={chat} />
+  const lock = security.status.mode === 'password' && !security.status.demo && (
+    <button
+      type="button"
+      className="icon secure-lock"
+      title="지금 잠금"
+      aria-label="지금 잠금"
+      disabled={security.busy || editorState.busy}
+      onClick={() => {
+        if (
+          (dirty || chatMode) &&
+          !confirm('잠그면 저장하지 않은 변경과 입력 중인 글이 지워집니다. 지금 잠글까요?')
+        )
+          return
+        run(() => security.change('lock'))
+      }}
+    >
+      <LockKeyhole size={17} />
+    </button>
+  )
   const back = () => navigate(returnTo.current)
   const jobStatus = pending.length
     ? pending.length > 1
@@ -317,6 +353,7 @@ function App() {
             <small className="edit-signal" role="status">
               {editorState.busy ? '저장 중…' : editorState.dirty ? '수정 중' : bot ? '저장됨' : ''}
             </small>
+            {lock}
             <button
               className="secondary wide"
               onClick={() => setPreview(!previewOpen)}
@@ -351,13 +388,39 @@ function App() {
                 echo<span>.ai</span>
               </span>
             </button>
-            {chatMode ? (
-              <button className="to-list" onClick={homePage}>
-                <MessagesSquare size={16} />
-                대화 목록
-              </button>
+            {configuring ? (
+              <b className="top-title">전체 설정</b>
             ) : (
-              <b className="top-title">{configuring ? '전체 설정' : '대화'}</b>
+              <nav className="resource-nav" aria-label="주요 메뉴">
+                <button
+                  aria-current={home || chatMode ? 'page' : undefined}
+                  onClick={resources && isRoom(returnTo.current) ? back : homePage}
+                  title={
+                    chatMode
+                      ? '대화 목록'
+                      : resources && isRoom(returnTo.current)
+                        ? '채팅으로 돌아가기'
+                        : '대화'
+                  }
+                >
+                  <MessagesSquare size={16} />
+                  대화
+                </button>
+                <button
+                  aria-current={page === 'actors' ? 'page' : undefined}
+                  onClick={() => navigate('actors')}
+                >
+                  <UsersRound size={16} />
+                  캐릭터
+                </button>
+                <button
+                  aria-current={page === 'gallery' ? 'page' : undefined}
+                  onClick={() => navigate('gallery')}
+                >
+                  <Images size={16} />
+                  이미지
+                </button>
+              </nav>
             )}
             <span className="spacer" />
             {home && (
@@ -397,6 +460,7 @@ function App() {
               <Activity size={17} />
               {(!!pending.length || !connected) && <span>{jobStatus}</span>}
             </button>
+            {lock}
             <button
               className="icon theme"
               title={dark ? '라이트 모드' : '다크 모드'}
@@ -436,8 +500,12 @@ function App() {
           </aside>
         </>
       )}
-      <main key={route} className={home ? 'desk-main' : ''}>
-        {editing ? (
+      <main key={route} className={home ? 'desk-main' : resources ? 'resource-main ' + page + '-main' : ''}>
+        {page === 'actors' ? (
+          <ActorLibraryPanel onDirty={setSettingsDirty} />
+        ) : page === 'gallery' ? (
+          <GalleryPage onDirty={setSettingsDirty} />
+        ) : editing ? (
           editorBot ? (
             <BotEditor
               ref={editorRef}
@@ -468,6 +536,7 @@ function App() {
             onClose={back}
             initialTab={tab}
             onDirty={setSettingsDirty}
+            pending={pending.length > 0}
             initialProvider={
               mode === 'openrouter' || mode === 'lmstudio' || mode === 'strata' || mode === 'vertex'
                 ? mode
@@ -481,6 +550,7 @@ function App() {
           room && bot ? (
             <Chat
               key={room.id}
+              onDirty={setSettingsDirty}
               room={room}
               bot={bot}
               library={library}
@@ -560,4 +630,8 @@ function App() {
     </div>
   )
 }
-createRoot(document.getElementById('root')!).render(<App />)
+createRoot(document.getElementById('root')!).render(
+  <SecurityBoundary initial={startSession()}>
+    <App />
+  </SecurityBoundary>,
+)

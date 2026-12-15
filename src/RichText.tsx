@@ -2,6 +2,7 @@ import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'rea
 import { Marked, type Token } from 'marked'
 import DOMPurify from 'dompurify'
 import type { Bot } from '../shared.ts'
+import { displayAssets, galleryKey, localImagePath, type AssetBinding } from '../gallery.ts'
 import { matchWidget } from '../widgetCall.ts'
 import type { DisplayValue, renderWidget, WidgetState } from './component.ts'
 import { preparedScript, ReactWidget } from './ReactWidget.tsx'
@@ -13,7 +14,19 @@ const allowedTags = (
 ).split(' ')
 
 // Markdown, shorthand and HTML all resolve against this bot's local gallery.
-export function resolveLocalImage(src: string, images: Bot['images']) {
+export function resolveLocalImage(
+  src: string,
+  images: Bot['images'],
+  assets?: AssetBinding[],
+): Bot['images'][number] | undefined {
+  const path = localImagePath(src)
+  if (path) {
+    const key = galleryKey(path)
+    const file = assets?.find(
+      (a) => galleryKey(a.path) === key && /^\/(uploads|art)\/[\w-]+\.webp$/.test(a.url),
+    )
+    if (file) return { id: file.path, name: file.path, url: file.url }
+  }
   if (!src.startsWith('asset:')) return
   let name = src.slice(6)
   try {
@@ -24,19 +37,19 @@ export function resolveLocalImage(src: string, images: Bot['images']) {
   return images.find((item) => item.name === name && /^\/(uploads|art)\/[\w-]+\.webp$/.test(item.url))
 }
 
-function sanitize(html: string, images: Bot['images']) {
+function sanitize(html: string, images: Bot['images'], assets: AssetBinding[]) {
   const fragment =
     DOMPurify.sanitize(html, {
       RETURN_DOM_FRAGMENT: true,
       ALLOWED_TAGS: allowedTags,
       ALLOWED_ATTR: ['alt', 'href', 'src', 'title', 'open', 'value', 'max', 'min', 'start'],
-      ALLOWED_URI_REGEXP: /^(?:asset:|https?:\/\/|[0-9])/i,
+      ALLOWED_URI_REGEXP: /^(?:asset:|\/images\/|https?:\/\/|[0-9])/i,
       ALLOW_DATA_ATTR: false,
       ALLOW_ARIA_ATTR: false,
     }) ?? document.createDocumentFragment()
   // Never mount a URL supplied by a message as an image, even a local one.
   for (const img of fragment.querySelectorAll('img')) {
-    const asset = resolveLocalImage(img.getAttribute('src') ?? '', images)
+    const asset = resolveLocalImage(img.getAttribute('src') ?? '', images, assets)
     if (asset) {
       img.loading = 'lazy'
       img.src = asset.url
@@ -97,13 +110,23 @@ function highlightDialogue(fragment: DocumentFragment) {
   }
 }
 
-function Markup({ html, images, dialogue }: { html: string; images: Bot['images']; dialogue: boolean }) {
+function Markup({
+  html,
+  images,
+  assets,
+  dialogue,
+}: {
+  html: string
+  images: Bot['images']
+  assets: AssetBinding[]
+  dialogue: boolean
+}) {
   const container = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
-    const fragment = sanitize(html, images)
+    const fragment = sanitize(html, images, assets)
     if (dialogue) highlightDialogue(fragment)
     container.current?.replaceChildren(fragment)
-  }, [html, images, dialogue])
+  }, [html, images, assets, dialogue])
   return <div ref={container} className="echo-rich-markup" />
 }
 
@@ -438,12 +461,15 @@ export function richBlocks(content: string, components: Bot['components']) {
 export const RichText = memo(function RichText({
   content,
   bot,
+  snapshot,
   dialogue = true,
 }: {
   content: string
   bot: Bot
+  snapshot?: AssetBinding[]
   dialogue?: boolean
 }) {
+  const assets = useMemo(() => snapshot ?? displayAssets(bot), [bot, snapshot])
   const parts = useMemo(() => {
     try {
       return richBlocks(content, bot.components)
@@ -458,7 +484,7 @@ export const RichText = memo(function RichText({
           part.jsx !== undefined ? (
             <Widget key={i + part.jsx} source={part.jsx} components={bot.components} bot={bot} />
           ) : (
-            <Markup key={i} html={part.html ?? ''} images={bot.images} dialogue={dialogue} />
+            <Markup key={i} html={part.html ?? ''} images={bot.images} assets={assets} dialogue={dialogue} />
           ),
         )
       ) : (

@@ -1,4 +1,5 @@
 import type { ModelOption } from '../shared.ts'
+import { routerOptions, routerParameters, type RouterReasoning } from '../openRouterReasoning.ts'
 import { vertexCatalog, vertexHeaders, VertexError } from './vertex.ts'
 import { vertexTarget } from '../vertexTarget.ts'
 
@@ -14,6 +15,7 @@ export type ModelConfig = {
   temperature: number
   maxTokens: number
   disableReasoning?: boolean
+  routerReasoning?: RouterReasoning
 }
 
 export type Turn = { role: 'user' | 'assistant'; content: string }
@@ -71,8 +73,9 @@ const statusHints: Record<number, string> = {
   429: '사용량 한도나 요청 빈도를 확인하세요.',
 }
 
-// Match known LM Studio errors locally. Do not echo arbitrary model names, paths or prompt text.
-async function lmStudioHint(response: Response) {
+// Parse only a bounded error payload. No upstream text, URLs, or headers go into the job journal.
+type ServerError = { code?: number | string; message?: string; metadata?: { error_type?: string } }
+async function readServerError(response: Response): Promise<ServerError | undefined> {
   const reader = response.body?.getReader()
   if (!reader) return
   try {
@@ -86,16 +89,44 @@ async function lmStudioHint(response: Response) {
       if (remaining < 0) return
       text += decoder.decode(value, { stream: true })
     }
-    const message = JSON.parse(text + decoder.decode())?.error?.message
-    if (typeof message !== 'string') return
-    if (/model loading was stopped due to insufficient system resources/i.test(message)) {
-      return 'LM Studio가 메모리 부족으로 모델 로드를 중단했습니다. 사용하지 않는 모델을 내린 뒤 선택한 모델을 불러오세요.'
-    }
+    return JSON.parse(text + decoder.decode())?.error
   } catch {
     // Unrecognized or incomplete errors use the same generic status hint as before.
   } finally {
     await reader.cancel().catch(() => {})
   }
+}
+
+function routerError(error?: ServerError, response?: Response) {
+  const status = Number(error?.code)
+  const code =
+    response?.status ?? (Number.isInteger(status) && status >= 400 && status < 600 ? status : undefined)
+  const type = error?.metadata?.error_type
+  const title = 'OpenRouter 오류' + (code ? ` (${code})` : '') + '. '
+  if (code === 429 || type === 'rate_limit_exceeded') {
+    const delay = response?.headers.get('retry-after')
+    const wait = delay && /^\d{1,6}$/.test(delay) && Number(delay) > 0 ? Number(delay) + '초' : '잠시'
+    return new ProviderError(
+      title +
+        `요청이 제한되었습니다. ${wait} 후 다시 시도하세요. 계속되면 무료 모델 한도와 제공업체 혼잡 여부를 확인하세요.`,
+    )
+  }
+  const message = typeof error?.message === 'string' ? error.message : ''
+  if (code === 404 && /data policy|privacy settings|data collection/i.test(message))
+    return new ProviderError(title + '현재 데이터 정책에 맞는 제공업체가 없습니다. 다른 모델을 선택하세요.')
+  if (code === 404 && /required parameters|support.*parameters|structured outputs/i.test(message))
+    return new ProviderError(
+      title + '요청한 출력 형식을 지원하는 제공업체가 없습니다. 모델 배정을 확인하세요.',
+    )
+  if (type === 'context_length_exceeded')
+    return new ProviderError(
+      title + '모델의 컨텍스트 크기를 초과했습니다. 입력 한도와 출력 길이를 확인하세요.',
+    )
+  return new ProviderError(
+    title +
+      ((code && statusHints[code]) ||
+        '모델 제공업체에서 요청을 완료하지 못했습니다. 잠시 후 다시 시도하세요.'),
+  )
 }
 
 async function request<T>(
@@ -122,7 +153,13 @@ async function request<T>(
     })
     if (!response.ok) {
       const localError = config.provider === 'lmstudio' && response.status === 400
-      const detail = localError ? await lmStudioHint(response) : undefined
+      if (config.provider === 'openrouter') throw routerError(await readServerError(response), response)
+      const message = localError ? (await readServerError(response))?.message : undefined
+      const detail =
+        typeof message === 'string' &&
+        /model loading was stopped due to insufficient system resources/i.test(message)
+          ? 'LM Studio가 메모리 부족으로 모델 로드를 중단했습니다. 사용하지 않는 모델을 내린 뒤 선택한 모델을 불러오세요.'
+          : undefined
       if (!localError) await response.body?.cancel()
       const vertexHint =
         config.provider === 'vertex' && [401, 403].includes(response.status)
@@ -155,6 +192,7 @@ type ModelInfo = {
   name?: string
   supportedGenerationMethods?: string[]
   supported_parameters?: string[]
+  reasoning?: Parameters<typeof routerOptions>[1]
   context_length?: number
   max_model_len?: number
   pricing?: { prompt?: string; completion?: string; request?: string }
@@ -214,6 +252,7 @@ async function catalog(config: ModelConfig, signal?: AbortSignal): Promise<Model
         )
           continue
         if (typeof item.name === 'string' && item.name.trim()) option.name = item.name
+        if (item.reasoning) option.routerOptions = routerOptions(id, item.reasoning)
         const p = item.pricing
         if (p && [p.prompt, p.completion, p.request].some((value) => Number(value) > 0)) option.price = 'paid'
         else if (
@@ -324,6 +363,7 @@ function generationRequest(config: ModelConfig, system: string, turns: Turn[], s
       messages: [{ role: reasoning ? 'developer' : 'system', content: system }, ...messages],
       stream: true,
       ...(provider === 'lmstudio' && config.disableReasoning ? { reasoning_effort: 'none' } : {}),
+      ...(provider === 'openrouter' ? routerParameters(model, config.routerReasoning) : {}),
       ...(schema && provider === 'openrouter' ? { provider: { require_parameters: true } } : {}),
       ...(schema && provider !== 'custom'
         ? {
@@ -369,14 +409,68 @@ async function* events(response: Response) {
 }
 
 type TextPart = { type?: string; text?: string; thought?: boolean }
+type Completion = {
+  content?: string | null
+  reasoning?: string
+  reasoning_content?: string
+  reasoning_details?: unknown[]
+  refusal?: string
+}
 type Packet = {
-  error?: unknown
+  error?: ServerError
   type?: string
   delta?: TextPart
   content?: TextPart[]
   candidates?: { content?: { parts?: TextPart[] }; finishReason?: string }[]
   promptFeedback?: { blockReason?: string }
-  choices?: { delta?: { content?: string }; message?: { content?: string }; finish_reason?: string }[]
+  choices?: { delta?: Completion; message?: Completion; finish_reason?: string; error?: ServerError }[]
+  usage?: { completion_tokens?: number; completion_tokens_details?: { reasoning_tokens?: number } }
+}
+
+// The last SSE usage frame may follow a finish_reason, with no visible text.
+// Keep only counts and a boolean, never the model's private reasoning.
+class RouterReply {
+  reasoning = false
+  reasoningTokens?: number
+  outputTokens?: number
+
+  inspect(packet: Packet) {
+    const choice = packet.choices?.[0]
+    if (packet.error || choice?.error || packet.type === 'error' || choice?.finish_reason === 'error')
+      throw routerError(packet.error ?? choice?.error)
+    const part = choice?.delta ?? choice?.message
+    if (choice?.finish_reason === 'content_filter' || part?.refusal)
+      throw new ProviderError('OpenRouter 모델 제공업체의 콘텐츠 필터로 답변이 제한되었습니다.')
+    this.reasoning ||= !!(part?.reasoning || part?.reasoning_content || part?.reasoning_details?.length)
+    const usage = packet.usage
+    const reasoning = usage?.completion_tokens_details?.reasoning_tokens
+    const output = usage?.completion_tokens
+    if (typeof reasoning === 'number' && Number.isSafeInteger(reasoning) && reasoning > 0)
+      this.reasoningTokens = reasoning
+    if (typeof output === 'number' && Number.isSafeInteger(output) && output > 0) this.outputTokens = output
+  }
+
+  empty(maxTokens: number, reachedLimit: boolean, memory: boolean) {
+    const format = (n: number) => n.toLocaleString('ko-KR')
+    const destination = memory
+      ? '모델 배정에서 기억에 쓰는 모델의 최대 출력을'
+      : '채팅방 설정 → 출력에서 출력 길이를'
+    const limit = reachedLimit || (this.outputTokens ?? 0) >= maxTokens
+    const start = limit
+      ? `OpenRouter가 답변을 쓰기 전에 출력 한도(${format(maxTokens)}토큰)에 도달했습니다.`
+      : 'OpenRouter가 답변 본문을 보내지 않았습니다.'
+    if (this.reasoningTokens || this.reasoning) {
+      const usage =
+        this.outputTokens && this.reasoningTokens
+          ? `출력 ${format(this.outputTokens)}토큰 중 ${format(this.reasoningTokens)}토큰을 추론에 썼습니다.`
+          : '추론만 수신했습니다.'
+      return new ProviderError(
+        `${start} ${usage} ${destination} 늘려 보세요. 지원 모델은 추론 강도도 낮출 수 있습니다.`,
+      )
+    }
+    if (limit) return new ProviderError(`${start} ${destination} 늘려 보세요.`)
+    return new ProviderError(`${start} OpenRouter 로그에서 종료 사유와 요청 제한 여부를 확인하세요.`)
+  }
 }
 
 function extract(provider: Provider, packet: Packet) {
@@ -422,8 +516,10 @@ export async function generate(
     let result = ''
     let complete = false
     let reachedLimit = false
+    const router = config.provider === 'openrouter' ? new RouterReply() : undefined
     function consume(packet: Packet) {
       abort.throwIfAborted()
+      if (packet) router?.inspect(packet)
       const { text, done } = extract(config.provider, packet)
       reachedLimit ||= packet.choices?.[0]?.finish_reason === 'length'
       complete ||= done
@@ -446,6 +542,7 @@ export async function generate(
       }
     }
     if (!complete) throw new ProviderError('응답이 끝나기 전에 연결이 끊어졌습니다. 다시 시도하세요.')
+    if (!result.trim() && router) throw router.empty(config.maxTokens, reachedLimit, !!schema)
     if (!result.trim() && reachedLimit && config.provider === 'lmstudio') {
       throw new ProviderError(
         '답변을 쓰기 전에 출력 한도에 도달했습니다. 최대 출력 토큰을 늘리거나 지원 모델에서 전체 설정의 추론 끄기를 켜세요.',

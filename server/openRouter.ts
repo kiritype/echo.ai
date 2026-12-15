@@ -1,4 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto'
+import { z } from 'zod'
 import type { Express } from 'express'
 import type { ModelConfig } from './providers.ts'
 import { DEFAULT_URLS } from './providers.ts'
@@ -62,7 +63,19 @@ export function registerOpenRouter(app: Express) {
     app.post('/api/openrouter/authorize', (req, res) => {
       if (approvals.size >= 16) throw new Error('진행 중인 승인을 취소하거나 잠시 뒤 다시 시도하세요.')
       const host = req.get('host')!
-      const connection = idSchema.parse(req.body.connectionId)
+      const {
+        connectionId: connection,
+        limit,
+        expiration,
+      } = z
+        .object({
+          connectionId: idSchema,
+          limit: z.number().positive().lt(1_000_000).multipleOf(0.01).optional(),
+          expiration: z
+            .enum(['1-hour', '1-day', '7-days', '30-days', '90-days', '180-days', '1-year', 'never'])
+            .optional(),
+        })
+        .parse(req.body)
       const receipt = 'oauth:' + token()
       const state = token()
       const verifier = token()
@@ -73,6 +86,8 @@ export function registerOpenRouter(app: Express) {
         code_challenge: createHash('sha256').update(verifier).digest('base64url'),
         code_challenge_method: 'S256',
         key_label: 'Echo AI',
+        ...(limit !== undefined && { limit: limit.toFixed(2) }),
+        ...(expiration && { expiration }),
         state,
       })
       res.json({ receipt, url: 'https://openrouter.ai/auth?' + query })
@@ -98,5 +113,10 @@ export function registerOpenRouter(app: Express) {
       throw new Error('OpenRouter 승인이 만료되었거나 연결이 다릅니다. 다시 승인하세요.')
     return { ...cfg, apiKey: flow.key }
   }
-  return { registerLocalRoutes, authorize, consume: (receipt: string) => approvals.delete(receipt) }
+  return {
+    registerLocalRoutes,
+    authorize,
+    clear: () => approvals.clear(),
+    consume: (receipt: string) => approvals.delete(receipt),
+  }
 }

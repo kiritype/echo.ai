@@ -27,6 +27,10 @@ import {
   ArrowDown,
 } from 'lucide-react'
 import { Picker, upload, downloadJSON } from './EditorFiles.tsx'
+import { localFetch } from './api.ts'
+import { retireExpression } from '../actors.ts'
+import { scopedWorkAssets } from '../workAssets.ts'
+import { WorkAssets } from './WorkAssets.tsx'
 import { CharacterEditor } from './CharacterEditor.tsx'
 import { EditorPreview } from './EditorPreview.tsx'
 import { changes, jsxName, sections, type Section } from './editorState.ts'
@@ -322,7 +326,7 @@ function Versions({
     const controller = new AbortController()
     async function load() {
       try {
-        const response = await fetch('/api/bots/' + encodeURIComponent(id) + '/history', {
+        const response = await localFetch('/api/bots/' + encodeURIComponent(id) + '/history', {
           signal: controller.signal,
         })
         if (response.status === 404) return setHistory([])
@@ -376,7 +380,7 @@ function Versions({
                     <strong>{value.title}</strong>
                     <div className="hint">
                       등장인물 {value.characters.length} · 로어북 {value.lore.length} · 이미지{' '}
-                      {value.images.length} · JSX {value.components.length}
+                      {value.images.filter((image) => !image.retired).length} · JSX {value.components.length}
                     </div>
                   </div>
                 </div>
@@ -431,6 +435,7 @@ export function BotEditor({ ref, bot, initialCast, settings, onSave, onState, pr
   }
   const feedback = useRef<HTMLDivElement>(null)
   const { characters, lore, images, components } = draft
+  const activeImages = useMemo(() => images.filter((image) => !image.retired), [images])
   const defaults = draft.roomDefaults ?? { loreBudget: 4000, summaryGuide: '' }
   const stateWidget = draft.stateWidget
   useImperativeHandle(ref, () => ({ save }))
@@ -456,6 +461,18 @@ export function BotEditor({ ref, bot, initialCast, settings, onSave, onState, pr
     setError('')
   }
 
+  function changeImageList(next: Bot['images']) {
+    // The visible collection excludes old expression keys that existing messages can still reference.
+    const keep = new Set(next.map((image) => image.id))
+    const archived = images.filter((image) => image.retired)
+    for (const image of activeImages) {
+      if (image.expressionId && !keep.has(image.id)) {
+        archived.push(retireExpression(image))
+      }
+    }
+    edit({ images: [...next, ...archived] })
+  }
+
   async function run(label: string, work: () => Promise<void>) {
     setError('')
     setNotice('')
@@ -476,7 +493,7 @@ export function BotEditor({ ref, bot, initialCast, settings, onSave, onState, pr
       scroll.current[section] = 0
       if (content.current) content.current.scrollTop = 0
       if (section === '등장인물') resetCast((n) => n + 1)
-      const items = section === '내부 이미지' ? images : section === '로어북' ? lore : components
+      const items = section === '내부 이미지' ? activeImages : section === '로어북' ? lore : components
       const page = Math.max(0, Math.floor(items.findIndex((item) => item.id === id) / 60))
       setSelections((previous) => ({
         ...previous,
@@ -512,8 +529,8 @@ export function BotEditor({ ref, bot, initialCast, settings, onSave, onState, pr
       const issue = loreIssue(l.title, l.keywords)
       if (issue) return invalid('로어북', issue, l.id)
     }
-    const assets = new Set<string>()
-    for (const i of images) {
+    const assets = new Set(images.filter((i) => i.retired).map((i) => i.name.trim()))
+    for (const i of activeImages) {
       const key = i.name.trim()
       if (!assetName.test(key))
         return invalid(
@@ -521,7 +538,8 @@ export function BotEditor({ ref, bot, initialCast, settings, onSave, onState, pr
           '이미지 이름에는 한글, 영문, 숫자, 밑줄과 하이픈을 사용할 수 있습니다.',
           i.id,
         )
-      if (assets.has(key)) return invalid('내부 이미지', '이미지 이름이 중복됩니다.', i.id)
+      if (assets.has(key))
+        return invalid('내부 이미지', '이미 사용한 참조키입니다. 새 이름을 입력하세요.', i.id)
       assets.add(key)
     }
     const names = new Set<string>()
@@ -547,7 +565,7 @@ export function BotEditor({ ref, bot, initialCast, settings, onSave, onState, pr
       )
     let success = false
     await run('저장 중…', async () => {
-      const next: Bot = {
+      const next = scopedWorkAssets({
         id: bot.id,
         sourceId: bot.sourceId,
         title: draft.title.trim(),
@@ -555,8 +573,10 @@ export function BotEditor({ ref, bot, initialCast, settings, onSave, onState, pr
         description: draft.description,
         cover: draft.cover,
         prompt: draft.prompt,
+        assets: draft.assets,
         roomDefaults: draft.roomDefaults,
         loreIncludeOpening: draft.loreIncludeOpening,
+        preferLongerNames: draft.preferLongerNames,
         stateWidget: stateWidget && {
           name: stateWidget.name.trim(),
           keywordProps: props,
@@ -581,7 +601,7 @@ export function BotEditor({ ref, bot, initialCast, settings, onSave, onState, pr
         })),
         images: images.map((i) => ({ ...i, name: i.name.trim() })),
         components: components.map((c) => ({ ...c, name: c.name.trim() })),
-      }
+      })
       await onSave(next)
       setSaved(next)
       setDraft(next)
@@ -704,6 +724,17 @@ export function BotEditor({ ref, bot, initialCast, settings, onSave, onState, pr
           value={value}
           onChange={(e) => assign(e.target.value)}
         />
+        {!code && (
+          <WorkAssets
+            fieldId={fieldId}
+            text={value}
+            assets={draft.assets}
+            change={(assets, next) => {
+              if (next !== undefined) assign(next)
+              edit({ assets })
+            }}
+          />
+        )}
       </div>
     )
   }
@@ -728,7 +759,7 @@ export function BotEditor({ ref, bot, initialCast, settings, onSave, onState, pr
     '첫 장면': 1 + openings.length,
     등장인물: characters.length,
     로어북: lore.length,
-    '내부 이미지': images.length,
+    '내부 이미지': activeImages.length,
     JSX: components.length,
   }
   return (
@@ -1024,6 +1055,7 @@ export function BotEditor({ ref, bot, initialCast, settings, onSave, onState, pr
                 gallery={selection.gallery}
                 showGallery={(gallery) => updateSelection({ gallery })}
                 bot={draft}
+                userName={settings.userName}
                 change={edit}
                 insert={insert}
                 upload={uploadForCharacter}
@@ -1117,8 +1149,8 @@ export function BotEditor({ ref, bot, initialCast, settings, onSave, onState, pr
             {tab === '내부 이미지' && (
               <Collection
                 {...list}
-                items={images}
-                change={(images) => edit({ images })}
+                items={activeImages}
+                change={changeImageList}
                 hint="이름을 지정하면 대화 중에 해당 장면을 이미지로 보여 줄 수 있습니다."
                 add={imagePicker('이미지 추가', (url, file) => {
                   const id = crypto.randomUUID()
@@ -1142,15 +1174,23 @@ export function BotEditor({ ref, bot, initialCast, settings, onSave, onState, pr
                         <input
                           maxLength={100}
                           value={image.name}
+                          readOnly={!!image.expressionId}
                           onChange={(e) => update({ name: e.target.value })}
                         />
                       </label>
-                      {imagePicker('이미지 교체', (url) => update({ url }))}
+                      {!image.expressionId && imagePicker('이미지 교체', (url) => update({ url }))}
                     </div>
+                    {image.expressionId && (
+                      <small>
+                        이전 대화의 표정을 보존하기 위해 이미지와 참조키, 연결 대상을 고정합니다. 삭제해도
+                        이전 대화의 이미지는 남습니다.
+                      </small>
+                    )}
                     <label className="field">
                       연결 대상
                       <select
                         value={image.characterId ?? ''}
+                        disabled={!!image.expressionId}
                         onChange={(e) => update({ characterId: e.target.value || undefined })}
                       >
                         <option value="">작품 공통</option>

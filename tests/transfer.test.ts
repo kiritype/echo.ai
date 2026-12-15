@@ -2,26 +2,29 @@ import assert from 'node:assert/strict'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { once } from 'node:events'
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
-import { createServer } from 'node:http'
+import { createServer, request as httpRequest } from 'node:http'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { buffer } from 'node:stream/consumers'
 import test, { type TestContext } from 'node:test'
+import { setTimeout as delay } from 'node:timers/promises'
 import sharp from 'sharp'
 import yauzl from 'yauzl'
 import yazl from 'yazl'
 import { createApp } from '../server/app.ts'
+import { BOX_OVERHEAD, openBox, seal } from '../server/cryptoBox.ts'
 import { seeds } from '../server/seeds.ts'
 import type { Bot } from '../shared.ts'
 import { widgetKey } from '../widgetKey.ts'
+import { scopedWorkAssets } from '../workAssets.ts'
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
 const privateMarker = 'local-only-' + randomUUID()
 
-async function instance(t: TestContext) {
+async function instance(t: TestContext, mediaKey?: Buffer) {
   const root = resolve(tmpdir())
   const dir = await mkdtemp(join(root, 'echo-transfer-'))
-  const { app, db } = createApp(dir)
+  const { app, db } = createApp(dir, { mediaKey })
   const server = createServer(app)
   t.after(async () => {
     await server[Symbol.asyncDispose]()
@@ -66,7 +69,7 @@ async function instance(t: TestContext) {
     assert.match(id, uuid)
     return db.bot(id)
   }
-  return { dir, db, request, api, download, imported }
+  return { dir, db, request, api, download, imported, origin }
 }
 
 async function unpack(bytes: Buffer) {
@@ -160,6 +163,109 @@ test('imported room defaults and widget selection are preserved without overridi
     roomDefaults: { ...roomDefaults, loreBudget: 32001 },
   }
   assert.equal((await target.request('works/import', await zip(oversized))).status, 400)
+})
+
+test('work ZIP exports active expression files and roles but not room copies or library identities', async (t) => {
+  const app = await instance(t)
+  const bot = story('', '')
+  const person = bot.characters[1]
+  const id = randomUUID()
+  const expressionId = randomUUID()
+  person.actorSource = { id, version: 2 }
+  person.portable = true
+  person.role = '작품 작가'
+  bot.images = [
+    { id: 'i1', characterId: person.id, expressionId, name: 'actor_1', url: '/art/zero.webp' },
+    { id: 'i2', name: 'actor_retired', retired: true, url: '/uploads/unavailable.webp' },
+  ]
+  app.db.saveBot(bot)
+  const room = app.db.start(bot)
+  await app.api('rooms/' + room.id + '/guests', {
+    baseUpdated: room.updated,
+    guestCharacters: [{ ...person, id: 'guest-room', name: '방 전용', description: privateMarker }],
+    guestImages: [
+      { id: 'i3', characterId: 'guest-room', name: 'room_only', url: '/uploads/unavailable.webp' },
+    ],
+  })
+  const zip = await app.download(bot, 'echo')
+  const entries = await unpack(zip)
+  const text = entries.get('work.json')!.toString()
+  for (const key of [id, expressionId, 'actorSource', 'actor_retired', 'room_only'])
+    assert.ok(!text.includes(key))
+  const copy = await app.imported('import', zip)
+  assert.equal(copy.characters[1].role, '작품 작가')
+  assert.equal(copy.characters[1].portable, true)
+  assert.equal(copy.images[0].name, 'actor_1')
+  assert.equal(copy.images[0].characterId, person.id)
+  assert.equal(copy.images.length, 1)
+  assert.equal(app.db.bot(bot.id).images.length, 2)
+})
+
+test('work snapshots retain only paths referenced by their own Markdown fields', () => {
+  const bot = story('', '')
+  const names = ['프롬프트', '인사', '첫 장면', '로어북', '인물', '배역', '삭제']
+  const bindings = names.map((name) => ({ path: name + '.png', url: '/art/zero.webp' }))
+  bot.assets = bindings
+  bot.prompt = '![](/images/프롬프트.png)'
+  bot.greeting = '![](http://localhost:54321/images/인사.png)'
+  bot.openings![0].content = '![](/images/첫%20장면.png)'
+  bot.lore = [
+    { id: 'l', title: '배경', keywords: [], content: '![](/images/로어북.png)', enabled: true, always: true },
+  ]
+  bot.characters[0].description = '![](/images/인물.png)'
+  bot.characters[0].role = '![](asset:배역.png)'
+  bot.characters[0].assets = bindings
+  bot.characters[1].description = '![](/images/인물.png)'
+  const next = scopedWorkAssets(bot)
+  assert.deepEqual(next.assets, bindings.slice(0, 4))
+  assert.deepEqual(next.characters[0].assets, bindings.slice(4, 6))
+  assert.equal(next.characters[1].assets, undefined)
+  assert.equal(bot.assets.length, 7)
+  assert.equal(bot.characters[0].assets.length, 7)
+})
+
+test('Echo ZIP remaps linked Markdown files once without binding the recipient’s gallery', async (t) => {
+  const source = await instance(t, randomBytes(32))
+  const target = await instance(t, randomBytes(32))
+  const art = await readFile(new URL('../public/art/zero.webp', import.meta.url))
+  async function upload(app: typeof source) {
+    const res = await app.request('upload', art, 'image/webp')
+    assert.ok(res.ok)
+    return (await res.json()).url as string
+  }
+  const url = await upload(source)
+  const localUrl = await upload(target)
+  const gallery = await target.api('gallery', {
+    revision: 1,
+    folders: [],
+    items: ['개인.png', '배경.png'].map((path) => ({ id: randomUUID(), path, url: localUrl })),
+  })
+  const bot = story('', '')
+  bot.images = []
+  bot.prompt = '![](/images/배경.png) ![](/images/개인.png)'
+  const removed = { path: privateMarker + '.png', url: '/uploads/unavailable.webp' }
+  bot.assets = [{ path: '배경.png', url }, removed]
+  bot.characters[0].description = '![](/images/이슬/복장코드/상황코드.png)'
+  bot.characters[0].assets = [{ path: '이슬/1/94.png', url }, { path: '이슬/2/95.png', url }, removed]
+  source.db.saveBot(bot)
+  const zip = await source.download(bot, 'echo')
+  const files = await unpack(zip)
+  assert.deepEqual(new Set(files.keys()), new Set(['work.json', url.slice(1)]))
+  const copy = await target.imported('import', zip)
+  const remapped = copy.assets![0].url
+  assert.notEqual(remapped, url)
+  assert.notEqual(remapped, localUrl)
+  assert.deepEqual(copy.assets, [{ path: '배경.png', url: remapped }])
+  assert.deepEqual(copy.characters[0].assets, [
+    { path: '이슬/1/94.png', url: remapped },
+    { path: '이슬/2/95.png', url: remapped },
+  ])
+  assert.equal(copy.prompt, bot.prompt)
+  assert.equal(copy.characters[0].description, bot.characters[0].description)
+  assert.deepEqual(await target.api('gallery'), gallery)
+  const exported = await unpack(await target.download(copy, 'echo'))
+  assert.deepEqual(exported.get(remapped.slice(1)), files.get(url.slice(1)))
+  assert.equal(exported.size, 2)
 })
 
 test('long titles keep emoji intact when naming the download and its imported copy', async (t) => {
@@ -273,6 +379,78 @@ test('Echo ZIP moves only the current work and its original images, including sh
   assert.ok((await readFile(join(source.dir, upload))).equals(original))
 })
 
+test('protected uploads and widgets decrypt only at their own path and only for the local app', async (t) => {
+  const key = randomBytes(32)
+  const { dir, db, request, origin, api, download, imported } = await instance(t, key)
+  const png = await sharp({ create: { width: 4, height: 6, channels: 3, background: '#ae7600' } })
+    .png()
+    .toBuffer()
+  const { url } = await (await request('upload', png, 'image/png')).json()
+  const path = url.slice(1)
+  const saved = await readFile(join(dir, path))
+  const decoded = openBox(key, saved, path)
+  assert.equal(saved.length, decoded.length + BOX_OVERHEAD)
+  assert.equal((await sharp(decoded).metadata()).format, 'webp')
+  const image = await fetch(origin + url)
+  assert.equal(image.headers.get('content-type'), 'image/webp')
+  assert.equal(image.headers.get('cache-control'), 'no-store')
+  assert.deepEqual(Buffer.from(await image.arrayBuffer()), decoded)
+
+  const bot = story(url, '/art/zero.webp')
+  db.saveBot(bot)
+  const widget = await widgetKey(bot.id, bot.components[0])
+  const widgetPath = 'widgets/' + widget + '.js'
+  await mkdir(join(dir, 'widgets'), { recursive: true })
+  await writeFile(join(dir, widgetPath), seal(key, Buffer.from(privateMarker), widgetPath))
+  assert.deepEqual(await api('widgets/' + widget), { script: privateMarker })
+  await writeFile(join(dir, widgetPath), Buffer.from(privateMarker))
+  const failed = await request('widgets/' + widget)
+  assert.equal(failed.status, 400)
+  assert.ok(!(await failed.text()).includes(privateMarker))
+
+  const archive = await download(bot, 'echo')
+  const exported = await unpack(archive)
+  assert.deepEqual(exported.get(path), decoded)
+  const copy = await imported('import', archive)
+  const copied = await readFile(join(dir, copy.cover))
+  assert.notDeepEqual(copied, saved)
+  assert.deepEqual(openBox(key, copied, copy.cover.slice(1)), decoded)
+  await writeFile(join(dir, path), copied)
+  assert.equal((await fetch(origin + url)).status, 404)
+  assert.equal((await request('bots/' + bot.id + '/export-check', { format: 'echo' })).status, 400)
+  await writeFile(join(dir, path), decoded)
+  assert.equal((await fetch(origin + url)).status, 404)
+})
+
+test('a ZIP in progress is never staged in plaintext and is removed after failure', async (t) => {
+  const { dir, origin } = await instance(t, randomBytes(32))
+  const upload = httpRequest(origin + '/api/works/import', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/zip' },
+  })
+  const response = once(upload, 'response')
+  upload.write(Buffer.alloc(512 * 1024, privateMarker))
+  let staged: Buffer | undefined
+  try {
+    for (let i = 0; i < 100; i++) {
+      const name = (await readdir(dir)).find((file) => file.startsWith('.work-'))
+      if (name) {
+        staged = await readFile(join(dir, name))
+        if (staged.length > 256 * 1024) break
+      }
+      await delay(20)
+    }
+  } finally {
+    upload.end()
+  }
+  const [result] = await response
+  result.resume()
+  assert.equal(result.statusCode, 400)
+  assert.ok(staged && staged.length > 256 * 1024)
+  assert.ok(!staged.includes(privateMarker))
+  assert.ok(!(await readdir(dir)).some((file) => file.startsWith('.work-')))
+})
+
 test('invalid archives leave no new uploads or works, including an error after a valid image', async (t) => {
   const { db, dir, request } = await instance(t)
   const a = 'uploads/' + randomUUID() + '.webp'
@@ -300,6 +478,18 @@ test('invalid archives leave no new uploads or works, including an error after a
     Buffer.from('not a ZIP'),
     tampered,
     await pack({ ...manifest, version: 999 }, files),
+    await pack(
+      {
+        ...manifest,
+        bot: {
+          ...story('', ''),
+          images: [],
+          prompt: '![](/images/장면.png)',
+          assets: [{ path: '장면.png', url: '/' + b }],
+        },
+      },
+      [],
+    ),
     await pack({ ...manifest, bot: { ...bot, cover: '/uploads/../other.webp' } }, files),
     await pack(manifest, [...files, [a, image]]),
     await pack(manifest, [...files, ['widgets/extra.js', Buffer.from(privateMarker)]]),

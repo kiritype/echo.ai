@@ -27,7 +27,10 @@ export function selectModel(s: ConnectedSettings, role: Role, ref: ModelRef): Co
   const c = s.connections.find((c) => c.id === ref.connectionId)
   if (!c) throw new Error('삭제된 연결입니다. 모델을 다시 선택하세요.')
   const next = { ...assign(s[role], c), model: ref.model }
-  if (!sameModel(s[role], ref)) next.disableReasoning = false
+  if (!sameModel(s[role], ref)) {
+    next.disableReasoning = false
+    delete next.routerReasoning
+  }
   return { ...s, [role]: next, separate: role === 'memory' || s.separate }
 }
 

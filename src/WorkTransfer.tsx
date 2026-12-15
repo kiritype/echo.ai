@@ -2,7 +2,7 @@ import { useRef, useState } from 'react'
 import { Check, Download, FileArchive, FolderOpen, Upload } from 'lucide-react'
 import type { Bot } from '../shared.ts'
 import { Modal } from './Modal.tsx'
-import { errorText, request } from './api.ts'
+import { errorText, localFetch, request } from './api.ts'
 import './transfer.css'
 
 type Selection = { kind: 'zip'; title: string; file: File } | { kind: 'folder'; title: string; files: File[] }
@@ -48,7 +48,7 @@ function fileSize(bytes: number) {
 async function importWork(selection: Selection): Promise<{ id: string }> {
   const { title } = selection
   if (selection.kind === 'zip') {
-    const response = await fetch('/api/works/import?title=' + encodeURIComponent(title), {
+    const response = await localFetch('/api/works/import?title=' + encodeURIComponent(title), {
       method: 'POST',
       headers: { 'Content-Type': 'application/zip' },
       body: selection.file,
@@ -232,7 +232,7 @@ export function WorkTransfer({ work, close, imported }: Props) {
             </div>
             <p className="hint">
               두 형식 모두 채팅방과 대화, 기억, 대화 중 기록한 관계, 편집 이력, 설정, 실행 승인된 JSX 번들을
-              제외합니다.
+              제외합니다. 내보낸 ZIP에는 앱의 암호화가 적용되지 않습니다.
             </p>
           </>
         )}
