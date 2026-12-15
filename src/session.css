@@ -4,14 +4,13 @@
   --sp-wash: color-mix(in srgb, var(--soft) 58%, var(--surface));
   margin: 0;
   padding: 0;
-  width: min(425px, calc(100vw - 24px));
+  width: 100%;
   max-width: 100%;
   min-width: 0;
-  max-height: calc(100dvh - var(--top) - var(--session-top) - 12px);
-  overflow: auto;
-  overscroll-behavior: contain;
-  scrollbar-gutter: stable;
-  scroll-padding-block: 74px;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  overflow: hidden;
   background: var(--surface);
   color: var(--text);
   border: 1px solid var(--line);
@@ -26,7 +25,10 @@
   word-break: keep-all;
   overflow-wrap: anywhere;
 }
-.session-panel,
+.with-drawer .session-panel {
+  box-shadow: 0 5px 18px var(--shadow);
+}
+.session-panel .sp-body,
 .session-panel textarea {
   scrollbar-width: thin;
   scrollbar-color: var(--line) transparent;
@@ -36,18 +38,37 @@
   font-weight: 600;
 }
 .session-panel button:disabled {
-  cursor: wait;
+  cursor: default;
   opacity: 0.67;
 }
-.session-panel :is(nav, .sp-footer) {
-  position: sticky;
-  z-index: 1;
+.session-panel :is(.sp-heading, nav, .sp-footer) {
+  flex: none;
   display: flex;
   background: var(--surface);
 }
+.sp-heading {
+  align-items: center;
+  gap: 4px;
+  padding: 11px 12px 0 18px;
+}
+.sp-heading h2 {
+  flex: none;
+  font-size: 16px;
+  margin-right: 6px;
+}
+.sp-heading small {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.sp-heading .icon[aria-pressed='true'] {
+  color: var(--sp-ink);
+  background: var(--tint);
+}
 .session-panel nav {
-  top: 0;
-  padding: 5px 12px 0;
+  padding: 7px 8px 0;
   border-bottom: 1px solid var(--line);
 }
 .session-panel nav button {
@@ -80,11 +101,13 @@
   background: var(--sp-coral);
 }
 .session-panel .sp-footer {
-  bottom: 0;
   flex-wrap: wrap;
   gap: 8px;
   border-top: 1px solid var(--line);
   padding: 12px 17px;
+}
+.sp-footer > small {
+  width: 100%;
 }
 .session-panel .sp-footer button {
   flex: 1;
@@ -105,7 +128,17 @@
   gap: 12px;
 }
 .sp-body {
-  padding: 15px 17px 19px;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  margin: 0;
+  padding: 15px 13px 19px 17px;
+  border: 0;
+}
+.sp-body > * {
+  flex: none;
 }
 .sp-label {
   color: var(--text);
@@ -437,10 +470,28 @@
   outline-offset: 2px;
 }
 @media (max-width: 370px) {
+  .session-panel nav {
+    padding-inline: 3px;
+  }
   .session-panel nav button {
     font-size: 11px;
   }
   .sp-body {
     padding-inline: 13px;
+  }
+}
+@media (max-height: 480px) {
+  .sp-heading {
+    padding-top: 3px;
+  }
+  .session-panel nav {
+    padding-top: 2px;
+  }
+  .session-panel nav svg {
+    display: none;
+  }
+  .session-panel .sp-footer {
+    padding: 5px 12px;
+    gap: 4px;
   }
 }

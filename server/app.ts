@@ -1,12 +1,17 @@
 import express, { type Response, type ErrorRequestHandler } from 'express'
 import { z } from 'zod'
 import { mkdirSync } from 'node:fs'
-import { readFile } from 'node:fs/promises'
+import { registerMedia, readMedia } from './media.ts'
+import type { UsageEntry } from '../securityTypes.ts'
+import { runsLocally } from '../modelRoutes.ts'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
-import sharp from 'sharp'
 import type { Bot, MemoryContext, PromptSource, Room, Turn, Settings } from '../shared.ts'
 import { Store } from './store.ts'
+import { galleryFile, readGallery, saveGallery } from './gallery.ts'
+import { displayAssets, galleryKey, localImagePath, referencedPaths } from '../gallery.ts'
+import { allowsExpressions } from '../actors.ts'
+import { guestChangeSchema, readActors, saveActors, withGuests } from './actors.ts'
 import { forRoom, toggleCast } from '../cast.ts'
 import { registerOpenRouter } from './openRouter.ts'
 import { registerTransfers } from './transfer.ts'
@@ -32,9 +37,9 @@ function config(room: Room, s: Settings) {
   const { temperature, maxTokens } = room.prefs
   return { ...s.chat, temperature, maxTokens }
 }
-function compose(bot: Bot, room: Room, s: Settings, messages: Turn[]) {
+function roomInstructions(bot: Bot, room: Room) {
   const p = room.prefs
-  const prompt = [
+  return [
     bot.prompt || bot.title,
     p.guidance && '[출력 지침] ' + p.guidance,
     p.noImpersonation &&
@@ -44,6 +49,10 @@ function compose(bot: Bot, room: Room, s: Settings, messages: Turn[]) {
   ]
     .filter(Boolean)
     .join('\n\n')
+}
+function compose(bot: Bot, room: Room, s: Settings, messages: Turn[]) {
+  const p = room.prefs
+  const prompt = roomInstructions(bot, room)
   return buildContext({ ...bot, prompt }, room.memory, messages, {
     ...p,
     contextSize: s.contextSize,
@@ -109,12 +118,18 @@ const jobOptions = z.object({
   baseUpdated: z.int().optional(),
 })
 const content = z.string().trim().min(1).max(100000)
-export function createApp(dataDir: string) {
-  const uploads = join(dataDir, 'uploads')
-  mkdirSync(uploads, { recursive: true })
-  const db = new Store(join(dataDir, 'echo.sqlite'))
+export function createApp(
+  dataDir: string,
+  options: {
+    store?: Store
+    mediaKey?: Buffer
+    usage?: (entry: UsageEntry) => void
+  } = {},
+) {
+  mkdirSync(dataDir, { recursive: true })
+  const db = options.store ?? new Store(join(dataDir, 'echo.sqlite'))
   const app = express()
-  const jobs = new JobManager(db)
+  const jobs = new JobManager(db, options.usage)
   const roomBot = (room: Room) => forRoom(db.bot(room.botId), room.prefs)
   function writable(id: string, baseUpdated?: unknown) {
     if (jobs.has(id)) throw new Error('이 채팅방에서 응답을 생성 중입니다.')
@@ -146,7 +161,6 @@ export function createApp(dataDir: string) {
     res.set('Cross-Origin-Resource-Policy', 'same-origin')
     next()
   })
-  app.use('/uploads', express.static(uploads, { index: false }))
   app.use('/api', (req, res, next) => {
     res.set('Cache-Control', 'no-store')
     const archive = req.method === 'POST' && req.path === '/works/import' && req.is('application/zip')
@@ -156,36 +170,25 @@ export function createApp(dataDir: string) {
     }
     next()
   })
-  registerTransfers(app, db, dataDir)
-  app.post('/api/bots', express.json({ limit: '32mb' }))
+  if (!options.store)
+    app.get('/api/security/status', (_req, res) => res.json({ state: 'ready', demo: true, mode: 'session' }))
+  registerTransfers(app, db, dataDir, options.mediaKey)
+  app.post(
+    ['/api/bots', '/api/actors', '/api/gallery', '/api/rooms/:id/guests'],
+    express.json({ limit: '32mb' }),
+  )
   app.use('/api', express.json({ limit: '6mb' }))
-  app.post('/api/upload', express.raw({ type: 'image/*', limit: '10mb' }), async (req, res) => {
-    const file = randomUUID() + '.webp'
+  registerMedia(app, dataDir, options.mediaKey)
+  app.get(/^\/images\//i, async (req, res) => {
+    res.set('Cache-Control', 'no-store')
+    const path = localImagePath(req.path)
+    const file = path && galleryFile(db.db, path)
+    if (!file || !/^\/uploads\/[\w-]+\.webp$/.test(file)) return res.sendStatus(404)
     try {
-      if (!Buffer.isBuffer(req.body)) throw new Error()
-      const image = sharp(req.body, { limitInputPixels: 36000000 })
-      const info = await image.metadata()
-      if (!['jpeg', 'png', 'webp', 'gif', 'heif'].includes(info.format)) throw new Error()
-      await image
-        .rotate()
-        .resize(2560, 2560, { fit: 'inside', withoutEnlargement: true })
-        .webp({ quality: 91 })
-        .toFile(join(uploads, file))
-      res.json({ url: '/uploads/' + file })
+      const bytes = await readMedia(dataDir, file.slice(1), options.mediaKey)
+      res.type('image/webp').send(bytes)
     } catch {
-      throw new Error('이미지를 열 수 없습니다. JPG, PNG, WebP, GIF, AVIF 파일을 확인하세요.')
-    }
-  })
-  app.get('/api/widgets/:key', async (req, res) => {
-    const key = z
-      .string()
-      .regex(/^[a-f0-9]{64}$/)
-      .parse(req.params.key)
-    try {
-      res.json({ script: await readFile(join(dataDir, 'widgets', key + '.js'), 'utf8') })
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
-      res.json({ script: null })
+      res.sendStatus(404)
     }
   })
   app.get('/api/jobs', (_, res) => {
@@ -213,6 +216,18 @@ export function createApp(dataDir: string) {
   app.get('/api/vault', (_, res) => {
     res.json(db.vault())
   })
+  app.get('/api/actors', (_, res) => {
+    res.json(readActors(db.db))
+  })
+  app.get('/api/gallery', (_, res) => {
+    res.json(readGallery(db.db))
+  })
+  app.post('/api/gallery', (req, res) => {
+    res.json(db.transaction(() => saveGallery(db.db, dataDir, req.body)))
+  })
+  app.post('/api/actors', (req, res) => {
+    res.json(db.transaction(() => saveActors(db.db, req.body)))
+  })
   app.post('/api/vault', (req, res) => {
     res.json(db.saveVault(vaultCommandSchema.parse(req.body)))
   })
@@ -238,6 +253,8 @@ export function createApp(dataDir: string) {
       .object({ slot: z.enum(['chat', 'memory']), config: modelSchema, inspect: z.boolean().optional() })
       .parse(req.body)
     const resolved = resolveConfig(approval.authorize(config, config.connectionId), db.settings, slot)
+    if (!runsLocally(resolved))
+      options.usage?.({ at: Date.now(), provider: resolved.provider, model: resolved.model, role: 'models' })
     if (inspect) {
       const options = await inspectModels(resolved, cancelOnClose(res))
       res.json({ models: options.map((entry) => entry.id), options })
@@ -277,14 +294,22 @@ export function createApp(dataDir: string) {
     db.savePrefs(room, titleSchema.parse(req.body.title), {
       ...prefs,
       disabledCharacterIds: room.prefs.disabledCharacterIds,
+      guestCharacters: room.prefs.guestCharacters,
+      guestImages: room.prefs.guestImages,
     })
+    res.json(db.room(room.id))
+  })
+  app.post('/api/rooms/:id/guests', (req, res) => {
+    const change = guestChangeSchema.parse(req.body)
+    const room = writable(req.params.id, change.baseUpdated)
+    db.savePrefs(room, room.title, withGuests(db.bot(room.botId), room.prefs, change))
     res.json(db.room(room.id))
   })
   app.post('/api/rooms/:id/cast', (req, res) => {
     const { ids, enabled, baseUpdated } = castChangeSchema.parse(req.body)
     const room = writable(req.params.id, baseUpdated)
     const disabledCharacterIds = toggleCast(
-      db.bot(room.botId).characters,
+      roomBot(room).characters,
       room.prefs.disabledCharacterIds,
       ids,
       enabled,
@@ -314,7 +339,14 @@ export function createApp(dataDir: string) {
     const turns = room.messages.slice(pos)
     turns[0] = { ...turns[0], content: content.parse(req.body.content) }
     db.transaction(() => {
-      db.replaceAfter(room.id, pos, turns)
+      const paths = new Set(referencedPaths(turns[0].content).map(galleryKey))
+      const original = room.turnAssets?.[pos] ?? []
+      const matched = new Map(
+        [...displayAssets(roomBot(room)), ...original]
+          .filter((a) => paths.has(galleryKey(a.path)))
+          .map((a) => [galleryKey(a.path), a]),
+      )
+      db.replaceAfter(room.id, pos, turns, { copied: { ...room.turnAssets, [pos]: [...matched.values()] } })
     })
     res.json(db.room(room.id))
   })
@@ -387,7 +419,12 @@ export function createApp(dataDir: string) {
         )
         work.signal.throwIfAborted()
         turns.push({ role: 'assistant', content: answer })
-        work.commitAnswer(() => db.replaceAfter(room.id, pos, turns))
+        const activated = new Set(context.activatedCharacters)
+        const available = displayAssets(
+          { ...bot, characters: bot.characters.filter((c) => activated.has(c.id)) },
+          allowsExpressions({ ...bot, prompt: roomInstructions(bot, room) }),
+        )
+        work.commitAnswer(() => db.replaceAfter(room.id, pos, turns, { available }))
         const saved = db.room(room.id)
         const pending = saved.messages.slice(saved.processed).filter((m) => m.role === 'user').length
         if (s.interval > 0 && pending >= s.interval) await summarize(db, saved, s, bot, work)
@@ -411,5 +448,5 @@ export function createApp(dataDir: string) {
   app.use('/api', (_req, res) => {
     res.status(404).json({ error: '경로를 찾을 수 없습니다.' })
   })
-  return { app, db }
+  return { app, db, jobs, resetApprovals: approval.clear }
 }

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import {
   BookOpen,
   Check,
@@ -12,33 +12,48 @@ import {
   ImagePlus,
   NotebookText,
   Palette,
+  Pin,
+  PinOff,
   Plus,
   Settings2,
   Trash2,
   User,
+  Users,
   Network,
+  X,
 } from 'lucide-react'
-import { providers, type Bot, type Prefs, type Room, type Settings } from '../shared.ts'
+import { characterNameKey, providers, type Bot, type Prefs, type Room, type Settings } from '../shared.ts'
 import { CopySize, nameConflict, VaultImport } from './VaultCopies.tsx'
+import { localFetch } from './api.ts'
 import './session.css'
 
 type Panel = 'settings' | 'memory' | 'rooms' | 'context' | 'relations'
+export type SessionTab = (typeof tabs)[number][0]
+export type SessionState = 'clean' | 'dirty' | 'busy'
 type Props = {
   room: Room
   locked?: boolean
-  bot?: Bot
+  bot: Bot
   settings: Settings
-  tab: number
+  active: SessionTab
+  setActive: (tab: SessionTab) => void
+  cast: ReactNode
+  canPin: boolean
+  pinned: boolean
+  onPin: (value: boolean) => void
+  onState: (state: SessionState) => void
   onSave: (prefs: Prefs, title: string, baseUpdated: number) => Promise<void>
+  onSaved: () => void
   onClose: () => void
   open: (panel: Panel) => void
 }
 const tabs = [
-  ['출력', Cpu],
-  ['페르소나', User],
-  ['기억', BookOpen],
-  ['노트', NotebookText],
-  ['설정', Settings2],
+  ['cast', '등장인물', Users],
+  ['output', '출력', Cpu],
+  ['persona', '페르소나', User],
+  ['memory', '기억·관계', BookOpen],
+  ['notes', '노트', NotebookText],
+  ['general', '일반', Settings2],
 ] as const
 const imageTypes = ['image/png', 'image/jpeg', 'image/webp', 'image/gif', 'image/avif']
 const presets = [
@@ -305,26 +320,49 @@ function Notes({ notes, change }: { notes: Prefs['notes']; change: (notes: Prefs
   )
 }
 
-export function SessionPanel({ room, bot, settings, tab, locked, onSave, onClose, open }: Props) {
-  const [active, setActive] = useState(tab)
+export function SessionPanel({
+  room,
+  bot,
+  settings,
+  active,
+  setActive,
+  cast,
+  canPin,
+  pinned,
+  onPin,
+  locked,
+  onState,
+  onSave,
+  onSaved,
+  onClose,
+  open,
+}: Props) {
   const [draft, setDraft] = useState<Pick<Room, 'prefs' | 'title' | 'updated'>>()
   const { prefs, title, updated: baseUpdated } = draft ?? room
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
   const file = useRef<HTMLInputElement>(null)
-  const panel = useRef<HTMLFieldSetElement>(null)
+  const nav = useRef<HTMLElement>(null)
   const dirty = !!draft
   const stale = baseUpdated !== room.updated
   const nameChanged = prefs.userName.trim() !== room.prefs.userName
   const conflict = nameConflict(bot, prefs.userName)
+  const blockedName =
+    nameChanged &&
+    conflict &&
+    bot.characters.some(
+      (person) => person.portable && characterNameKey(person.name) === characterNameKey(prefs.userName),
+    )
   const model = settings.chat.model.trim()
   const fixedTemperature =
     settings.chat.provider === 'anthropic' ||
     (settings.chat.provider === 'openai' && /^(?:o\d|gpt-(?:[5-9]|sol))/i.test(model))
-  useEffect(() => setActive(tab), [tab])
-  useEffect(() => {
-    panel.current?.scrollTo(0, 0)
-  }, [active])
+  useLayoutEffect(() => {
+    onState(busy ? 'busy' : dirty ? 'dirty' : 'clean')
+  }, [busy, dirty, onState])
+  useLayoutEffect(() => {
+    if (!pinned) nav.current?.querySelector<HTMLButtonElement>('[aria-pressed="true"]')?.focus()
+  }, [pinned])
 
   function edit(patch: Partial<Prefs>, nextTitle?: string) {
     setError('')
@@ -343,7 +381,7 @@ export function SessionPanel({ room, bot, settings, tab, locked, onSave, onClose
     setBusy('이미지 처리 중…')
     setError('')
     try {
-      const response = await fetch('/api/upload', {
+      const response = await localFetch('/api/upload', {
         method: 'POST',
         headers: { 'Content-Type': image.type },
         body: image,
@@ -362,8 +400,13 @@ export function SessionPanel({ room, bot, settings, tab, locked, onSave, onClose
     if (busy) return
     if (next && !dirty) return open(next)
     if (locked || stale) return
+    if (blockedName) {
+      setActive('persona')
+      setError('보관함에서 추가한 등장인물과 다른 페르소나 이름을 입력하세요.')
+      return
+    }
     if (!title.trim() || !prefs.userName.trim() || prefs.notes.some((n) => !n.title.trim())) {
-      setActive(!title.trim() ? 4 : !prefs.userName.trim() ? 1 : 3)
+      setActive(!title.trim() ? 'general' : !prefs.userName.trim() ? 'persona' : 'notes')
       setError(
         !title.trim()
           ? '채팅방 이름을 입력하세요.'
@@ -385,8 +428,9 @@ export function SessionPanel({ room, bot, settings, tab, locked, onSave, onClose
     setBusy('저장 중…')
     try {
       await onSave({ ...prefs, userName: prefs.userName.trim() }, title.trim(), baseUpdated)
+      setDraft(undefined)
+      onSaved()
       if (next) open(next)
-      else onClose()
     } catch (err) {
       setError(err instanceof Error ? err.message : '설정을 저장하지 못했습니다.')
     } finally {
@@ -399,7 +443,7 @@ export function SessionPanel({ room, bot, settings, tab, locked, onSave, onClose
       <button
         type="button"
         className="sp-link"
-        disabled={dirty && (locked || stale)}
+        disabled={(dirty && (locked || stale)) || (locked && (panel === 'memory' || panel === 'relations'))}
         onClick={() => save(panel)}
       >
         {icon}
@@ -414,17 +458,49 @@ export function SessionPanel({ room, bot, settings, tab, locked, onSave, onClose
   }
 
   return (
-    <fieldset ref={panel} className="session-panel" aria-label="채팅방 설정" disabled={!!busy}>
-      <nav aria-label="채팅방 설정 항목">
-        {tabs.map(([label, Icon], index) => (
-          <button type="button" key={label} aria-pressed={active === index} onClick={() => setActive(index)}>
+    <section className="session-panel" id="session-settings" aria-label="채팅방 설정">
+      <div className="sp-heading">
+        <h2>채팅방 설정</h2>
+        <small title={bot.title}>{bot.title}</small>
+        {canPin && (
+          <button
+            type="button"
+            className="icon"
+            title={pinned ? '고정 해제' : '패널 고정'}
+            aria-pressed={pinned}
+            onClick={() => onPin(!pinned)}
+          >
+            {pinned ? <PinOff size={16} /> : <Pin size={16} />}
+          </button>
+        )}
+        <button type="button" className="icon" title="채팅방 설정 닫기" disabled={!!busy} onClick={onClose}>
+          <X size={18} />
+        </button>
+      </div>
+      <nav ref={nav} aria-label="채팅방 설정 항목">
+        {tabs.map(([key, label, Icon]) => (
+          <button
+            type="button"
+            key={key}
+            disabled={!!busy}
+            aria-pressed={active === key}
+            onClick={() => setActive(key)}
+          >
             <Icon size={17} />
             {label}
           </button>
         ))}
       </nav>
-      <div className="sp-body sp-stack" key={active}>
-        {active === 0 && (
+      <fieldset
+        className="sp-body sp-stack"
+        key={active}
+        disabled={!!busy || (locked && !dirty && active !== 'cast')}
+      >
+        {locked && !dirty && active !== 'cast' && (
+          <small role="status">진행 중인 작업이나 메시지 편집이 끝나면 설정을 바꿀 수 있어요.</small>
+        )}
+        {active === 'cast' && cast}
+        {active === 'output' && (
           <>
             <div className="sp-label">공통 모델 연결</div>
             <div className="sp-card sp-connection">
@@ -445,6 +521,19 @@ export function SessionPanel({ room, bot, settings, tab, locked, onSave, onClose
                 unit="토큰"
                 change={(maxTokens) => edit({ maxTokens })}
               />
+              {settings.chat.provider === 'openrouter' && (
+                <div className="sp-stack">
+                  <small>
+                    추론에 쓴 토큰도 출력 길이에 포함될 수 있습니다. 유료 모델은 출력이 길어지면 비용이 늘어날
+                    수 있습니다.
+                  </small>
+                  {prefs.maxTokens < 8000 && (
+                    <button type="button" className="secondary" onClick={() => edit({ maxTokens: 8000 })}>
+                      8,000토큰으로 늘리기
+                    </button>
+                  )}
+                </div>
+              )}
               {fixedTemperature ? (
                 <small>온도는 모델 기본값을 사용합니다.</small>
               ) : (
@@ -484,7 +573,7 @@ export function SessionPanel({ room, bot, settings, tab, locked, onSave, onClose
             </div>
           </>
         )}
-        {active === 1 && (
+        {active === 'persona' && (
           <>
             <VaultImport prefs={prefs} edit={edit} persona />
             <div className="sp-label">이 방의 페르소나</div>
@@ -530,7 +619,9 @@ export function SessionPanel({ room, bot, settings, tab, locked, onSave, onClose
             />
             {conflict && (
               <p className="error" role="alert">
-                등장인물과 이름이 같아 관계 기록에서 구분하기 어렵습니다.
+                {blockedName
+                  ? '보관함에서 추가한 인물과 같은 이름은 사용할 수 없습니다.'
+                  : '등장인물과 이름이 같아 관계 기록에서 구분하기 어렵습니다.'}
               </p>
             )}
             <small>
@@ -538,8 +629,25 @@ export function SessionPanel({ room, bot, settings, tab, locked, onSave, onClose
             </small>
           </>
         )}
-        {active === 2 && (
+        {active === 'memory' && (
           <>
+            <div className="sp-card">
+              {link(
+                'memory',
+                '요약과 장기 기억',
+                <BookOpen size={16} />,
+                '기억 ' + room.memory.facts.length + '개',
+              )}
+              {link(
+                'relations',
+                '인물 관계도',
+                <Network size={16} />,
+                '관계 ' + room.memory.relations.length + '개 · 변화 이력',
+              )}
+            </div>
+            <Disclosure title="최근 요약" icon={<History size={15} />}>
+              <div className="sp-summary">{room.memory.summary || '아직 작성된 요약이 없습니다.'}</div>
+            </Disclosure>
             <div className="sp-label">기억 범위</div>
             <div className="sp-options">
               {presets.map((preset, i) => (
@@ -620,27 +728,11 @@ export function SessionPanel({ room, bot, settings, tab, locked, onSave, onClose
                 change={(summaryGuide) => edit({ summaryGuide })}
               />
             </Disclosure>
-            <div className="sp-card">
-              {link(
-                'memory',
-                '요약과 장기 기억',
-                <BookOpen size={16} />,
-                '기억 ' + room.memory.facts.length + '개',
-              )}
-              {link(
-                'relations',
-                '인물 관계도',
-                <Network size={16} />,
-                '관계 ' + room.memory.relations.length + '개 · 변화 이력',
-              )}
-            </div>
-            <div className="sp-label">최근 요약</div>
-            <div className="sp-summary">{room.memory.summary || '아직 작성된 요약이 없습니다.'}</div>
           </>
         )}
-        {active === 3 && (
+        {active === 'notes' && (
           <>
-            <div className="sp-label">채팅방 노트</div>
+            <div className="sp-label">채팅방 노트 · {prefs.notes.length + Number(!!prefs.note)}개</div>
             <TextBox
               label="채팅방 노트"
               rows={13}
@@ -653,7 +745,7 @@ export function SessionPanel({ room, bot, settings, tab, locked, onSave, onClose
             <Notes notes={prefs.notes} change={(notes) => edit({ notes })} />
           </>
         )}
-        {(active === 1 || active === 3) && (
+        {(active === 'persona' || active === 'notes') && (
           <CopySize
             profile={prefs}
             notes={prefs.notes.filter((n) => n.enabled)}
@@ -661,7 +753,7 @@ export function SessionPanel({ room, bot, settings, tab, locked, onSave, onClose
             limit={settings.contextSize}
           />
         )}
-        {active === 4 && (
+        {active === 'general' && (
           <>
             <div className="sp-label">채팅방 이름</div>
             <input
@@ -709,29 +801,46 @@ export function SessionPanel({ room, bot, settings, tab, locked, onSave, onClose
             </Disclosure>
           </>
         )}
-      </div>
-      <div className="sp-footer">
-        {stale ? (
-          <div className="error" role="alert">
-            편집 중 대화가 변경되었습니다. 필요한 내용을 복사하고 닫은 뒤 다시 여세요.
-          </div>
-        ) : locked && !busy ? (
-          <small role="status">최신 대화를 확인한 뒤 저장할 수 있습니다.</small>
-        ) : (
-          error && (
+      </fieldset>
+      {(dirty || busy || error) && (
+        <div className="sp-footer">
+          {stale ? (
+            <div className="error" role="alert">
+              편집 중 대화가 변경되었습니다. 필요한 내용을 복사한 뒤 변경을 취소하고 다시 수정하세요.
+            </div>
+          ) : locked && !busy ? (
+            <small role="status">최신 대화를 확인한 뒤 저장할 수 있습니다.</small>
+          ) : error ? (
             <div className="error" role="alert">
               {error}
             </div>
-          )
-        )}
-        <button type="button" className="secondary" onClick={onClose}>
-          닫기
-        </button>
-        <button type="button" className="primary" disabled={locked || stale} onClick={() => save()}>
-          {!busy && <Check size={15} />}
-          {busy || '저장'}
-        </button>
-      </div>
-    </fieldset>
+          ) : (
+            !busy && (
+              <small role="status">설정을 저장하거나 취소하면 대화와 인물 변경을 계속할 수 있어요.</small>
+            )
+          )}
+          <button
+            type="button"
+            className="secondary"
+            disabled={!!busy}
+            onClick={() => {
+              setDraft(undefined)
+              setError('')
+            }}
+          >
+            변경 취소
+          </button>
+          <button
+            type="button"
+            className="primary"
+            disabled={!!busy || locked || stale || !dirty}
+            onClick={() => save()}
+          >
+            {!busy && <Check size={15} />}
+            {busy || '저장'}
+          </button>
+        </div>
+      )}
+    </section>
   )
 }

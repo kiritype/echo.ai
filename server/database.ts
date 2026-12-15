@@ -176,14 +176,22 @@ function migrate(db: DatabaseSync) {
 // Called within the same BEGIN IMMEDIATE as first-run initialization.
 export function initializeDatabase(db: DatabaseSync) {
   const existing = currentVersion(db)
-  if (existing === version) return
-  if (existing !== 0 && existing !== 1) throw new Error('더 새로운 Echo에서 만든 데이터베이스입니다.')
-  if (existing === 0) {
-    if (legacy(db)) migrate(db)
-    else db.exec(schema)
+  // An additive, isolated library. Existing work and room records need no rewriting.
+  if (existing !== version) {
+    if (existing !== 0 && existing !== 1) throw new Error('더 새로운 Echo에서 만든 데이터베이스입니다.')
+    if (existing === 0) {
+      if (legacy(db)) migrate(db)
+      else db.exec(schema)
+    }
+    db.exec(vaultSchema)
+    db.exec('PRAGMA user_version=' + version)
   }
-  db.exec(vaultSchema)
-  if (db.prepare('PRAGMA foreign_key_check').get())
+  db.exec('CREATE TABLE IF NOT EXISTS actor_library (id INTEGER PRIMARY KEY CHECK(id=1), body TEXT NOT NULL)')
+  db.exec('CREATE TABLE IF NOT EXISTS image_gallery (id INTEGER PRIMARY KEY CHECK(id=1), body TEXT NOT NULL)')
+  db.exec(`CREATE TABLE IF NOT EXISTS turn_assets (
+    turn_id TEXT PRIMARY KEY NOT NULL REFERENCES turns(id) ON DELETE CASCADE,
+    body TEXT NOT NULL
+  )`)
+  if (existing !== version && db.prepare('PRAGMA foreign_key_check').get())
     throw new Error('데이터 연결을 확인하세요. 이관을 중단했습니다.')
-  db.exec('PRAGMA user_version=' + version)
 }

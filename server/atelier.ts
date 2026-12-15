@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { posix } from 'node:path'
 import type { Bot } from '../shared.ts'
+import { renderSelf } from '../actors.ts'
 import { botSchema } from './schema.ts'
 
 const tableName = '_keywords.md'
@@ -74,7 +75,15 @@ export function exportManuscript(bot: Bot): Map<string, string> {
   for (const item of items) {
     const character = 'name' in item
     const name = character ? item.name : item.title
-    const path = character ? add('인물', name, item.description) : add('세계관', name, item.content)
+    const path = character
+      ? add(
+          '인물',
+          name,
+          item.portable
+            ? renderSelf([item.role, item.description].filter(Boolean).join('\n'), name)
+            : item.description,
+        )
+      : add('세계관', name, item.content)
     // AtelierX accepts codes of at most 32 characters. Echo editor IDs may be UUIDs.
     let id = item.id
     if (!/^[\w-]{1,32}$/.test(id) || ids.has(id)) {

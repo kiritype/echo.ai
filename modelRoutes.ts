@@ -61,6 +61,6 @@ export function assign(config: ModelConfig, connection: ModelConnection): ModelC
     provider: connection.provider,
     baseUrl: connection.baseUrl,
     apiKey: connection.apiKey,
-    ...(changed ? { model: '', disableReasoning: false } : {}),
+    ...(changed ? { model: '', disableReasoning: false, routerReasoning: undefined } : {}),
   }
 }

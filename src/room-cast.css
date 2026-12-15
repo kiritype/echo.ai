@@ -1,22 +1,37 @@
 .room-cast {
   min-width: 0;
 }
-.story-rail .room-cast {
-  border-bottom: 1px solid var(--line);
-  padding-bottom: 14px;
+.cast-heading {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 8px;
+  font-size: 14px;
 }
-.dialog-content .room-cast .rail-title {
-  margin-top: 0;
+.session-panel .cast-heading .cast-edit {
+  min-height: 30px;
+  padding: 4px 6px;
+  border-radius: 7px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.cast-edit:enabled:hover {
+  color: var(--accent);
+  background: var(--tint);
 }
 .cast-total {
   color: var(--accent);
   font-size: 12px;
+  font-weight: 640;
   font-variant-numeric: tabular-nums;
 }
 .cast-lookup {
   display: flex;
   align-items: center;
-  position: relative;
+  position: sticky;
+  top: 0;
+  background: var(--surface);
+  z-index: 1;
   margin: 0 0 10px;
 }
 .cast-lookup svg {
@@ -44,8 +59,8 @@
   padding: 2px 5px 2px 2px;
   margin-bottom: 4px;
 }
-.cast-fold,
-.cast-bulk {
+.room-cast .cast-fold,
+.room-cast .cast-bulk {
   font-size: 12px;
   min-height: 32px;
   gap: 5px;
@@ -65,12 +80,12 @@
   white-space: nowrap;
   text-overflow: ellipsis;
 }
-.cast-fold small {
+.room-cast .cast-fold small {
   color: var(--muted);
   font-size: 11px;
   font-variant-numeric: tabular-nums;
 }
-.cast-fold:disabled {
+.room-cast .cast-fold:disabled {
   opacity: 1;
 }
 .cast-fold:disabled svg {
@@ -113,6 +128,14 @@
   color: var(--accent);
   font-size: 14px;
 }
+.cast-tag {
+  color: var(--muted);
+  background: var(--soft);
+  font-size: 11px;
+  font-weight: 550;
+  border-radius: 5px;
+  padding: 2px 5px;
+}
 .cast-toggle[aria-pressed='false'] .portrait {
   opacity: 0.38;
   filter: grayscale(1);
@@ -124,7 +147,7 @@
 }
 .cast-line .cast-toggle:disabled {
   opacity: 1;
-  cursor: wait;
+  cursor: default;
 }
 .cast-switch {
   border-radius: 20px;
@@ -175,10 +198,18 @@
 }
 .cast-hint {
   display: block;
-  margin: 7px 5px 0;
+  margin: 7px 0 10px;
   font-size: 12px;
   line-height: 1.55;
   word-break: keep-all;
+}
+@media (max-width: 380px) {
+  .room-cast .cast-bulk,
+  .room-cast .cast-fold {
+    padding-inline: 4px;
+    font-size: 11px;
+    gap: 3px;
+  }
 }
 @media (prefers-reduced-motion: reduce) {
   .cast-switch,

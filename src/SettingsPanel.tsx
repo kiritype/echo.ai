@@ -7,6 +7,7 @@ import {
   MessagesSquare,
   NotebookPen,
   RotateCcw,
+  ShieldCheck,
   SlidersHorizontal,
   TextQuote,
   UserRound,
@@ -26,6 +27,8 @@ import { needKey } from '../modelChoices.ts'
 import { Connections, useCatalogs } from './ModelConnections.tsx'
 import { VaultPanel } from './Vault.tsx'
 import { errorText } from './api.ts'
+import { SecurityPanel } from './SecurityPanel.tsx'
+import { useSecurity } from './Security.tsx'
 import './settings.css'
 
 const tabs = {
@@ -36,11 +39,13 @@ const tabs = {
   prompts: ['기본 프롬프트', TextQuote],
   preview: ['새 방 미리보기', MessagesSquare],
   jobs: ['처리 현황', Activity],
+  security: ['보안 및 개인정보', ShieldCheck],
 } as const
 const sections = [
   ['내 보관함', ['personas', 'notes']],
   ['AI 설정', ['models', 'connections', 'prompts']],
   ['적용 확인', ['preview', 'jobs']],
+  ['앱 설정', ['security']],
 ] as const
 
 export type SettingsTab = keyof typeof tabs
@@ -54,6 +59,7 @@ type Props = {
   initialProvider?: 'openrouter' | 'lmstudio' | 'strata' | 'vertex'
   jobs?: ReactNode
   preview?: ReactNode
+  pending?: boolean
 }
 const promptFields = [
   {
@@ -148,7 +154,9 @@ export function SettingsPanel({
   initialProvider,
   jobs,
   preview,
+  pending = false,
 }: Props) {
+  const security = useSecurity()
   const saved = connectedSettings(library.settings)
   const [landing] = useState(() => {
     if (!initialProvider || initialTab !== 'connections') return
@@ -192,7 +200,7 @@ export function SettingsPanel({
     notify('')
   }
   function go(next: SettingsTab) {
-    if (saving || next === tab) return
+    if (saving || security.busy || next === tab) return
     if (vaultDirty && !confirm('보관함의 저장하지 않은 변경을 버리고 이동할까요?')) return
     setVaultDirty(false)
     clear()
@@ -323,7 +331,7 @@ export function SettingsPanel({
                 <button
                   key={id}
                   type="button"
-                  disabled={saving}
+                  disabled={saving || security.busy || (id === 'security' && security.status.demo)}
                   aria-current={id === tab ? 'page' : undefined}
                   onClick={() => go(id)}
                 >
@@ -336,7 +344,9 @@ export function SettingsPanel({
         ))}
       </nav>
       <div className="ai-content" ref={viewport}>
-        {vault ? (
+        {tab === 'security' ? (
+          <SecurityPanel dirty={dirty} pending={pending} connections={() => go('connections')} />
+        ) : vault ? (
           <VaultPanel
             key={tab}
             kind={tab === 'personas' ? 'persona' : 'note'}

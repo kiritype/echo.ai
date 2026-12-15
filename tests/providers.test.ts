@@ -1,6 +1,13 @@
 import assert from 'node:assert/strict'
 import test, { type TestContext } from 'node:test'
-import { DEFAULT_URLS, generate, listModels, type ModelConfig, type Turn } from '../server/providers.ts'
+import {
+  DEFAULT_URLS,
+  generate,
+  inspectModels,
+  listModels,
+  type ModelConfig,
+  type Turn,
+} from '../server/providers.ts'
 
 const base: ModelConfig = {
   provider: 'lmstudio',
@@ -90,6 +97,129 @@ test('LM Studio can disable reasoning for chat and memory without affecting othe
 test('LM Studio suggests increasing the limit if generation ends before visible text', async (t) => {
   mockServer(t, stream({ choices: [{ delta: { reasoning_content: 'hidden' }, finish_reason: 'length' }] }))
   await assert.rejects(generate(base, '대화', turns, assert.fail), /출력 한도/)
+})
+
+const router: ModelConfig = {
+  ...base,
+  apiKey,
+  provider: 'openrouter',
+  model: 'meta/muse-ember-1.1:free',
+  maxTokens: 3072,
+}
+
+test('OpenRouter limits reasoning on the affected free routes without changing the output budget or retrying', async (t) => {
+  const reply = () =>
+    stream(
+      { choices: [{ delta: { reasoning: 'private' } }] },
+      { choices: [{ delta: { content: '완료' }, finish_reason: 'stop' }] },
+      {
+        choices: [],
+        usage: { completion_tokens: 107, completion_tokens_details: { reasoning_tokens: 103 } },
+      },
+      '[DONE]',
+    )
+  const cases: [ModelConfig, object | undefined][] = [
+    [router, { effort: 'minimal' }],
+    [{ ...router, model: 'z-ai/glm-5.3:free' }, { effort: 'low' }],
+    [{ ...router, model: 'nvidia/nemotron-3.5-super-vl:free' }, { enabled: false }],
+    [{ ...router, model: 'other/model' }, undefined],
+    [{ ...router, model: 'meta/muse-ember-1.1' }, undefined],
+    [{ ...router, routerReasoning: 'provider' }, undefined],
+    [{ ...router, routerReasoning: 'low' }, { effort: 'low' }],
+  ]
+  const requests = mockServer(t, ...cases.map(reply))
+  const deltas: string[] = []
+  for (const [cfg, reasoning] of cases) {
+    const answer = await generate(cfg, '', turns, (chunk) => deltas.push(chunk))
+    assert.equal(answer, '완료')
+    const body = await requests.at(-1)!.json()
+    assert.equal(body.model, cfg.model)
+    assert.equal(body.max_tokens, 3072)
+    assert.deepEqual(body.reasoning, reasoning)
+    assert.equal('routerReasoning' in body, false)
+  }
+  assert.deepEqual(
+    deltas,
+    cases.map(() => '완료'),
+  )
+  assert.equal(requests.length, cases.length)
+})
+
+test('OpenRouter options only offer supported settings and respect mandatory reasoning', async (t) => {
+  mockServer(
+    t,
+    Response.json({
+      data: [
+        { id: 'mandatory', reasoning: { mandatory: true, supported_efforts: ['max', 'low', 'none'] } },
+        { id: 'optional', reasoning: { mandatory: false } },
+        { id: 'flexible', reasoning: { mandatory: false, supported_efforts: null } },
+        { id: 'unknown' },
+      ],
+    }),
+  )
+  assert.deepEqual(
+    (await inspectModels(router)).map((option) => option.routerOptions),
+    [['provider', 'low'], ['provider', 'off'], ['provider', 'minimal', 'low', 'off'], undefined],
+  )
+})
+
+test('OpenRouter uses the last usage frame for an empty answer without exposing reasoning', async (t) => {
+  const limit = { choices: [{ delta: { content: ' ' }, finish_reason: 'length' }] }
+  const requests = mockServer(
+    t,
+    stream(
+      { choices: [{ delta: { reasoning_details: [{ text: apiKey }] } }] },
+      limit,
+      { ...limit, usage: { completion_tokens: 3072, completion_tokens_details: { reasoning_tokens: 3070 } } },
+      '[DONE]',
+    ),
+    Response.json({
+      choices: [{ message: { content: null, reasoning: apiKey }, finish_reason: 'length' }],
+      usage: { completion_tokens: 3072, completion_tokens_details: { reasoning_tokens: 3072 } },
+    }),
+    stream(limit, '[DONE]'),
+    stream({ choices: [{ delta: { reasoning: apiKey }, finish_reason: 'stop' }] }, '[DONE]'),
+  )
+  for (const pattern of [/3,070.*3,072|3,072.*3,070/, /3,072.*추론|추론.*3,072/, /출력 한도/, /추론/]) {
+    await assert.rejects(
+      generate(router, '', turns, () => {}),
+      (error: Error) => {
+        assert.doesNotMatch(error.message, /example-test-token/)
+        assert.match(error.message, pattern)
+        return true
+      },
+    )
+  }
+  assert.equal(requests.length, 4)
+})
+
+test('OpenRouter surfaces HTTP, SSE and embedded errors and refuses to save partial failures', async (t) => {
+  const error = { code: 429, message: apiKey, metadata: { error_type: 'rate_limit_exceeded', raw: apiKey } }
+  const part = { choices: [{ delta: { content: '부분 답변' } }] }
+  const requests = mockServer(
+    t,
+    Response.json({ error }, { status: 429, headers: { 'Retry-After': '17' } }),
+    stream(part, { error, choices: [{ finish_reason: 'error' }] }, '[DONE]'),
+    Response.json({ choices: [{ message: { content: 'partial' }, error, finish_reason: 'error' }] }),
+    stream(part, { choices: [{ finish_reason: 'error' }] }, '[DONE]'),
+    stream(part, { choices: [{ finish_reason: 'content_filter' }] }, '[DONE]'),
+    stream(
+      { error: { code: 503, message: apiKey, metadata: { error_type: 'rate_limit_exceeded' } } },
+      '[DONE]',
+    ),
+    Response.json(
+      { error: { message: 'No endpoints found matching your data policy ' + apiKey } },
+      { status: 404 },
+    ),
+  )
+  for (const pattern of [/429.*17초/, /429.*제한/, /429.*제한/, /오류/, /콘텐츠/, /제한/, /정책/]) {
+    await assert.rejects(generate(router, '', turns, ignore), (error: Error) => {
+      assert.doesNotMatch(error.message, /example-test-token/)
+      assert.match(error.message, pattern)
+      return true
+    })
+  }
+  assert.equal(requests.length, 7)
 })
 
 const resourceError = {

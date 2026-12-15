@@ -52,12 +52,31 @@ export function useJobResult(job: Job | undefined, change: (room: Room) => void)
   return { pending: !!pending, error, retry: () => fail(undefined) }
 }
 
-// Keep the unsent input private to the browser tab, across route changes and reloads.
+// An encrypted library must not leave unencrypted drafts in browser storage.
 type Draft = { value: string; pending?: string; count?: number }
 const fallback = new Map<string, Draft>()
+let memoryOnly = false
+export function protectDrafts(encrypted: boolean, locked: boolean) {
+  if (locked) {
+    fallback.clear()
+    active.clear()
+    all = initial
+  }
+  memoryOnly = encrypted || locked
+  if (memoryOnly) {
+    try {
+      for (const key of Object.keys(sessionStorage)) {
+        if (key.startsWith('echo-input-')) sessionStorage.removeItem(key)
+      }
+    } catch {
+      /* Storage can be disabled. */
+    }
+  }
+}
 export function getDraft(roomId: string): Draft {
   const found = fallback.get(roomId)
   if (found) return found
+  if (memoryOnly) return { value: '' }
   try {
     const draft = JSON.parse(sessionStorage.getItem('echo-input-' + roomId) ?? 'null')
     if (typeof draft?.value === 'string') return draft
@@ -69,6 +88,7 @@ export function getDraft(roomId: string): Draft {
 export function putDraft(id: string, value: string, pending?: string, count?: number) {
   const draft = { value, pending, count }
   fallback.set(id, draft)
+  if (memoryOnly) return
   try {
     if (value) sessionStorage.setItem('echo-input-' + id, JSON.stringify(draft))
     else sessionStorage.removeItem('echo-input-' + id)
@@ -138,6 +158,7 @@ export function useJobFeed() {
       }
     }
     feed.onmessage = (e) => {
+      if (closed) return
       ++epoch
       window.clearInterval(timer)
       timer = undefined
@@ -145,6 +166,8 @@ export function useJobFeed() {
       setConnected(true)
     }
     feed.onerror = () => {
+      if (closed) return
+      window.dispatchEvent(new Event('echo-session-check'))
       setConnected(false)
       if (timer === undefined) {
         void recover()

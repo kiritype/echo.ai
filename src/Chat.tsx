@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useLayoutEffect } from 'react'
+import { useState, useEffect, useRef, useLayoutEffect, useMemo } from 'react'
 import {
   Asterisk,
   BookOpen,
@@ -16,8 +16,7 @@ import {
   RefreshCw,
   Search,
   Send,
-  PanelRight,
-  ChevronRight,
+  Network,
   Users,
   SlidersHorizontal,
   Square,
@@ -30,23 +29,27 @@ import {
 import type { Bot, Library, Room, Settings } from '../shared.ts'
 import { QuickModels } from './QuickModels.tsx'
 import { RoomCast } from './RoomCast.tsx'
-import { forRoom, toggleCast } from '../cast.ts'
+import { RoomActors } from './ActorPicker.tsx'
+import { combinedBot, forRoom, toggleCast } from '../cast.ts'
 import { ContextPreview } from './ContextPreview.tsx'
 import { request, errorText } from './api.ts'
 import { RichText } from './RichText.tsx'
 import { WidgetChat } from './ReactWidget.tsx'
 import { MemoryPanel } from './MemoryPanel.tsx'
-import { SessionPanel } from './SessionPanel.tsx'
+import { SessionPanel, type SessionTab, type SessionState } from './SessionPanel.tsx'
 import { Modal } from './Modal.tsx'
 import { Portrait } from './Library.tsx'
-import { Network } from 'lucide-react'
 import { jobLabel, running } from '../jobs.ts'
 import { getDraft, putDraft, stopJob, submitJob, useJobResult, useRoomJob } from './jobs.tsx'
+import type { AssetBinding } from '../gallery.ts'
+
+const noAssets: AssetBinding[] = []
 
 type Props = {
   room: Room
   bot: Bot
   library: Library
+  onDirty?: (dirty: boolean) => void
   change: (room: Room, castOnly?: boolean) => void
   showSettings: () => void
   saveSettings: (settings: Settings) => Promise<void>
@@ -55,10 +58,14 @@ type Props = {
   list: () => void
   branch: (room: Room) => void
 }
+const pinKey = 'echo-pin-room-settings'
+const pinWidth = '(min-width: 1050px)'
+
 export function Chat({
   room,
   bot,
   library,
+  onDirty,
   change,
   showSettings,
   saveSettings,
@@ -68,16 +75,26 @@ export function Chat({
   branch,
 }: Props) {
   const { prefs, messages } = room
-  const [castModal, showCast] = useState(false)
+  const combined = useMemo(() => combinedBot(bot, prefs), [bot, prefs])
   const [pendingCast, setPendingCast] = useState<string[]>()
+  const [savingGuest, setSavingGuest] = useState(false)
   const [castError, setCastError] = useState('')
+  const visibleCast = combined.characters.filter((person) => person.enabled !== false)
+  const off = new Set(pendingCast ?? prefs.disabledCharacterIds)
+  const onCount = visibleCast.filter((person) => !off.has(person.id)).length
   const { settings } = library
   const model = settings.chat.model
   const path = 'rooms/' + room.id
-  const [tab, panel] = useState<number>()
+  const [full, focus] = useState(false)
+  const [wide, setWide] = useState(() => matchMedia(pinWidth).matches)
+  const [pinned, setPinned] = useState(() => localStorage.getItem(pinKey) === 'true')
+  const [tab, panel] = useState<SessionTab | undefined>(wide && pinned ? 'cast' : undefined)
+  const [panelState, setPanelState] = useState<SessionState>('clean')
+  const hasDraft = panelState !== 'clean'
+  const canPin = wide && !full
+  const docked = canPin && pinned
   const [memory, manage] = useState<'memory' | 'relations'>()
   const [context, inspect] = useState(false)
-  const [full, focus] = useState(false)
   const [term, search] = useState<string>()
   const [hit, move] = useState(0)
   const [more, menu] = useState<number>()
@@ -90,7 +107,8 @@ export function Chat({
   const [dismissed, dismiss] = useState('')
   const activeJob = job && running(job) ? job : undefined
   const generating = !!activeJob || sending || result.pending
-  const busy = generating || !!pendingCast
+  const savingCast = !!pendingCast || savingGuest
+  const busy = generating || savingCast || hasDraft
   const draft =
     activeJob && activeJob.kind !== 'summary'
       ? {
@@ -108,7 +126,6 @@ export function Chat({
   const [error, warn] = useState('')
   const [copied, copy] = useState(-1)
   const [popup, pop] = useState<'plus'>()
-  const [rail, setRail] = useState(() => matchMedia('(min-width: 1050px)').matches)
   const [away, showArrow] = useState(false)
   // New rooms should open at the beginning of the first scene, even after its images load.
   const bottom = useRef(messages.length > 1)
@@ -116,6 +133,31 @@ export function Chat({
   const log = useRef<HTMLDivElement>(null)
   const area = useRef<HTMLTextAreaElement>(null)
   const submitted = useRef(false)
+  useLayoutEffect(() => {
+    onDirty?.(hasDraft)
+  }, [onDirty, hasDraft])
+  useEffect(() => {
+    const screen = matchMedia(pinWidth)
+    const resize = () => setWide(screen.matches)
+    screen.addEventListener('change', resize)
+    return () => screen.removeEventListener('change', resize)
+  }, [])
+  function pin(value: boolean) {
+    setPinned(value)
+    localStorage.setItem(pinKey, String(value))
+  }
+  function closeDrawer() {
+    if (panelState === 'busy' || savingCast) return
+    if (hasDraft && !confirm('채팅방 설정에서 저장하지 않은 변경을 버리고 닫을까요?')) return
+    if (docked) pin(false)
+    setPanelState('clean')
+    panel(undefined)
+  }
+  function toggleFocus() {
+    if (hasDraft || savingCast) return
+    panel(full && wide && pinned ? 'cast' : undefined)
+    focus(!full)
+  }
   useEffect(() => {
     if (!job || running(job)) return
     const current = getDraft(room.id)
@@ -159,24 +201,25 @@ export function Chat({
   }, [term, hit])
   useEffect(() => {
     function close(e: KeyboardEvent) {
-      if (e.key !== 'Escape' || document.querySelector('dialog[open]')) return
-      if (tab !== undefined) panel(undefined)
-      else if (popup || more !== undefined) {
+      if (e.key !== 'Escape' || e.isComposing || document.querySelector('dialog[open]')) return
+      if (popup || more !== undefined) {
         pop(undefined)
         menu(undefined)
-      } else if (term !== undefined) search(undefined)
-      else focus(false)
+      } else if (tab && !docked) closeDrawer()
+      else if (term !== undefined) search(undefined)
+      else if (tab) closeDrawer()
+      else if (full) toggleFocus()
     }
     window.addEventListener('keydown', close)
     return () => window.removeEventListener('keydown', close)
-  }, [tab, popup, more, term])
+  }, [tab, popup, more, term, panelState, savingCast, full, wide, pinned])
   async function update(endpoint: string, body: unknown) {
     change(await request<Room>(path + '/' + endpoint, body))
   }
   async function togglePeople(ids: string[], enabled: boolean) {
     if (busy || editing || submitted.current) return
     setCastError('')
-    setPendingCast(toggleCast(bot.characters, prefs.disabledCharacterIds, ids, enabled))
+    setPendingCast(toggleCast(combined.characters, prefs.disabledCharacterIds, ids, enabled))
     try {
       const { updated, disabledCharacterIds } = await request<{
         updated: number
@@ -190,26 +233,43 @@ export function Chat({
     }
   }
   const castPanel = (
-    <RoomCast
-      characters={bot.characters}
-      disabledIds={pendingCast ?? prefs.disabledCharacterIds}
-      locked={busy || !!editing}
-      saving={!!pendingCast}
-      error={castError}
-      edit={editCast}
-      toggle={togglePeople}
-    />
+    <>
+      <RoomActors
+        bot={bot}
+        room={room}
+        locked={busy || !!editing}
+        save={async (patch) => {
+          if (busy || editing || submitted.current) throw Error('현재 작업을 마친 후 다시 시도하세요.')
+          setCastError('')
+          setSavingGuest(true)
+          try {
+            await update('guests', { ...patch, baseUpdated: room.updated })
+          } finally {
+            setSavingGuest(false)
+          }
+        }}
+      />
+      <RoomCast
+        characters={combined.characters}
+        guests={prefs.guestCharacters}
+        disabledIds={pendingCast ?? prefs.disabledCharacterIds}
+        locked={busy || !!editing}
+        saving={savingCast}
+        error={castError}
+        edit={editCast}
+        toggle={togglePeople}
+      />
+    </>
   )
   function run(fn: () => Promise<void>) {
     warn('')
     fn().catch((e) => warn(errorText(e)))
   }
   function open(which: 'settings' | 'memory' | 'rooms' | 'context' | 'relations') {
-    panel(undefined)
     pop(undefined)
     warn('')
     if (which === 'settings') showSettings()
-    if (busy && (which === 'memory' || which === 'relations')) {
+    if ((generating || savingCast || editing) && (which === 'memory' || which === 'relations')) {
       warn('응답과 기억 갱신이 끝난 뒤 다시 열어 주세요.')
       return
     }
@@ -271,17 +331,17 @@ export function Chat({
         : [...messages.slice(0, job.baseCount), { role: 'user', content: draft.prompt }]
       : messages
   return (
-    <div className={'chat ' + (full ? 'focused' : '') + (rail && !full ? ' with-rail' : '')}>
-      <div className="reading">
+    <div className={'chat ' + (full ? 'focused' : '') + (docked && tab ? ' with-drawer' : '')}>
+      <div className="reading" inert={!!tab && !docked}>
         <div className="chat-head row">
           <Portrait bot={bot} />
-          <button className="room-title" title="캐릭터 편집" onClick={edit}>
+          <button className="room-title" title="작품 편집" disabled={savingCast} onClick={edit}>
             {room.title}
           </button>
-          <button className="icon" title="캐릭터 편집" onClick={edit}>
+          <button className="icon edit-work" title="작품 편집" disabled={savingCast} onClick={edit}>
             <Pencil size={15} />
           </button>
-          <button className="icon" title="집중 모드" onClick={() => focus(!full)}>
+          <button className="icon" title="집중 모드" disabled={hasDraft || savingCast} onClick={toggleFocus}>
             {full ? <Minimize size={16} /> : <Maximize size={16} />}
           </button>
           <div className="spacer" />
@@ -295,13 +355,18 @@ export function Chat({
           >
             <Search size={17} />
           </button>
-          <button className="token-btn" disabled={busy} title="관계도" onClick={() => open('relations')}>
+          <button
+            className="token-btn"
+            disabled={busy || !!editing}
+            title="관계도"
+            onClick={() => open('relations')}
+          >
             <Network size={16} />
             <span>관계도</span>
           </button>
           <button
             className="token-btn"
-            disabled={!!pendingCast}
+            disabled={savingCast || hasDraft}
             title="전송할 컨텍스트 미리보기"
             onClick={() => open('context')}
           >
@@ -309,22 +374,29 @@ export function Chat({
             <span>컨텍스트</span>
           </button>
           <button
-            className={'icon ' + (tab !== undefined ? 'active' : '')}
+            className="cast-shortcut"
+            title="등장인물"
+            aria-label={`등장인물 ${onCount}명 켜짐 / 전체 ${visibleCast.length}명`}
+            aria-expanded={tab === 'cast'}
+            aria-controls={tab ? 'session-settings' : undefined}
+            disabled={panelState === 'busy'}
+            onClick={() => (tab === 'cast' ? closeDrawer() : panel('cast'))}
+          >
+            <Users size={16} />
+            <span>
+              {onCount}/{visibleCast.length}
+            </span>
+          </button>
+          <button
+            className={'icon ' + (tab && tab !== 'cast' ? 'active' : '')}
             title="채팅방 설정"
-            onClick={() => panel(tab === undefined ? 0 : undefined)}
+            aria-expanded={!!tab}
+            aria-controls={tab ? 'session-settings' : undefined}
+            disabled={panelState === 'busy'}
+            onClick={() => (!tab || tab === 'cast' ? panel('output') : closeDrawer())}
           >
             <SlidersHorizontal size={18} />
           </button>
-          {!full && (
-            <button
-              className={'icon rail-toggle ' + (rail ? 'active' : '')}
-              title="이야기 정보 전환"
-              aria-pressed={rail}
-              onClick={() => setRail(!rail)}
-            >
-              <PanelRight size={18} />
-            </button>
-          )}
         </div>
         {term !== undefined && (
           <div className="find row">
@@ -371,7 +443,7 @@ export function Chat({
               {!rendered.length &&
                 !draft &&
                 (bot.components.some((c) => c.name === 'Guidance') ? (
-                  <RichText content="<Guidance />" bot={bot} />
+                  <RichText content="<Guidance />" bot={combined} />
                 ) : (
                   <div className="chat-intro">
                     <h2>{bot.title}</h2>
@@ -431,13 +503,14 @@ export function Chat({
                     </div>
                   ) : (
                     <RichText
-                      bot={bot}
+                      bot={combined}
+                      snapshot={room.turnAssets?.[i] ?? noAssets}
                       content={m.content}
                       dialogue={prefs.dialogue && m.role === 'assistant'}
                     />
                   )}
                   {!generating && !editing && (
-                    <div className="turn-actions row" inert={!!pendingCast}>
+                    <div className="turn-actions row" inert={savingCast || hasDraft}>
                       {i === messages.length - 1 && i > 0 && m.role === 'assistant' && (
                         <button className="icon" title="다시 생성" onClick={() => send(true)}>
                           <RefreshCw size={15} />
@@ -499,7 +572,12 @@ export function Chat({
             {draft && (
               <div className="turn">
                 {draft.content ? (
-                  <RichText content={draft.content} dialogue={prefs.dialogue} bot={bot} />
+                  <RichText
+                    content={draft.content}
+                    dialogue={prefs.dialogue}
+                    bot={combined}
+                    snapshot={bot.assets ?? noAssets}
+                  />
                 ) : (
                   <span className="pending">{activeJob && jobLabel(activeJob)}…</span>
                 )}
@@ -604,7 +682,7 @@ export function Chat({
                 <Quote size={12} />
                 대사
               </button>
-              <button disabled={busy} onClick={() => panel(2)}>
+              <button disabled={panelState === 'busy'} onClick={() => panel('memory')}>
                 <BookOpen size={13} />
                 기억
               </button>
@@ -618,7 +696,7 @@ export function Chat({
                   <button
                     onClick={() => {
                       pop(undefined)
-                      showCast(true)
+                      panel('cast')
                     }}
                   >
                     <Users size={16} />
@@ -627,7 +705,7 @@ export function Chat({
                   <button
                     onClick={() => {
                       pop(undefined)
-                      panel(1)
+                      panel('persona')
                     }}
                   >
                     <UserRound size={16} />
@@ -636,21 +714,21 @@ export function Chat({
                   <button
                     onClick={() => {
                       pop(undefined)
-                      panel(3)
+                      panel('notes')
                     }}
                   >
                     <NotebookText size={16} />
                     채팅방 노트
                   </button>
-                  <button disabled={busy} onClick={() => open('memory')}>
+                  <button disabled={busy || !!editing} onClick={() => open('memory')}>
                     <BookOpen size={16} />
                     장기 기억 관리
                   </button>
-                  <button disabled={busy} onClick={() => open('relations')}>
+                  <button disabled={busy || !!editing} onClick={() => open('relations')}>
                     <Network size={16} />
                     관계도
                   </button>
-                  <button disabled={!!pendingCast} onClick={() => open('context')}>
+                  <button disabled={savingCast || hasDraft} onClick={() => open('context')}>
                     <Info size={16} />
                     컨텍스트 미리보기
                   </button>
@@ -660,60 +738,39 @@ export function Chat({
           </div>
         </div>
       </div>
-      {rail && !full && (
-        <section className="story-rail" aria-label="이야기 정보">
-          <button className="story-card" title="작품 편집" onClick={edit}>
-            <Portrait bot={bot} />
-            <span>{bot.title}</span>
-          </button>
-          {castPanel}
-          <div className="rail-title">
-            <BookOpen size={16} />
-            이야기 기록
-          </div>
-          <div className="rail-links">
-            <button disabled={busy} onClick={() => open('memory')}>
-              장기 기억 <span>{room.memory.facts.length}</span>
-              <ChevronRight size={15} />
-            </button>
-            <button disabled={busy} onClick={() => open('relations')}>
-              인물 관계도 <span>{room.memory.relations.length}</span>
-              <ChevronRight size={15} />
-            </button>
-            <button onClick={() => panel(3)}>
-              채팅방 노트 <span>{prefs.notes.length + Number(!!prefs.note)}</span>
-              <ChevronRight size={15} />
-            </button>
-          </div>
-          {room.memory.summary && (
-            <details className="rail-summary" open>
-              <summary>최근 요약</summary>
-              <p>{room.memory.summary}</p>
-            </details>
-          )}
-          <button className="secondary" onClick={() => panel(2)}>
-            <SlidersHorizontal size={15} />
-            기억과 관계 지침
-          </button>
-        </section>
-      )}
-      {castModal && (
-        <Modal title="이 채팅방의 등장인물" width={460} close={() => showCast(false)}>
-          {castPanel}
-        </Modal>
-      )}
-      {tab !== undefined && (
+      {tab && (
         <>
-          <button className="dismiss" aria-label="설정 닫기" onClick={() => panel(undefined)} />
+          {!docked && (
+            <button
+              className="dismiss session-shade"
+              tabIndex={-1}
+              aria-label="설정 닫기"
+              onClick={closeDrawer}
+            />
+          )}
           <div className="session-wrap">
             <SessionPanel
-              bot={bot}
+              bot={combined}
               room={room}
               settings={settings}
-              tab={tab}
-              locked={busy}
-              onSave={(prefs, title, baseUpdated) => update('prefs', { prefs, title, baseUpdated })}
-              onClose={() => panel(undefined)}
+              active={tab}
+              setActive={panel}
+              cast={castPanel}
+              canPin={canPin}
+              pinned={docked}
+              onPin={pin}
+              onState={setPanelState}
+              locked={generating || savingCast || !!editing}
+              onSave={(
+                { guestImages, guestCharacters, disabledCharacterIds, ...prefs },
+                title,
+                baseUpdated,
+              ) => update('prefs', { prefs, title, baseUpdated })}
+              onClose={closeDrawer}
+              onSaved={() => {
+                setPanelState('clean')
+                if (!docked) panel(undefined)
+              }}
               open={open}
             />
           </div>
@@ -742,7 +799,7 @@ export function Chat({
       )}
       {context && (
         <Modal title="컨텍스트 미리보기" width={760} close={() => inspect(false)}>
-          <ContextPreview room={room} bot={bot} settings={settings} input={input} />
+          <ContextPreview room={room} bot={combined} settings={settings} input={input} />
         </Modal>
       )}
     </div>

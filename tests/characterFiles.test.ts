@@ -122,6 +122,24 @@ test('exports portable JSON with explicit defaults and preserves activation fiel
   assert.deepEqual({ ...data[1], id: second.id, avatar: second.avatar }, second)
 })
 
+test('portable cast JSON keeps local role and image mode without exposing vault identifiers', () => {
+  const portable: Character = {
+    ...saved,
+    portable: true,
+    actorSource: { id: 'private-source', version: 9 },
+    role: '{{self}}는 작가다.',
+    expressionMode: 'off',
+  }
+  const text = exportCharacters([portable])
+  assert.doesNotMatch(text, /actorSource|private-source|avatar|uploads/)
+  const [copy] = parseCharacters(text, [])
+  assert.equal(copy.portable, true)
+  assert.equal(copy.role, portable.role)
+  assert.equal(copy.expressionMode, 'off')
+  assert.equal(copy.actorSource, undefined)
+  assert.throws(() => exportCharacters([{ ...portable, role: '가'.repeat(3001) }]), /배역/)
+})
+
 test('detects equivalent names in the current draft and in the incoming list', () => {
   for (const name of ['한여름'.normalize('NFD'), ' 한여름 ']) {
     assert.throws(() => parseCharacters(JSON.stringify([{ ...saved, name }]), [saved]), /중복/)

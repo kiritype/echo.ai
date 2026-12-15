@@ -10,7 +10,7 @@ import {
   type Settings,
 } from '../shared.ts'
 import './memory.css'
-import { visibleCharacters } from './api.ts'
+import { localFetch, visibleCharacters } from './api.ts'
 import { RelationHistory } from './RelationHistory.tsx'
 
 type MemoryDraft = MemorySnapshot & { baseUpdated: number }
@@ -50,7 +50,7 @@ function MemoryHistory({ roomId, load }: { roomId: string; load: (snapshot: Memo
     const controller = new AbortController()
     async function fetchHistory() {
       try {
-        const res = await fetch('/api/rooms/' + encodeURIComponent(roomId) + '/history', {
+        const res = await localFetch('/api/rooms/' + encodeURIComponent(roomId) + '/history', {
           signal: controller.signal,
         })
         const data: Revision<MemorySnapshot>[] | { error: string } = await res.json()

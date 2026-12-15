@@ -1,11 +1,12 @@
 import { useState } from 'react'
-import { ChevronRight, Plus, Search, Users } from 'lucide-react'
+import { ChevronRight, Pencil, Search } from 'lucide-react'
 import { groupCast } from '../cast.ts'
 import { characterNameKey, type Character } from '../shared.ts'
 import './room-cast.css'
 
 type Props = {
   characters: Character[]
+  guests?: Character[]
   disabledIds?: string[]
   locked: boolean
   saving: boolean
@@ -16,11 +17,13 @@ type Props = {
 
 function Person({
   person,
+  guest,
   enabled,
   locked,
   toggle,
 }: {
   person: Character
+  guest: boolean
   enabled: boolean
   locked: boolean
   toggle: Props['toggle']
@@ -46,6 +49,7 @@ function Person({
             </span>
           )}
           <span className="cast-member-name">{person.name}</span>
+          {guest && <span className="cast-tag">방 전용</span>}
           <span className="cast-switch" aria-hidden="true" />
         </button>
         <button
@@ -63,6 +67,8 @@ function Person({
         <div className="cast-bio">
           <strong>{person.name}</strong> ·{' '}
           {!enabled ? '이 방에서 꺼짐' : person.always === false ? '키워드로 활성화' : '항상 포함'}
+          {person.role && <p>이곳의 역할 · {person.role}</p>}
+          {!!person.keywords?.length && <p>키워드 · {person.keywords.join(', ')}</p>}
           <p>{person.description || '등록된 설명이 없습니다.'}</p>
         </div>
       )}
@@ -70,13 +76,13 @@ function Person({
   )
 }
 
-export function RoomCast({ characters, disabledIds, locked, saving, error, edit, toggle }: Props) {
+export function RoomCast({ characters, guests, disabledIds, locked, saving, error, edit, toggle }: Props) {
   const [query, search] = useState('')
   const [collapsed, fold] = useState<Set<string>>(() => new Set())
   const off = new Set(disabledIds)
   const cast = characters.filter((c) => c.enabled !== false)
-  const searchable = cast.length >= 10
-  const term = searchable ? characterNameKey(query) : ''
+  const guestIds = new Set(guests?.map((person) => person.id))
+  const term = characterNameKey(query)
   const count = (people: Character[]) => people.filter((c) => !off.has(c.id)).length
   const groups = groupCast(cast)
   const grouped = groups.some((g) => g.key)
@@ -84,31 +90,36 @@ export function RoomCast({ characters, disabledIds, locked, saving, error, edit,
     const members =
       !term || characterNameKey(g.name).includes(term)
         ? g.members
-        : g.members.filter((c) => characterNameKey(c.name).includes(term))
+        : g.members.filter((c) =>
+            [c.name, ...(c.keywords ?? [])].some((value) => characterNameKey(value).includes(term)),
+          )
     return members.length ? [{ ...g, members }] : []
   })
   return (
     <div className="room-cast">
-      <div className="rail-title">
-        <Users size={16} />
-        등장인물
-        {!!cast.length && (
-          <span className="cast-total" aria-live="polite">
-            {count(cast)} / {cast.length}
-          </span>
-        )}
+      <div className="cast-heading">
+        <strong>이 방에 참여</strong>
+        <span className="cast-total" aria-live="polite">
+          {count(cast)} / {cast.length}명
+        </span>
         <span className="spacer" />
-        <button type="button" title="등장인물 관리" className="icon" onClick={edit}>
-          <Plus size={16} />
+        <button
+          type="button"
+          title="작품의 등장인물 관리"
+          className="cast-edit"
+          disabled={locked}
+          onClick={edit}
+        >
+          <Pencil size={13} /> 작품에서 편집
         </button>
       </div>
-      {searchable && (
+      {!!cast.length && (
         <label className="cast-lookup">
           <Search size={14} />
           <input
             type="search"
             aria-label="이 방의 인물 검색"
-            placeholder="이름, 그룹 검색"
+            placeholder="이름, 키워드, 그룹 검색"
             value={query}
             onChange={(e) => search(e.target.value)}
           />
@@ -119,7 +130,13 @@ export function RoomCast({ characters, disabledIds, locked, saving, error, edit,
           {error}
         </div>
       )}
-      {locked && !saving && <small className="cast-hint">생성이나 편집이 끝나면 바꿀 수 있어요.</small>}
+      <small className="cast-hint" role="status">
+        {saving
+          ? '저장 중…'
+          : locked
+            ? '생성이나 편집이 끝나면 바꿀 수 있어요.'
+            : '이름을 누르면 이 방에서만 켜거나 끄고 바로 저장합니다.'}
+      </small>
       <div className="cast-list" aria-busy={saving}>
         {matches.map(({ key, name, members }) => {
           const on = count(members)
@@ -176,6 +193,7 @@ export function RoomCast({ characters, disabledIds, locked, saving, error, edit,
                   <Person
                     key={person.id}
                     person={person}
+                    guest={guestIds.has(person.id)}
                     enabled={!off.has(person.id)}
                     locked={locked}
                     toggle={toggle}
@@ -185,14 +203,14 @@ export function RoomCast({ characters, disabledIds, locked, saving, error, edit,
           )
         })}
         {!cast.length ? (
-          <button type="button" onClick={edit}>
-            {characters.length ? '작품에서 인물 사용 설정' : '캐릭터 추가'}
-          </button>
+          <small>
+            {characters.length
+              ? '작품에서 인물 사용을 켜거나 이 방에 인물을 추가하세요.'
+              : '보관함의 캐릭터를 이 방에 추가해 보세요.'}
+          </small>
         ) : !matches.length ? (
           <small>검색 결과가 없습니다.</small>
-        ) : (
-          <small className="cast-hint">이름을 누르면 이 방에서만 켜거나 끕니다.</small>
-        )}
+        ) : null}
       </div>
     </div>
   )

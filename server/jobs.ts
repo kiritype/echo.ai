@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import type { UsageEntry } from '../securityTypes.ts'
 import type { Response } from 'express'
 import type { Job, JobEvent } from '../jobs.ts'
 import { connectedSettings, runsLocally } from '../modelRoutes.ts'
@@ -56,7 +57,9 @@ export class JobManager {
   private active = new Map<string, Task>()
   private unrecorded = new Map<string, Job>()
   private clients = new Set<Response>()
-  constructor(store: Store) {
+  private usage?: (entry: UsageEntry) => void
+  constructor(store: Store, usage?: (entry: UsageEntry) => void) {
+    this.usage = usage
     this.store = store
     // One status per room. Never resume a potentially billed call on process restart.
     store.db.exec(
@@ -80,11 +83,20 @@ export class JobManager {
   }
   private record(job: Job) {
     const { prompt: _prompt, text: _text, ...metadata } = job
-    this.store.db
-      .prepare(
-        'INSERT INTO room_jobs(room_id,body) VALUES(?,?) ON CONFLICT(room_id) DO UPDATE SET body=excluded.body',
-      )
-      .run(job.roomId, JSON.stringify(metadata))
+    this.store.write(() =>
+      this.store.db
+        .prepare(
+          'INSERT INTO room_jobs(room_id,body) VALUES(?,?) ON CONFLICT(room_id) DO UPDATE SET body=excluded.body',
+        )
+        .run(job.roomId, JSON.stringify(metadata)),
+    )
+  }
+  get busy() {
+    return this.active.size !== 0
+  }
+  disconnect() {
+    for (const res of this.clients) res.end()
+    this.clients.clear()
   }
   snapshot() {
     return this.store.db
@@ -213,6 +225,13 @@ export class JobManager {
             job.queued = false
             announce()
           }
+          if (!local)
+            this.usage?.({
+              at: Date.now(),
+              provider: config.provider,
+              model: config.model,
+              role: stage === 'answer' ? 'chat' : 'memory',
+            })
           return await fn()
         } finally {
           if (local) this.local.release()
