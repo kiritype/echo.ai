@@ -2,7 +2,7 @@
 
 Echo AI는 한 사람이 자신의 PC에서 사용하는 한국어 AI 캐릭터 채팅 앱입니다. 같은 장면에서 다른 선택을 해 보고 싶다면 대화를 분기하세요. 원래 대화를 그대로 두고, 그때까지 쌓인 기억과 인물 관계를 새 채팅방에서 이어갈 수 있습니다.
 
-[Windows 릴리스](https://github.com/kiritype/echo.ai/releases) · [첫 채팅 가이드](https://echoai.cftm.net/) · [모델 연결](https://echoai.cftm.net/settings) · [캐릭터 만들기](https://echoai.cftm.net/studio) · [기억과 관계](https://echoai.cftm.net/memory)
+[Windows 릴리스](https://github.com/kiritype/echo.ai/releases) · [첫 채팅 가이드](https://echoai.cftm.net/) · [모델 연결](https://echoai.cftm.net/settings) · [캐릭터와 이미지](https://echoai.cftm.net/characters) · [작품 편집](https://echoai.cftm.net/studio) · [기억과 관계](https://echoai.cftm.net/memory)
 
 ![Echo AI에서 예시 작품 ‘자정의 주파수’로 대화하며 등장인물과 최근 요약을 확인하는 화면](manual/images/conversation.jpg)
 
