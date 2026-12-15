@@ -1,6 +1,8 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import { ArrowLeftRight, Check, GripVertical, Image as ImageIcon, RotateCcw } from 'lucide-react'
 import { primaryCharacter, type Bot, type Revision } from '../shared.ts'
+import { renderSelf } from '../actors.ts'
+import { assetPath, resolveAssets, type AssetBinding } from '../gallery.ts'
 import { ComponentPreview, RichText } from './RichText.tsx'
 import { renderOpening } from './Library.tsx'
 import { changes, jsxName, keywordHits, previewSize, sections, type Section } from './editorState.ts'
@@ -16,6 +18,27 @@ const titles: Record<Section, string> = {
   이력: '저장본 비교',
 }
 const preference = 'echo-editor-preview-width'
+function ImagePreview({ text, assets }: { text: string; assets?: AssetBinding[] }) {
+  const [expanded, expand] = useState(false)
+  const { assets: matched } = resolveAssets(text, assets ?? [])
+  if (!matched.length) return null
+  return (
+    <details className="panel" onToggle={(event) => expand(event.currentTarget.open)}>
+      <summary>마크다운 이미지 {matched.length}장</summary>
+      {expanded && (
+        <div className="work-assets-list">
+          {matched.slice(0, 12).map(({ path, url }) => (
+            <div className="row" key={path}>
+              <img loading="lazy" src={url} alt="" />
+              <span>{assetPath(path)}</span>
+            </div>
+          ))}
+          {matched.length > 12 && <small>나머지 이미지는 입력란 아래 ‘경로 확인’에서 볼 수 있습니다.</small>}
+        </div>
+      )}
+    </details>
+  )
+}
 function readWidth() {
   try {
     const width = Number(localStorage.getItem(preference))
@@ -240,7 +263,17 @@ const Sample = memo(function Sample({
               </small>
             </div>
           </div>
-          <p className="editor-prose">{render(person.description) || '인물 설정이 비어 있습니다.'}</p>
+          {person.portable && person.role && (
+            <div className="editor-sample-block">
+              <b>이 작품의 배역</b>
+              <p className="editor-prose">{render(renderSelf(person.role, person.name))}</p>
+            </div>
+          )}
+          <p className="editor-prose">
+            {render(person.portable ? renderSelf(person.description, person.name) : person.description) ||
+              '인물 설정이 비어 있습니다.'}
+          </p>
+          <ImagePreview text={[person.description, person.role].join('\n')} assets={person.assets} />
           {conditional && (
             <div className="editor-sample-block">
               <b>
@@ -253,7 +286,10 @@ const Sample = memo(function Sample({
             </div>
           )}
           {!active && <small>이 인물의 프로필과 연결된 이미지 안내는 대화 모델에 전달되지 않습니다.</small>}
-          <small>연결된 이미지 {draft.images.filter((i) => i.characterId === person.id).length}장</small>
+          <small>
+            연결된 이미지 {draft.images.filter((i) => !i.retired && i.characterId === person.id).length}장
+            {person.expressionMode === 'off' && ' · 텍스트만 사용'}
+          </small>
         </>
       )
     }
@@ -267,6 +303,7 @@ const Sample = memo(function Sample({
           <p className="editor-prose">
             {render(draft.prompt || draft.title) || '작품 제목이나 메인 프롬프트를 입력하세요.'}
           </p>
+          <ImagePreview text={draft.prompt} assets={draft.assets} />
           <small>
             작품 프롬프트의 치환 결과입니다. 채팅방별 지침과 기억을 포함한 입력은 대화 중 컨텍스트에서
             확인하세요.
@@ -295,7 +332,7 @@ const Sample = memo(function Sample({
       )
     }
     case '내부 이미지': {
-      const image = current(draft.images)
+      const image = current(draft.images.filter((i) => !i.retired))
       if (!image) return <small>이미지를 추가하면 그림과 참조키를 확인할 수 있습니다.</small>
       return (
         <>
@@ -340,6 +377,7 @@ const Sample = memo(function Sample({
           {entry.enabled && (entry.always || !!hits.length) && (
             <p className="editor-prose">{render(entry.content)}</p>
           )}
+          <ImagePreview text={entry.content} assets={draft.assets} />
           <small>
             실제 대화에서는 최근 메시지 4개를 검색하며, 로어북 예산과 입력 한도에 따라 일부 내용이 제외될 수
             있습니다.

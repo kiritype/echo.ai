@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import {
   ArrowUp,
   ArrowDown,
+  BookUser,
   Copy,
   Crown,
   Download,
@@ -9,19 +10,24 @@ import {
   ImagePlus,
   Images,
   Plus,
+  RefreshCw,
   Search,
   Trash2,
   Users,
 } from 'lucide-react'
 import { characterNameKey, primaryCharacter, type Bot, type Character } from '../shared.ts'
+import { removeActor } from '../actors.ts'
+import { ActorPicker } from './ActorPicker.tsx'
 import { CharacterImages } from './CharacterImages.tsx'
 import { CharacterGroups } from './CharacterGroups.tsx'
+import { WorkAssets } from './WorkAssets.tsx'
 import { Picker, downloadJSON } from './EditorFiles.tsx'
 import { parseCharacters, exportCharacters } from './characterFiles.ts'
 import './character-editor.css'
 
 type Props = {
   bot: Bot
+  userName: string
   selected: string
   select: (id: string) => void
   query: string
@@ -54,6 +60,7 @@ function face(c: Character) {
 
 export function CharacterEditor({
   bot,
+  userName,
   selected,
   select,
   query: search,
@@ -67,6 +74,7 @@ export function CharacterEditor({
   notify,
 }: Props) {
   const { characters, images } = bot
+  const [picker, openPicker] = useState<'add' | 'refresh'>()
   const dragging = useRef('')
   const [target, highlight] = useState('')
   const current = useRef<HTMLButtonElement>(null)
@@ -75,7 +83,7 @@ export function CharacterEditor({
   const person = characters.find((c) => c.id === selected) ?? characters[0]
   const index = characters.indexOf(person)
   const primary = primaryCharacter(bot)
-  const imageCount = person ? images.filter((i) => i.characterId === person.id).length : 0
+  const imageCount = person ? images.filter((i) => !i.retired && i.characterId === person.id).length : 0
   const invalidKeyword = person?.keywords?.some((k) => k.trim().length > 100)
   const keywordField = person && (
     <label className="field">
@@ -96,7 +104,7 @@ export function CharacterEditor({
   const term = search.trim().toLowerCase()
   const matches = term
     ? characters.filter((c) =>
-        [c.name, c.group ?? '', ...(c.keywords ?? []), c.description].some((s) =>
+        [c.name, c.group ?? '', ...(c.keywords ?? []), c.description, c.role ?? ''].some((s) =>
           s.toLowerCase().includes(term),
         ),
       )
@@ -126,16 +134,22 @@ export function CharacterEditor({
     filter('')
   }
   function remove() {
-    const warning = imageCount ? ' 연결된 이미지 ' + imageCount + '장은 작품 공통으로 전환됩니다.' : ''
+    const warning = person.portable
+      ? ' 이전 대화와 이미지는 유지됩니다. 보관함 원본은 바뀌지 않습니다.'
+      : imageCount
+        ? ' 연결된 이미지 ' + imageCount + '장은 작품 공통으로 전환됩니다.'
+        : ''
     if (
       !window.confirm('‘' + (person.name.trim() || '이름 없는 캐릭터') + '’을 목록에서 삭제할까요?' + warning)
     )
       return
     const rest = characters.filter((c) => c !== person)
-    change({
-      characters: rest,
-      images: images.map((i) => (i.characterId === person.id ? { ...i, characterId: undefined } : i)),
-    })
+    if (person.portable) change(removeActor(bot, person.id))
+    else
+      change({
+        characters: rest,
+        images: images.map((i) => (i.characterId === person.id ? { ...i, characterId: undefined } : i)),
+      })
     filter('')
     showGallery(false)
     select(rest[Math.min(index, rest.length - 1)]?.id ?? '')
@@ -168,18 +182,31 @@ export function CharacterEditor({
   return (
     <div className="cast-workspace">
       <div className="cast-index">
-        <button
-          type="button"
-          className="primary"
-          onClick={() =>
-            append([
-              { id: crypto.randomUUID(), name: '', description: '', avatar: '', enabled: true, always: true },
-            ])
-          }
-        >
-          <Plus size={16} />
-          등장인물 추가
-        </button>
+        <div className="cast-add">
+          <button
+            type="button"
+            className="primary"
+            onClick={() =>
+              append([
+                {
+                  id: crypto.randomUUID(),
+                  name: '',
+                  description: '',
+                  avatar: '',
+                  enabled: true,
+                  always: true,
+                },
+              ])
+            }
+          >
+            <Plus size={16} />
+            등장인물 추가
+          </button>
+          <button type="button" className="secondary" onClick={() => openPicker('add')}>
+            <BookUser size={16} />
+            보관함에서 추가
+          </button>
+        </div>
         <label className="cast-search">
           <Search size={15} />
           <input
@@ -280,6 +307,21 @@ export function CharacterEditor({
           </button>
         </div>
       </div>
+      {picker && (
+        <ActorPicker
+          bot={bot}
+          userName={userName}
+          replace={picker === 'refresh' ? person : undefined}
+          close={() => openPicker(undefined)}
+          save={(next, id) => {
+            change({ characters: next.characters, images: next.images })
+            filter('')
+            select(id)
+            showGallery(false)
+            notify('작품을 저장하면 모든 채팅방에 적용됩니다.')
+          }}
+        />
+      )}
       {person && !canMove && (
         <div className="row editor-between">
           <small>현재 편집 중인 인물이 검색 결과에 없습니다.</small>
@@ -314,7 +356,14 @@ export function CharacterEditor({
               className="icon"
               title="캐릭터 복제"
               onClick={() =>
-                append([{ ...person, id: crypto.randomUUID(), name: copyName(person, characters) }])
+                append([
+                  {
+                    ...person,
+                    actorSource: undefined,
+                    id: crypto.randomUUID(),
+                    name: copyName(person, characters),
+                  },
+                ])
               }
             >
               <Copy size={16} />
@@ -375,6 +424,7 @@ export function CharacterEditor({
                         {'대표 · {{char}}'}
                       </span>
                     ) : (
+                      !person.portable &&
                       person.enabled !== false && (
                         <button type="button" className="cast-primary" onClick={() => move(index, 0)}>
                           <Crown size={14} />
@@ -398,6 +448,48 @@ export function CharacterEditor({
                 person={person}
                 change={(characters) => change({ characters })}
               />
+              {person.portable && (
+                <div className="actor-work stack">
+                  <div className="row editor-between">
+                    <b>{person.actorSource ? '보관함 사본 v' + person.actorSource.version : '작품 사본'}</b>
+                    {person.actorSource && (
+                      <button type="button" className="secondary" onClick={() => openPicker('refresh')}>
+                        <RefreshCw size={14} />
+                        원본 업데이트
+                      </button>
+                    )}
+                  </div>
+                  <label className="field">
+                    이 작품의 배역
+                    <textarea
+                      id="cast-role"
+                      rows={2}
+                      placeholder="작품에서 맡을 직업, 소속, 관계 등을 입력하세요."
+                      maxLength={3000}
+                      value={person.role ?? ''}
+                      onChange={(e) => update({ role: e.target.value })}
+                    />
+                  </label>
+                  <WorkAssets
+                    key={person.id}
+                    fieldId="cast-role"
+                    text={person.role ?? ''}
+                    assets={person.assets}
+                    change={(assets, role) => update({ assets, role: role ?? person.role })}
+                  />
+                  <label className="row">
+                    <input
+                      type="checkbox"
+                      checked={person.expressionMode !== 'off'}
+                      onChange={(e) => update({ expressionMode: e.target.checked ? 'auto' : 'off' })}
+                    />
+                    작품이 허용할 때 이미지 사용
+                  </label>
+                  <small>
+                    {'{{self}}는 이 인물의 이름으로 바뀝니다. 사본은 작품 대표로 지정되지 않습니다.'}
+                  </small>
+                </div>
+              )}
               <div className="field">
                 <div className="row editor-between">
                   <label htmlFor="cast-profile">인물 설정</label>
@@ -415,6 +507,15 @@ export function CharacterEditor({
                     '성격, 말투, 행동 동기와 다른 인물과의 관계를 작성하세요.\nMarkdown을 사용할 수 있어요.'
                   }
                   onChange={(e) => update({ description: e.target.value })}
+                />
+                <WorkAssets
+                  key={person.id}
+                  fieldId="cast-profile"
+                  text={person.description}
+                  assets={person.assets}
+                  change={(assets, description) =>
+                    update({ assets, description: description ?? person.description })
+                  }
                 />
               </div>
               <div className="cast-activation field">

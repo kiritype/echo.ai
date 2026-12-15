@@ -15,12 +15,20 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { dirname, join, resolve, sep } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { pipeline } from 'node:stream/promises'
 import { build } from 'esbuild'
 import sharp from 'sharp'
 import { ZipFile } from 'yazl'
 
-if (process.platform !== 'win32' || process.arch !== 'x64') throw Error('Windows x64용 Node.js가 필요합니다.')
+if (
+  process.platform !== 'win32' ||
+  process.arch !== 'x64' ||
+  typeof DatabaseSync.prototype.serialize !== 'function' ||
+  typeof DatabaseSync.prototype.deserialize !== 'function'
+) {
+  throw Error('데이터 보호를 지원하는 Windows x64용 Node.js 24.16.0 이상이 필요합니다.')
+}
 process.chdir(resolve(import.meta.dirname, '../..'))
 const text = (file) => readFileSync(file, 'utf8')
 const version = JSON.parse(text('package.json')).version
@@ -58,6 +66,7 @@ async function launcher(dir) {
       '/out:' + join(dir, 'Echo.exe'),
       metadata,
       join(import.meta.dirname, 'Launcher.cs'),
+      join(import.meta.dirname, 'UpdatePanel.cs'),
     ],
     { windowsHide: true, stdio: 'inherit' },
   )
@@ -116,9 +125,10 @@ async function pack(dir) {
   const bundle = await build({
     entryPoints: ['packaging/windows/entry.ts'],
     platform: 'node',
-    target: 'node24',
+    target: 'node24.16',
     format: 'cjs',
     bundle: true,
+    define: { ECHO_VERSION: JSON.stringify(version) },
     external: ['sharp'],
     outfile: join(dir, 'server.cjs'),
     metafile: true,

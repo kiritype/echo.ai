@@ -1,12 +1,14 @@
 import { z } from 'zod'
+import { routerSettings } from '../openRouterReasoning.ts'
+import { galleryKey, imageFile, pathIssue } from '../gallery.ts'
 import { characterNameKey, defaultPrompts } from '../shared.ts'
 import type { Bot, MemorySnapshot, ModelConfig, Prefs, Settings } from '../shared.ts'
 
 export const idSchema = z.string().regex(/^[\w-]{1,100}$/, '유효하지 않은 ID입니다.')
 export const titleSchema = z.string().trim().min(1, '이름이나 제목이 비어 있습니다.').max(100)
 const text = z.string().max(100000)
-const asset = z.string().regex(/^\/(uploads|art)\/[\w-]+\.webp$/, '로컬에 저장된 이미지를 선택하세요.')
-const portrait = asset.or(z.literal('')).default('')
+export const asset = z.string().regex(/^\/(uploads|art)\/[\w-]+\.webp$/, '로컬에 저장된 이미지를 선택하세요.')
+export const portrait = asset.or(z.literal('')).default('')
 const uniqueIds = (items: { id: string }[]) => new Set(items.map((i) => i.id)).size === items.length
 const uniqueNames = (items: { name: string }[]) => new Set(items.map((i) => i.name)).size === items.length
 const duplicateId = '중복된 항목 ID가 있습니다.'
@@ -23,10 +25,17 @@ export const uuidSchema = z
     '유효한 UUID를 입력하세요.',
   )
 
+const source = z.object({ id: uuidSchema, version: z.int().positive() })
+export const imagePath = z.string().max(512).refine(
+  value => !pathIssue(value) && imageFile.test(value), '이미지 경로와 확장자를 확인하세요.',
+)
+export const bindings = z.array(z.object({path:imagePath,url:asset})).max(20000)
+  .refine(rows=>new Set(rows.map(row=>galleryKey(row.path))).size===rows.length,'이미지 경로가 중복됩니다.')
 const importedBotSchema = z
   .object({
     id: idSchema,
     sourceId: idSchema.optional(),
+    assets: bindings.optional(),
     title: titleSchema,
     description: text,
     prompt: text,
@@ -52,6 +61,11 @@ const importedBotSchema = z
           id: idSchema,
           name: titleSchema,
           group: z.string().trim().min(1).max(40).optional(),
+          portable: z.boolean().optional(),
+          assets: bindings.optional(),
+          actorSource: source.optional(),
+          role: z.string().max(3000).optional(),
+          expressionMode: z.enum(['auto', 'off']).optional(),
           description: text,
           avatar: portrait,
           enabled: z.boolean().optional(),
@@ -86,6 +100,8 @@ const importedBotSchema = z
         z.object({
           id: idSchema,
           url: asset,
+          expressionId: uuidSchema.optional(),
+          retired: z.boolean().optional(),
           characterId: z.preprocess((id) => (id === '' ? undefined : id), idSchema.optional()),
           description: z.string().max(2000).optional(),
           name: titleSchema.regex(
@@ -172,6 +188,7 @@ export const modelSchema = z.object({
   temperature,
   maxTokens,
   disableReasoning: z.boolean().optional(),
+  routerReasoning: z.enum(routerSettings).optional(),
 }) satisfies z.ZodType<ModelConfig>
 
 const connectionSchema = modelSchema.pick({ provider: true, baseUrl: true, apiKey: true }).extend({
@@ -198,7 +215,6 @@ export const settingsSchema = z.object({
   memorySize: contextSize,
 }) satisfies z.ZodType<Settings>
 
-const source = z.object({ id: uuidSchema, version: z.int().positive() })
 export const roomSelectionSchema = z.object({
   openingId: idSchema.optional(),
   personaId: uuidSchema.optional(),

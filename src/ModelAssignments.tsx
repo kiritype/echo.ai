@@ -7,7 +7,8 @@ import {
   ShieldCheck,
   TriangleAlert,
 } from 'lucide-react'
-import type { ModelConnection, ModelOption } from '../shared.ts'
+import type { ModelConfig, ModelConnection, ModelOption } from '../shared.ts'
+import { defaultRouterReasoning, routerOptions, type RouterReasoning } from '../openRouterReasoning.ts'
 import {
   activeModel,
   assign,
@@ -63,6 +64,42 @@ function describe(option: ModelOption) {
   const loaded = option.loaded === true ? '로드됨' : option.loaded === false ? '설치됨 · 로드 필요' : ''
   const limit = option.contextSize ? count(option.contextSize) + ' 컨텍스트' : ''
   return [loaded, limit].filter(Boolean).join(' · ')
+}
+
+const reasoningLabels = { provider: '제공자 기본값', minimal: '최소', low: '낮음', off: '끄기' }
+
+function RouterReasoningField({
+  config,
+  options,
+  change,
+}: {
+  config: ModelConfig
+  options?: RouterReasoning[]
+  change: (value: RouterReasoning) => void
+}) {
+  const selected = config.routerReasoning ?? defaultRouterReasoning(config.model)
+  const supported = options ?? routerOptions(config.model)
+  // A saved preference must stay visible before the user refreshes the remote catalog.
+  const choices = !options && !supported.includes(selected) ? [...supported, selected] : supported
+  if (choices.length < 2) return null
+  return (
+    <div className="ai-interval" style={{ marginTop: 12 }}>
+      <label className="field">
+        추론 강도
+        <select
+          value={choices.includes(selected) ? selected : 'provider'}
+          onChange={(e) => change(e.target.value as RouterReasoning)}
+        >
+          {choices.map((value) => (
+            <option key={value} value={value}>
+              {reasoningLabels[value]}
+            </option>
+          ))}
+        </select>
+      </label>
+      <small>추론에 쓴 토큰도 최대 출력에 포함될 수 있습니다.</small>
+    </div>
+  )
 }
 
 type Props = {
@@ -139,6 +176,8 @@ export function ModelAssignments({ saved, draft, edit, connect, registry }: Prop
     const Icon = recording ? BrainCircuit : MessageSquareText
     const change = (patch: Partial<typeof cfg>) => edit({ [role]: { ...cfg, ...patch } })
     const choose = (link: ModelConnection) => change(assign(cfg, link))
+    const changeModel = (model: string) =>
+      change({ model, disableReasoning: false, routerReasoning: undefined })
     const inputLimit = recording ? draft.memorySize : draft.contextSize
     const fixedTemperature =
       cfg.provider === 'anthropic' ||
@@ -195,7 +234,7 @@ export function ModelAssignments({ saved, draft, edit, connect, registry }: Prop
                   maxLength={200}
                   value={cfg.model}
                   aria-label={names[role] + ' 모델 ID'}
-                  onChange={(e) => change({ model: e.target.value, disableReasoning: false })}
+                  onChange={(e) => changeModel(e.target.value)}
                   placeholder="모델 ID 직접 입력"
                   spellCheck={false}
                   autoComplete="off"
@@ -214,7 +253,7 @@ export function ModelAssignments({ saved, draft, edit, connect, registry }: Prop
                   <select
                     aria-label={names[role] + ' 조회된 모델'}
                     value={selected?.id ?? ''}
-                    onChange={(e) => change({ model: e.target.value, disableReasoning: false })}
+                    onChange={(e) => changeModel(e.target.value)}
                   >
                     <option value="">조회된 모델 {catalog.options.length}개에서 선택</option>
                     {catalog.options.map((option) => (
@@ -298,6 +337,13 @@ export function ModelAssignments({ saved, draft, edit, connect, registry }: Prop
               />
               추론 끄기 (지원 모델만)
             </label>
+          )}
+          {!shared && cfg.provider === 'openrouter' && (
+            <RouterReasoningField
+              config={cfg}
+              options={selected?.routerOptions}
+              change={(routerReasoning) => change({ routerReasoning })}
+            />
           )}
           {!recording && (
             <small>최대 출력과 온도는 새 방의 기본값입니다. 기존 방은 방별 설정을 유지합니다.</small>

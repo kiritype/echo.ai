@@ -6,6 +6,16 @@ import type { Bot, Card, MemorySnapshot, Prefs, Revision, Room, RoomInfo, Settin
 import { defaultPrompts, primaryCharacter, type RoomSelection } from '../shared.ts'
 import { forStorage, resolveSettings } from './connections.ts'
 import { changeVault, readVault, roomCopies, syncProfile, type VaultCommand } from './vault.ts'
+import { checkRoomCast, preserveExpressions } from './actors.ts'
+import {
+  checkAssetConflicts,
+  displayAssets,
+  galleryKey,
+  referencedPaths,
+  type AssetBinding,
+} from '../gallery.ts'
+import { scopedWorkAssets } from '../workAssets.ts'
+import { forRoom } from '../cast.ts'
 import { DEFAULT_URLS, type ModelConfig } from './providers.ts'
 import { initialLibrarySchema } from './schema.ts'
 import { buildContext } from './memory.ts'
@@ -100,7 +110,12 @@ function initialSettings(library: Bot[]): Settings {
   return { ...defaults, contextSize }
 }
 
-function initialPrefs(s: Settings, db: DatabaseSync, selection: RoomSelection, defaults?: Bot['roomDefaults']): Prefs {
+function initialPrefs(
+  s: Settings,
+  db: DatabaseSync,
+  selection: RoomSelection,
+  defaults?: Bot['roomDefaults'],
+): Prefs {
   return {
     ...roomCopies(db, selection),
     note: '',
@@ -131,10 +146,13 @@ function initialMemory(bot?: Bot): MemorySnapshot {
   return { memory: { summary: '', facts: [], relations }, processed: 0 }
 }
 const stringify = JSON.stringify
+type TurnScope = { copied?: Room['turnAssets']; available?: AssetBinding[] }
 
 export class Store {
   db: DatabaseSync
   settings: Settings
+  onCommit?: () => void
+  onSettings?: (value: Settings) => void
   constructor(filename: string | DatabaseSync) {
     this.db = typeof filename === 'string' ? new DatabaseSync(filename) : filename
     this.settings = defaults
@@ -174,14 +192,15 @@ export class Store {
     try {
       const result = operation()
       this.db.exec('COMMIT')
+      this.onCommit?.()
       return result
     } catch (error) {
       this.settings = previous
-      this.db.exec('ROLLBACK')
+      if (this.db.isTransaction) this.db.exec('ROLLBACK')
       throw error
     }
   }
-  private write<T>(operation: () => T) {
+  write<T>(operation: () => T) {
     return this.db.isTransaction ? operation() : this.transaction(operation)
   }
   saveSettings(s: Settings) {
@@ -193,6 +212,7 @@ export class Store {
         settings.persona = this.settings.persona
       } else syncProfile(this.db, settings)
       this.db.prepare('INSERT OR REPLACE INTO config VALUES(1,?)').run(stringify(forStorage(settings)))
+      this.onSettings?.(settings)
       this.settings = settings
     })
   }
@@ -233,9 +253,17 @@ export class Store {
   }
   saveBot(bot: Bot, updated = Date.now()) {
     this.write(() => {
-      const current = this.db.prepare('SELECT source_id FROM bots WHERE id=?').get(bot.id)
+      const current = this.db.prepare('SELECT source_id,body FROM bots WHERE id=?').get(bot.id)
       const sourceId = current ? current.source_id : (bot.sourceId ?? null)
-      const record = { ...bot, sourceId: sourceId ?? undefined }
+      const record = scopedWorkAssets({ ...bot, sourceId: sourceId == null ? undefined : String(sourceId) })
+      checkAssetConflicts([record.assets, ...record.characters.map((c) => c.assets)])
+      if (current) {
+        const previous = JSON.parse(String(current.body)) as Bot
+        record.images = preserveExpressions(previous.images, bot.images)
+        for (const row of this.db.prepare('SELECT prefs FROM rooms WHERE bot_id=?').iterate(bot.id)) {
+          checkRoomCast(record, JSON.parse(String(row.prefs)))
+        }
+      }
       this.db
         .prepare(
           'INSERT INTO bots(id,source_id,body,updated) VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET body=excluded.body,updated=excluded.updated',
@@ -245,7 +273,7 @@ export class Store {
     })
   }
   favorite(id: string) {
-    this.db.prepare('UPDATE bots SET favorite = 1-favorite WHERE id=?').run(id)
+    this.write(() => this.db.prepare('UPDATE bots SET favorite = 1-favorite WHERE id=?').run(id))
   }
   deleteRoom(id: string) {
     this.write(() => {
@@ -284,8 +312,18 @@ export class Store {
       .prepare('SELECT role,content FROM turns WHERE room_id=? ORDER BY position')
       .all(id) as Turn[]
     const { model: _legacyModel, ...savedPrefs } = JSON.parse(String(prefs))
+    const snapshots = this.db
+      .prepare('SELECT position,body FROM turns JOIN turn_assets ON turn_id=turns.id WHERE room_id=?')
+      .all(id)
     return {
       ...info,
+      ...(snapshots.length
+        ? {
+            turnAssets: Object.fromEntries(
+              snapshots.map((r) => [Number(r.position), JSON.parse(String(r.body))]),
+            ),
+          }
+        : {}),
       memory: readMemory(this.db, id, String(summary)),
       prefs: {
         persona: '',
@@ -323,6 +361,7 @@ export class Store {
       throw new Error('분기할 작품이나 대화 위치를 확인하세요.')
     const id = randomUUID()
     const prefs = source?.prefs ?? initialPrefs(this.settings, this.db, selection, bot.roomDefaults)
+    checkRoomCast(bot, prefs)
     const title = source ? source.title.slice(0, 95) + ' (분기)' : bot.title
     const lead = primaryCharacter(bot)?.name || bot.title
     const greeting = bot.greeting.replace(/{{(user|char)}}/gi, (_, key: string) =>
@@ -340,7 +379,7 @@ export class Store {
         'INSERT INTO rooms(id,bot_id,parent_id,parent_position,title,updated,prefs) VALUES(?,?,?,?,?,?,?)',
       )
       .run(id, bot.id, source?.id ?? null, source ? count : null, title, Date.now(), stringify(prefs))
-    this.replaceAfter(id, 0, turns)
+    this.replaceAfter(id, 0, turns, source ? { copied: source.turnAssets ?? {} } : undefined)
     writeMemory(this.db, id, memory)
     if (source) {
       const history = this.db
@@ -354,20 +393,38 @@ export class Store {
     } else this.version('room:' + id, '첫 장면', memory)
     return this.room(id)
   }
-  replaceAfter(id: string, pos: number, turns: Turn[]) {
-    this.write(() => this.replaceTurns(id, pos, turns))
+  replaceAfter(id: string, pos: number, turns: Turn[], scope?: TurnScope) {
+    this.write(() => this.replaceTurns(id, pos, turns, scope))
   }
-  private replaceTurns(id: string, pos: number, turns: Turn[]) {
-    const row = this.db.prepare('SELECT count FROM rooms WHERE id=?').get(id)
+  private replaceTurns(id: string, pos: number, turns: Turn[], scope?: TurnScope) {
+    const row = this.db.prepare('SELECT count,bot_id,prefs FROM rooms WHERE id=?').get(id)
     if (!row || pos < 0 || pos > Number(row.count)) throw new Error('메시지 위치가 올바르지 않습니다.')
     const invalidated = this.db
       .prepare('UPDATE versions SET pos=-1 WHERE owner=? AND pos>?')
       .run('room:' + id, pos)
     this.db.prepare('DELETE FROM turns WHERE room_id=? AND position>=?').run(id, pos + turns.length)
     const put = this.db.prepare(
-      'INSERT INTO turns(id,room_id,position,role,content) VALUES(?,?,?,?,?) ON CONFLICT(room_id,position) DO UPDATE SET role=excluded.role,content=excluded.content',
+      'INSERT INTO turns(id,room_id,position,role,content) VALUES(?,?,?,?,?) ON CONFLICT(room_id,position) DO UPDATE SET role=excluded.role,content=excluded.content RETURNING id',
     )
-    for (const t of turns) put.run(randomUUID(), id, pos++, t.role, t.content)
+    const clear = this.db.prepare('DELETE FROM turn_assets WHERE turn_id=?')
+    const bind = this.db.prepare('INSERT INTO turn_assets(turn_id,body) VALUES(?,?)')
+    let available = scope?.available
+    for (const turn of turns) {
+      const saved = put.get(randomUUID(), id, pos, turn.role, turn.content)!
+      clear.run(saved.id)
+      // Branch and edit operations must not rebind unchanged history to newer uploads.
+      let assets = scope?.copied?.[pos]
+      if (!scope?.copied && /asset:|\/images\//i.test(turn.content)) {
+        available ??= displayAssets(forRoom(this.bot(String(row.bot_id)), JSON.parse(String(row.prefs))))
+        const paths = new Set(referencedPaths(turn.content).map(galleryKey))
+        const matched = new Map<string, AssetBinding>()
+        for (const file of available)
+          if (paths.has(galleryKey(file.path))) matched.set(galleryKey(file.path), file)
+        assets = [...matched.values()]
+      }
+      if (assets?.length) bind.run(saved.id, stringify(assets))
+      pos++
+    }
     const last = this.db
       .prepare('SELECT content FROM turns WHERE room_id=? ORDER BY position DESC LIMIT 1')
       .get(id)
@@ -380,10 +437,13 @@ export class Store {
     }
   }
   savePrefs(room: Room, title: string, prefs: Prefs) {
+    if (room.prefs.userName !== prefs.userName) checkRoomCast(this.bot(room.botId), prefs)
     const updated = Math.max(Date.now(), room.updated + 1)
-    this.db
-      .prepare('UPDATE rooms SET title=?,prefs=?,updated=? WHERE id=?')
-      .run(title, stringify(prefs), updated, room.id)
+    this.write(() =>
+      this.db
+        .prepare('UPDATE rooms SET title=?,prefs=?,updated=? WHERE id=?')
+        .run(title, stringify(prefs), updated, room.id),
+    )
     return updated
   }
   saveMemory(

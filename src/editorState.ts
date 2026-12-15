@@ -18,7 +18,7 @@ const fields: Record<Exclude<Section, '이력'>, (keyof Bot)[]> = {
   등장인물: ['characters', 'initialRelations'],
   프롬프트: ['prompt', 'roomDefaults', 'stateWidget', 'loreIncludeOpening', 'preferLongerNames'],
   '첫 장면': ['greeting', 'openings'],
-  '내부 이미지': ['images'],
+  '내부 이미지': ['images', 'assets'],
   로어북: ['lore'],
   JSX: ['components'],
 }

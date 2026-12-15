@@ -1,0 +1,62 @@
+name: 오류 제보
+description: 재현되는 오류나 업데이트 후 달라진 동작을 알려 주세요.
+title: "[오류] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        이 이슈는 공개됩니다. 예시 작품으로 재현해 주세요.
+        API 키, 일회용 링크, DB, 실제 대화와 개인 작품은 올리지 마세요.
+  - type: input
+    id: version
+    attributes:
+      label: 버전과 실행 환경
+      description: 릴리스 버전이나 커밋, 운영체제와 실행 방법을 적어 주세요.
+      placeholder: v0.1.0 / Windows 11 x64 / Echo.exe
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: 문제가 생긴 곳
+      options:
+        - 설치와 업데이트
+        - 보관함과 캐릭터
+        - 작품 편집과 가져오기
+        - 대화와 기억
+        - 모델 연결과 응답
+        - 저장과 잠금
+        - 매뉴얼
+        - 기타
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 재현 순서
+      description: 모델 관련 오류라면 제공자와 모델 이름, 표시된 오류 번호도 적어 주세요.
+      placeholder: |
+        1. 예시 작품에서 새 채팅을 엽니다.
+        2. 등장인물 목록을 엽니다.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 기대한 결과
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: 실제 결과
+      description: 업데이트 후 생긴 문제라면 마지막으로 정상 동작한 버전을 함께 적어 주세요.
+    validations:
+      required: true
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: 공개 범위 확인
+      options:
+        - label: 본문과 첨부 자료에서 인증 정보와 개인 자료를 지웠습니다.
+          required: true
