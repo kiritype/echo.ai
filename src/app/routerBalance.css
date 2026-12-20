@@ -1,0 +1,140 @@
+.router-balance {
+  flex: none;
+  min-height: 34px;
+  padding: 3px 10px;
+  gap: 7px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  color: var(--text);
+  background: var(--surface);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0;
+}
+.router-balance:hover:enabled {
+  background: var(--soft);
+  border-color: var(--thumb);
+}
+.router-balance:disabled {
+  opacity: 1;
+}
+.router-service,
+.router-balance svg,
+.router-amounts small {
+  color: var(--muted);
+}
+.router-service,
+.router-amounts small {
+  font-size: 12px;
+  font-weight: 550;
+}
+.router-amounts {
+  display: grid;
+  text-align: right;
+  font-weight: 680;
+  line-height: 1.35;
+}
+.router-balance .router-warning {
+  color: var(--accent);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .router-balance[aria-busy='true'] svg {
+    animation: balance-spin 1s linear infinite;
+  }
+  @keyframes balance-spin {
+    to {
+      transform: rotate(360deg);
+    }
+  }
+}
+@media (max-width: 1320px) {
+  .router-service {
+    display: none;
+  }
+}
+@media (max-width: 1110px) {
+  .workspace .top:has(.search):has(.router-balance) .resource-link {
+    display: none;
+  }
+  .workspace .top:has(.search):has(.router-balance) .resource-picker {
+    display: flex;
+  }
+}
+@media (min-width: 781px) and (max-width: 1240px) {
+  .chat .chat-head:has(.router-balance) {
+    gap: 3px;
+  }
+  .chat-head:has(.router-balance) .chat-home {
+    border: none;
+    margin-right: 4px;
+    padding-right: 0;
+  }
+  .chat-head:has(.router-balance) .chat-home span,
+  .chat-head .router-balance svg {
+    display: none;
+  }
+}
+@media (max-width: 780px) {
+  .router-balance {
+    padding-inline: 6px;
+    min-height: 36px;
+    font-size: 12px;
+    gap: 4px;
+  }
+}
+@media (max-width: 560px) {
+  .router-balance svg {
+    display: none;
+  }
+  .workspace .top:has(.router-balance) .brand > span {
+    display: none;
+  }
+  .workspace .top:has(.resource-nav):has(.search) .router-balance {
+    margin-left: auto;
+  }
+  .workspace .top:has(.resource-nav):has(.search) .router-balance + .job-pill {
+    margin-left: 0;
+  }
+}
+@media (max-width: 470px) {
+  .workspace .top:has(.resource-nav):has(.router-balance) .brand {
+    display: none;
+  }
+  .router-balance {
+    padding-inline: 4px;
+  }
+  .chat .chat-head:has(.router-balance) :is(.icon, .chat-home) {
+    width: 34px;
+    min-width: 34px;
+  }
+}
+@media (max-width: 440px) {
+  .workspace .top:has(.resource-nav):has(.router-balance) {
+    gap: 1px;
+    padding-inline: 5px;
+  }
+  .workspace .top:has(.resource-nav):has(.router-balance) :is(.job-pill, .icon) {
+    min-width: 30px;
+    width: 30px;
+  }
+  .workspace .top:has(.router-balance) .resource-picker {
+    padding-inline: 3px;
+  }
+  .router-amounts:has(> span + span),
+  .router-amounts small {
+    font-size: 11px;
+  }
+}
+@media (max-width: 355px) {
+  .chat .chat-head:has(.router-balance) :is(.icon, .chat-home) {
+    width: 30px;
+    min-width: 30px;
+  }
+  .workspace .top:has(.resource-nav):has(.router-balance) :is(.job-pill, .icon) {
+    min-width: 28px;
+    width: 28px;
+  }
+  .router-balance {
+    padding-inline: 2px;
+  }
+}

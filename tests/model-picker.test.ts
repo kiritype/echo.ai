@@ -1,15 +1,16 @@
 import test, { type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { GoogleAuth } from 'google-auth-library'
-import { vertexTarget, vertexUrl } from '../vertexTarget.ts'
-import { connectedSettings, consentScope, runsLocally } from '../modelRoutes.ts'
-import { modelRef, selectModel, uniqueChoices, keyRequired } from '../modelChoices.ts'
-import { Store } from '../server/store.ts'
-import { inspectModels, generate, DEFAULT_URLS, type ModelConfig } from '../server/providers.ts'
-import { settingsSchema } from '../server/schema.ts'
-import { assertModelConsent } from '../server/connections.ts'
-import { extractionSchema } from '../server/memory.ts'
-import { keyMask } from '../shared.ts'
+import { vertexTarget, vertexUrl } from '../shared/models/vertexTarget.ts'
+import { connectedSettings, consentScope, runsLocally } from '../shared/models/modelRoutes.ts'
+import { modelRef, selectModel, uniqueChoices, keyRequired } from '../shared/models/modelChoices.ts'
+import { Store } from '../server/storage/store.ts'
+import { inspectModels, generate, DEFAULT_URLS } from '../server/models/providers.ts'
+import type { ModelConfig } from '../shared/models/config.ts'
+import { settingsSchema } from '../server/storage/schema.ts'
+import { assertModelConsent } from '../server/models/connections.ts'
+import { extractionSchema } from '../server/memory/extraction.ts'
+import { keyMask } from '../shared/types.ts'
 
 const vertex: ModelConfig = {
   provider: 'vertex',
@@ -38,6 +39,93 @@ const geminiPacket = {
     { content: { parts: [{ thought: true, text: '숨김' }, { text: '완료' }] }, finishReason: 'STOP' },
   ],
 }
+
+const studio: ModelConfig = {
+  ...vertex,
+  provider: 'google',
+  baseUrl: DEFAULT_URLS.google + '/',
+  model: 'models/gemini-test',
+  apiKey: 'mock-studio-key',
+}
+
+test('AI Studio uses its key for paged text models, chat and structured memory without Vertex credentials', async (t) => {
+  const model = { name: studio.model, supportedGenerationMethods: ['generateContent'] }
+  const requests = intercept(
+    t,
+    Response.json({
+      models: [
+        { name: 'models/embedding', supportedGenerationMethods: ['embedContent'] },
+        { ...model, name: 'models/gemini-test-tts' },
+        { ...model, name: 'models/gemini-test-image' },
+        { ...model, name: 'models/gemini-live-test' },
+      ],
+      nextPageToken: 'next/+&=',
+    }),
+    Response.json({ models: [model, { ...model, inputTokenLimit: 8192, displayName: 'Gemini Test' }] }),
+    stream(geminiPacket),
+    stream(geminiPacket),
+  )
+  assert.deepEqual(await inspectModels(studio), [
+    { id: 'gemini-test', name: 'Gemini Test', contextSize: 8192 },
+  ])
+  assert.equal(new URL(requests[1].url).searchParams.get('pageToken'), 'next/+&=')
+  for (const schema of [undefined, extractionSchema]) {
+    assert.equal(await generate(studio, '테스트', turns, () => {}, undefined, schema), '완료')
+    const req = requests.at(-1)!
+    assert.equal(req.url, DEFAULT_URLS.google + '/models/gemini-test:streamGenerateContent?alt=sse')
+    const { generationConfig } = await req.json()
+    assert.deepEqual(generationConfig.responseJsonSchema, schema)
+    assert.equal(generationConfig.responseMimeType, schema && 'application/json')
+  }
+  for (const req of requests) {
+    assert.equal(req.headers.get('x-goog-api-key'), studio.apiKey)
+    assert.ok(!req.headers.has('authorization') && !req.headers.has('x-goog-user-project'))
+    assert.ok(req.url.startsWith(DEFAULT_URLS.google + '/models') && !req.url.includes(studio.apiKey))
+    assert.equal(req.redirect, 'error')
+  }
+})
+
+test('AI Studio rejects alternate endpoints, missing keys, invalid model paths and repeated pages', async (t) => {
+  const page = () => Response.json({ models: [], nextPageToken: 'loop' })
+  const requests = intercept(t, page(), page())
+  for (const baseUrl of ['http://localhost:1234', 'https://example.org', DEFAULT_URLS.google + '/other']) {
+    const config = { ...studio, baseUrl }
+    assert.equal(runsLocally(config), false)
+    await assert.rejects(inspectModels(config), /공식 주소/)
+    await assert.rejects(
+      generate(config, '', turns, () => {}),
+      /공식 주소/,
+    )
+  }
+  await assert.rejects(inspectModels({ ...studio, apiKey: '' }), /Gemini API 키/)
+  await assert.rejects(
+    generate({ ...studio, model: 'models/../x' }, '', turns, () => {}),
+    /모델 ID/,
+  )
+  assert.equal(requests.length, 0)
+  await assert.rejects(inspectModels({ ...studio, baseUrl: '' }), /끝까지/)
+  assert.equal(requests.length, 2)
+})
+
+test('AI Studio distinguishes invalid keys, quota and exhausted generation budgets without echoing errors', async (t) => {
+  const error = { message: studio.apiKey, details: [{ reason: 'API_KEY_INVALID' }] }
+  intercept(
+    t,
+    Response.json({ error }, { status: 400 }),
+    Response.json({ error: { message: studio.apiKey } }, { status: 429 }),
+    stream({ candidates: [{ finishReason: 'MAX_TOKENS' }] }),
+  )
+  for (const pattern of [/키의 유효성/, /사용 한도/]) {
+    await assert.rejects(
+      inspectModels(studio),
+      (e: Error) => pattern.test(e.message) && !e.message.includes(studio.apiKey),
+    )
+  }
+  await assert.rejects(
+    generate(studio, '', turns, () => {}),
+    /출력 한도/,
+  )
+})
 
 test('Vertex Gemini discovers publisher pages and refreshes server ADC before structured streaming', async (t) => {
   let calls = 0
@@ -147,9 +235,9 @@ test('OpenRouter filters non-text endpoints and reports known prices without gue
     stream(openPacket),
   )
   assert.deepEqual(await inspectModels(config), [
-    { id: 'a', name: 'Example', price: 'paid' },
-    { id: 'b:free', price: 'free' },
-    { id: 'c:free' },
+    { id: 'a', name: 'Example', price: 'paid', info:{rates:{output:1000}} },
+    { id: 'b:free', price: 'free', info:{rates:{input:0,output:0}} },
+    { id: 'c:free', info:{rates:{input:0}} },
   ])
   assert.equal(requests[0].url, DEFAULT_URLS.openrouter + '/models/user')
   await generate(config, '', turns, () => {}, undefined, extractionSchema)
@@ -187,6 +275,29 @@ test('same ID through two services stays distinct in favorites and recents, with
   assert.equal(keyRequired(persisted.connections!.find((c) => c.id === 'or')!), true)
   assert.equal(!!keyRequired(persisted.connections!.find((c) => c.id === 'vx')!), false)
   assert.throws(() => assertModelConsent(persisted, 'memory'), /API 키/)
+})
+
+test('quick switches clear model-specific thinking levels and budgets only when changing model or route', (t) => {
+  const db = new Store(':memory:')
+  t.after(() => db.db.close())
+  const base = connectedSettings(db.settings)
+  base.connections.push(
+    { id: 'or', name: 'OR', provider: 'openrouter', apiKey: 'mock', baseUrl: DEFAULT_URLS.openrouter },
+    { id: 'vx', name: 'VX', provider: 'vertex', apiKey: '', baseUrl: vertex.baseUrl },
+  )
+  const router = { connectionId: 'or', model: 'google/gemini-3.5-flash' }
+  const direct = { ...router, connectionId: 'vx' }
+  const first = selectModel(base, 'chat', router)
+  first.chat.routerReasoning = 512
+  const second = selectModel(first, 'chat', direct)
+  assert.equal(second.chat.routerReasoning, undefined)
+  second.chat.reasoningEffort = 'low'
+  assert.equal(selectModel(second, 'chat', direct).chat.reasoningEffort, 'low')
+  assert.equal(selectModel(second, 'chat', router).chat.reasoningEffort, undefined)
+  assert.equal(
+    selectModel(second, 'chat', { ...direct, model: 'gemini-4-carbon' }).chat.reasoningEffort,
+    undefined,
+  )
 })
 
 test('Vertex cancels a pending ADC lookup and never sends an abandoned request', async (t) => {

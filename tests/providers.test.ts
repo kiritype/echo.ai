@@ -1,13 +1,7 @@
 import assert from 'node:assert/strict'
 import test, { type TestContext } from 'node:test'
-import {
-  DEFAULT_URLS,
-  generate,
-  inspectModels,
-  listModels,
-  type ModelConfig,
-  type Turn,
-} from '../server/providers.ts'
+import { DEFAULT_URLS, generate, inspectModels, listModels } from '../server/models/providers.ts'
+import type { ModelConfig, Turn } from '../shared/models/config.ts'
 
 const base: ModelConfig = {
   provider: 'lmstudio',
@@ -150,7 +144,10 @@ test('OpenRouter options only offer supported settings and respect mandatory rea
     t,
     Response.json({
       data: [
-        { id: 'mandatory', reasoning: { mandatory: true, supported_efforts: ['max', 'low', 'none'] } },
+        {
+          id: 'mandatory',
+          reasoning: { mandatory: true, supported_efforts: ['max', 'low', 'none', 'unknown'] },
+        },
         { id: 'optional', reasoning: { mandatory: false } },
         { id: 'flexible', reasoning: { mandatory: false, supported_efforts: null } },
         { id: 'unknown' },
@@ -159,7 +156,12 @@ test('OpenRouter options only offer supported settings and respect mandatory rea
   )
   assert.deepEqual(
     (await inspectModels(router)).map((option) => option.routerOptions),
-    [['provider', 'low'], ['provider', 'off'], ['provider', 'minimal', 'low', 'off'], undefined],
+    [
+      ['provider', 'low', 'max'],
+      ['provider', 'off'],
+      ['provider', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'off'],
+      undefined,
+    ],
   )
 })
 

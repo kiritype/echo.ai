@@ -4,10 +4,10 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
-import { consentScope } from '../modelRoutes.ts'
+import { consentScope } from '../shared/models/modelRoutes.ts'
 import { createApp } from '../server/app.ts'
-import { DEFAULT_URLS } from '../server/providers.ts'
-import { seeds } from '../server/seeds.ts'
+import { DEFAULT_URLS } from '../server/models/providers.ts'
+import { seeds } from '../server/storage/seeds.ts'
 
 function stream(...packets: object[]) {
   const events = packets.map((p) => 'data: ' + JSON.stringify(p) + '\n\n').join('')
@@ -74,7 +74,12 @@ test('failed OpenRouter retries preserve the last answer, memory and history', a
     assert.doesNotMatch(body, /private-marker|mock-key/)
     return JSON.parse(body.trim().split('\n').at(-1)!)
   }
+  const feedUrl = `http://127.0.0.1:${address.port}/api/jobs?feed=1`
+  assert.equal(jobs.feedSnapshot().router.completed, 0)
   assert.deepEqual(await send(false), { done: true })
+  // Answer and automatic memory are separate calls. Polling clients see
+  // the same change counter even if they missed both streaming events.
+  assert.equal((await (await localFetch(feedUrl)).json()).router.completed, 2)
   const saved = db.room(id)
   const history = db.history('room:' + id)
   assert.equal(saved.last, '기존 답변')
@@ -84,6 +89,7 @@ test('failed OpenRouter retries preserve the last answer, memory and history', a
     const { error } = await send(true)
     assert.match(error, hint)
     assert.equal(router.mock.callCount(), calls + 1)
+    assert.equal(jobs.feedSnapshot().router.completed, calls + 1)
     assert.equal(jobs.snapshot()[0].saved, false)
     assert.deepEqual(db.room(id), saved)
     assert.deepEqual(db.history('room:' + id), history)
@@ -94,4 +100,5 @@ test('failed OpenRouter retries preserve the last answer, memory and history', a
   assert.equal(updated.last, '새 답변')
   assert.equal(updated.memory.summary, '새 기록')
   assert.equal(replies.length, 0)
+  assert.equal(jobs.feedSnapshot().router.completed, 7)
 })

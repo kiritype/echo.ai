@@ -1,0 +1,15 @@
+.namesake {
+  display: flex;
+  align-items: baseline;
+  white-space: nowrap;
+}
+.namesake bdi:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.namesake bdi:last-child {
+  white-space: pre;
+  font-size: 0.85em;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}

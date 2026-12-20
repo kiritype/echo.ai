@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import type { Character } from '../shared.ts'
-import { exportCharacters, parseCharacters } from '../src/characterFiles.ts'
-import { groupCast, editGroup, forRoom, toggleCast } from '../cast.ts'
-import { blank } from '../src/api.ts'
+import type { Character } from '../shared/types.ts'
+import { exportCharacters, parseCharacters } from '../src/editor/characters/characterFiles.ts'
+import { groupCast, editGroup, forRoom, toggleCast } from '../shared/characters/cast.ts'
+import { blank } from '../src/shared/works.ts'
 
 const saved: Character = {
   id: 'existing-id',
@@ -140,16 +140,21 @@ test('portable cast JSON keeps local role and image mode without exposing vault 
   assert.throws(() => exportCharacters([{ ...portable, role: '가'.repeat(3001) }]), /배역/)
 })
 
-test('detects equivalent names in the current draft and in the incoming list', () => {
-  for (const name of ['한여름'.normalize('NFD'), ' 한여름 ']) {
-    assert.throws(() => parseCharacters(JSON.stringify([{ ...saved, name }]), [saved]), /중복/)
-  }
-  const clash = [
-    { ...saved, name: 'DJ Luna' },
-    { ...saved, name: 'ｄｊ   LUNA' },
-  ]
-  assert.throws(() => parseCharacters(JSON.stringify(clash), []), /2번째.*중복/)
-  assert.throws(() => exportCharacters(clash), /중복/)
+test('same and equivalent names survive imports against a draft and JSON round-trips with independent IDs', () => {
+  const names = ['한여름', ' 한여름 ', '한여름'.normalize('NFD'), 'DJ Luna', 'ｄｊ   LUNA']
+  const records = names.map((name, i) => ({ ...saved, name, description: '설정 ' + i }))
+  const imported = parseCharacters(JSON.stringify(records), [saved])
+  assert.deepEqual(
+    imported.map((c) => c.name),
+    names.map((name) => name.trim()),
+  )
+  const copies = parseCharacters(exportCharacters(imported), [saved, ...imported])
+  const all = [saved, ...imported, ...copies]
+  assert.equal(new Set(all.map((c) => c.id)).size, all.length)
+  assert.deepEqual(
+    copies.map(({ id, ...fields }) => fields),
+    imported.map(({ id, ...fields }) => fields),
+  )
 })
 
 test('a malformed list or one invalid member rejects the entire operation with a Korean explanation', () => {

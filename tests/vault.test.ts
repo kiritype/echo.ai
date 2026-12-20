@@ -11,11 +11,11 @@ import test from 'node:test'
 import sharp from 'sharp'
 import yauzl from 'yauzl'
 import { createApp } from '../server/app.ts'
-import { Store } from '../server/store.ts'
-import { vaultCommandSchema, uuidSchema } from '../server/schema.ts'
-import { seeds } from '../server/seeds.ts'
-import { connectedSettings } from '../modelRoutes.ts'
-import type { Room, Vault } from '../shared.ts'
+import { Store } from '../server/storage/store.ts'
+import { vaultCommandSchema, uuidSchema } from '../server/storage/schema.ts'
+import { seeds } from '../server/storage/seeds.ts'
+import { connectedSettings } from '../shared/models/modelRoutes.ts'
+import type { Room, Vault } from '../shared/types.ts'
 
 const story = {
   ...seeds[0],
@@ -75,7 +75,7 @@ test('v1 migration backs up the previous database once and preserves existing ro
   assert.equal(vault.primaryId, vault.items[0].id)
   assert.equal(vault.items[0].userName, '기존 역할')
   assert.equal(vault.items[0].content, '기존 프로필')
-  assert.equal(store.db.prepare('PRAGMA user_version').get()?.user_version, 2)
+  assert.equal(store.db.prepare('PRAGMA user_version').get()?.user_version, 3)
   assert.equal(store.start(story).prefs.personaSource?.id, vault.primaryId)
   store.db.close()
   store = new Store(path)

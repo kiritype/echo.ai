@@ -20,6 +20,7 @@ import { pipeline } from 'node:stream/promises'
 import { build } from 'esbuild'
 import sharp from 'sharp'
 import { ZipFile } from 'yazl'
+import { modelDirectory, modelFiles, modelRevision, readModelFile } from '../../server/embeddings/embeddingModel.ts'
 
 if (
   process.platform !== 'win32' ||
@@ -50,7 +51,13 @@ async function launcher(dir) {
   writeFileSync(icon, Buffer.concat([head, png]))
   if (!/^\d+\.\d+\.\d+(?:-[\w.-]+)?$/.test(version)) throw Error('package.json 버전을 확인하세요.')
   const metadata = join(dir, 'version.cs')
-  writeFileSync(metadata, `[assembly: System.Reflection.AssemblyInformationalVersion("${version}")]\n`)
+  const numeric = version.split('-')[0] + '.0'
+  writeFileSync(
+    metadata,
+    `[assembly: System.Reflection.AssemblyVersion("${numeric}")]\n` +
+      `[assembly: System.Reflection.AssemblyFileVersion("${numeric}")]\n` +
+      `[assembly: System.Reflection.AssemblyInformationalVersion("${version}")]\n`,
+  )
   const compiler = join(process.env.SystemRoot, 'Microsoft.NET/Framework64/v4.0.30319/csc.exe')
   execFileSync(
     compiler,
@@ -66,7 +73,7 @@ async function launcher(dir) {
       '/out:' + join(dir, 'Echo.exe'),
       metadata,
       join(import.meta.dirname, 'Launcher.cs'),
-      join(import.meta.dirname, 'UpdatePanel.cs'),
+      join(import.meta.dirname, 'TrayContext.cs'),
     ],
     { windowsHide: true, stdio: 'inherit' },
   )
@@ -96,6 +103,13 @@ function notices(inputs) {
     'scheduler',
     'lucide-react',
     'marked',
+    'qrcode.react',
+    'fflate',
+    'pdf-lib',
+    '@pdf-lib/standard-fonts',
+    '@pdf-lib/upng',
+    'pako',
+    'pdf-lib/node_modules/tslib',
     'acorn',
     'acorn-jsx',
   ]
@@ -104,8 +118,22 @@ function notices(inputs) {
     const root = file.match(/^.*node_modules\/(?:@[^/]+\/)?[^/]+/)?.[0]
     if (root) packages.add(root)
   }
+  const dependency = (name) => {
+    const { version } = JSON.parse(text(join('node_modules', name, 'package.json')))
+    return name + ' ' + version
+  }
   const sections = [
+    'QR Code generator library (TypeScript), bundled with qrcode.react\n' +
+      'Copyright (c) Project Nayuki. MIT License (see LICENSE.txt for terms).',
+    'intfloat/multilingual-e5-small · INT8 ONNX and tokenizer (MIT, see E5-LICENSE.txt)\n' +
+      'https://huggingface.co/Xenova/multilingual-e5-small/tree/' + modelRevision,
+    dependency('onnxruntime-node') + ' and ' + dependency('onnxruntime-common') + ' (MIT)\n' +
+      'See ONNXRUNTIME-LICENSE.txt and ONNXRUNTIME-NOTICES.txt.',
+    dependency('pretendard') + ' (SIL Open Font License 1.1)',
     text('node_modules/pretendard/dist/LICENSE.txt'),
+    // The browser fork's npm tarball contains its MIT declaration but omits the license file.
+    dependency('@pdf-lib/fontkit') +
+      ' · Andrew Dillon, based on fontkit (MIT)\n' + text('packaging/windows/licenses/FONTKIT-LICENSE.txt'),
     text('node_modules/@img/sharp-win32-x64/README.md'),
     'libvips source and build instructions: https://github.com/lovell/sharp-libvips\n' +
       text('node_modules/@img/sharp-win32-x64/versions.json'),
@@ -121,16 +149,22 @@ function notices(inputs) {
 }
 
 async function pack(dir) {
+  for (const file of modelFiles) readModelFile(modelDirectory, file)
   await launcher(dir)
   const bundle = await build({
-    entryPoints: ['packaging/windows/entry.ts'],
+    entryPoints: { server: 'packaging/windows/entry.ts', embeddingWorker: 'server/embeddings/embeddingWorker.ts' },
     platform: 'node',
     target: 'node24.16',
     format: 'cjs',
     bundle: true,
-    define: { ECHO_VERSION: JSON.stringify(version) },
-    external: ['sharp'],
-    outfile: join(dir, 'server.cjs'),
+    define: {
+      ECHO_VERSION: JSON.stringify(version),
+      ECHO_WORKER_FILE: JSON.stringify('embeddingWorker.cjs'),
+      'import.meta.dirname': '__dirname',
+    },
+    external: ['sharp', 'onnxruntime-node'],
+    outdir: dir,
+    outExtension: { '.js': '.cjs' },
     metafile: true,
     legalComments: 'eof',
   })
@@ -141,10 +175,13 @@ async function pack(dir) {
   const addText = (path, value) => zip.addBuffer(Buffer.from(value), path)
   zip.addFile(join(dir, 'Echo.exe'), 'Echo.exe')
   zip.addFile(join(dir, 'server.cjs'), 'runtime/server.cjs')
+  zip.addFile(join(dir, 'embeddingWorker.cjs'), 'runtime/embeddingWorker.cjs')
   zip.addFile(process.execPath, 'runtime/node.exe')
   zip.addFile('LICENSE', 'LICENSE.txt')
   zip.addFile('packaging/windows/licenses/GPL-3.0.txt', 'licenses/GPL-3.0.txt')
   zip.addFile('packaging/windows/licenses/LGPL-3.0.txt', 'licenses/LGPL-3.0.txt')
+  for (const file of ['E5-LICENSE.txt', 'ONNXRUNTIME-LICENSE.txt', 'ONNXRUNTIME-NOTICES.txt'])
+    zip.addFile(join('packaging/windows/licenses', file), 'licenses/' + file)
   addText('licenses/THIRD-PARTY.txt', thirdParty)
   addText('licenses/NODE-LICENSE.txt', license)
   addText('시작하기.txt', '\ufeff' + text('packaging/windows/start.txt'))
@@ -161,7 +198,7 @@ async function pack(dir) {
   include('dist', 'runtime/dist', [
     'index.html',
     'echo.svg',
-    'assets/{index,component}-*.js',
+    'assets/{index,component,transcript,pdf,epub,Pretendard-Regular}-*.js',
     'assets/index-*.css',
     'assets/PretendardVariable-*.woff2',
     'art/{frequency,ivy,luna,moon,north,red,sea,spring,zero}.webp',
@@ -175,7 +212,21 @@ async function pack(dir) {
     'radio.webp',
     'font.woff2',
     'font-license.txt',
+    'icons-license.txt',
     'images/*.jpg',
+  ])
+  include(modelDirectory, 'runtime/' + modelDirectory, modelFiles.map(({ name }) => name))
+  // The worker embeds the JS tokenizer. Keep the ONNX binding's relative require paths intact.
+  include('node_modules/onnxruntime-common', 'runtime/node_modules/onnxruntime-common', [
+    'package.json',
+    'dist/cjs/package.json',
+    'dist/cjs/*.js',
+  ])
+  include('node_modules/onnxruntime-node', 'runtime/node_modules/onnxruntime-node', [
+    'package.json',
+    'dist/*.js',
+    'bin/napi-v6/win32/x64/onnxruntime_binding.node',
+    'bin/napi-v6/win32/x64/onnxruntime.dll',
   ])
   for (const pkg of native) {
     include('node_modules/' + pkg, 'runtime/node_modules/' + pkg, [

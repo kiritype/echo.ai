@@ -1,0 +1,329 @@
+.shell.workspace {
+  --top: 60px;
+  --rail: clamp(244px, 23vw, 305px);
+  --page: 1460px;
+}
+.workspace .top {
+  padding-inline: clamp(14px, 2vw, 32px);
+  gap: 14px;
+  min-width: 0;
+  height: var(--top);
+}
+.workspace .top .brand {
+  font-size: 22px;
+  gap: 6px;
+  flex: none;
+}
+.workspace .brand img {
+  width: 25px;
+}
+.workspace .top-title,
+.to-list {
+  border-left: 1px solid var(--line);
+  padding-left: 17px;
+  font-size: 15px;
+  flex: none;
+}
+.workspace .top .search {
+  width: clamp(256px, 30vw, 420px);
+  background: var(--bg);
+  border-radius: 11px;
+  min-width: 0;
+}
+.job-pill {
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 560;
+  min-height: 34px;
+  border-radius: 9px;
+  padding: 0 7px;
+  flex: none;
+}
+.job-pill:hover,
+.to-list:hover {
+  color: var(--accent);
+}
+.job-pill.running,
+.job-state {
+  background: var(--tint);
+  color: var(--accent);
+  font-weight: 620;
+}
+.job-state {
+  font-size: 12px;
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 8px;
+  border-radius: 7px;
+  white-space: nowrap;
+}
+.workspace main {
+  min-height: 0;
+  min-width: 0;
+}
+.workspace .resource-main {
+  overflow: hidden;
+  background: var(--surface);
+  height: 100%;
+}
+.workspace :is(.actors-main, .personas-main, .notes-main) {
+  overflow: auto;
+}
+.resource-nav {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  margin-left: 6px;
+  flex: none;
+}
+.resource-nav button,
+.resource-picker {
+  color: var(--muted);
+  font-size: 14px;
+  font-weight: 610;
+  padding: 9px 13px;
+  border-radius: 10px;
+  white-space: nowrap;
+  gap: 7px;
+}
+.resource-nav button:hover,
+.resource-picker:hover {
+  background: var(--soft);
+  color: var(--text);
+}
+.resource-nav button[aria-current],
+.resource-picker.current {
+  background: var(--tint);
+  color: var(--accent);
+}
+.resource-picker {
+  position: relative;
+  display: none;
+  align-items: center;
+  gap: 5px;
+  padding-inline: 9px;
+}
+.resource-picker:focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.resource-picker select {
+  position: absolute;
+  inset: 0;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+@media (max-width: 1240px) {
+  .workspace .top:has(.resource-nav) {
+    gap: 8px;
+  }
+  .resource-nav {
+    margin-left: 0;
+  }
+  .resource-nav button {
+    padding-inline: 9px;
+  }
+  .job-pill span {
+    display: none;
+  }
+}
+@media (max-width: 1060px) {
+  .workspace .top:has(.search) .resource-nav button svg {
+    display: none;
+  }
+  .workspace .top .search kbd {
+    display: none;
+  }
+}
+@media (max-width: 900px) {
+  .resource-nav button {
+    padding: 9px;
+    font-size: 13px;
+  }
+  .workspace .top:has(.search) .resource-link {
+    display: none;
+  }
+  .workspace .top:has(.search) .resource-picker {
+    display: flex;
+  }
+}
+@media (max-width: 780px) {
+  .resource-nav .resource-link {
+    display: none;
+  }
+  .resource-nav .resource-picker {
+    display: flex;
+  }
+}
+@media (max-width: 690px) {
+  .workspace .top:has(.resource-nav) .brand > span {
+    display: none;
+  }
+  .workspace .top:has(.resource-nav) .spacer {
+    display: block;
+    flex: 1;
+  }
+  .workspace .top:has(.resource-nav):has(.search) {
+    height: auto;
+    flex-wrap: wrap;
+    padding-block: 9px;
+    row-gap: 8px;
+  }
+  .workspace .top:has(.resource-nav) .search {
+    order: 2;
+    flex: 1 0 100%;
+  }
+  .resource-nav button,
+  .resource-picker {
+    padding: 9px 8px;
+    font-size: 13px;
+  }
+}
+@media (max-width: 460px) {
+  .resource-nav button svg,
+  .resource-picker svg:first-child {
+    display: none;
+  }
+}
+@media (max-width: 400px) {
+  .workspace .top:has(.resource-nav) {
+    gap: 2px;
+    padding-inline: 7px;
+  }
+  .workspace .top:has(.resource-nav) .menu {
+    margin-left: 0;
+  }
+  .resource-nav {
+    gap: 0;
+  }
+  .resource-nav button,
+  .resource-picker {
+    padding-inline: 6px;
+  }
+}
+.workspace.editing main,
+.workspace .desk-main {
+  overflow: hidden;
+}
+.workspace .editor-title {
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  min-width: 0;
+  font-size: 15px;
+}
+.workspace.editing .top > :not(.editor-title, .spacer) {
+  flex: none;
+}
+.job-list .row {
+  flex-wrap: wrap;
+}
+.job-item {
+  border-top: 1px solid var(--line);
+  padding-top: 16px;
+  display: grid;
+  gap: 9px;
+}
+.job-item small {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+.job-link {
+  font-size: 15px;
+  font-weight: 650;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+.job-link:hover {
+  color: var(--accent);
+}
+.job-progress {
+  padding: 8px 12px;
+  color: var(--accent);
+  font-weight: 580;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.job-progress small {
+  font-size: 12px;
+  flex: none;
+}
+.job-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 100%;
+  background: currentColor;
+  flex: none;
+}
+@media (max-width: 900px) {
+  .workspace .top {
+    gap: 8px;
+  }
+  .workspace .top .search {
+    width: min(40vw, 330px);
+  }
+  .workspace .top-title {
+    padding-left: 10px;
+  }
+}
+@media (max-width: 780px) {
+  .workspace .top .save-work {
+    width: auto;
+    padding: 0 12px;
+  }
+}
+@media (max-width: 760px) {
+  .workspace .top {
+    gap: 6px;
+    padding-inline: 10px;
+  }
+  .workspace .top-title,
+  .workspace .wide,
+  .workspace .back-link span,
+  .job-progress small {
+    display: none;
+  }
+  .job-item {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .job-list .row {
+    gap: 6px;
+  }
+  .to-list {
+    padding-left: 8px;
+    font-size: 13px;
+  }
+}
+@media (max-width: 520px) {
+  .workspace .top .search {
+    width: auto;
+    flex: 1;
+  }
+  .workspace .top .brand {
+    font-size: 19px;
+  }
+  .workspace .top .brand img {
+    width: 21px;
+  }
+  .workspace:not(.editing) .top .spacer:has(+ .search),
+  .workspace:not(.chat-mode):not(.configuring) .brand > span {
+    display: none;
+  }
+  .workspace .top .search input::placeholder {
+    color: var(--muted);
+  }
+  .job-pill {
+    padding-inline: 4px;
+  }
+  .workspace .top .icon {
+    width: 28px;
+  }
+  .workspace .back-link {
+    padding: 0 7px;
+  }
+  .workspace .to-list svg {
+    display: none;
+  }
+}

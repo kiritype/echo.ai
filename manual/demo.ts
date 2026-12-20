@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import express from 'express'
 import { createApp } from '../server/app.ts'
-import { seedIds, seeds } from '../server/seeds.ts'
+import { seedIds, seeds } from '../server/storage/seeds.ts'
 
 mkdirSync('tmp', { recursive: true })
 const directory = mkdtempSync('tmp/echo-manual-')
