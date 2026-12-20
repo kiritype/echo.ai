@@ -1,13 +1,45 @@
 const select = (selector) => document.querySelector(selector)
 const page = document.documentElement
+// Keep previously published bookmarks working on Workers and in file:// copies.
+function followBookmark() {
+  if (!location.hash) return
+  let id
+  try {
+    id = decodeURIComponent(location.hash.slice(1))
+  } catch {
+    return
+  }
+  const link = document.getElementById(id)
+  if (link?.classList.contains('legacy')) location.replace(link.href)
+}
+addEventListener('hashchange', followBookmark)
+followBookmark()
+
 const menu = select('#hamburger')
+const nav = select('#nav')
+const compact = matchMedia('(max-width: 760px)')
 function navigation(show) {
   menu.setAttribute('aria-expanded', String(show))
   menu.setAttribute('aria-label', show ? '목차 닫기' : '목차 열기')
   document.body.classList.toggle('show-nav', show)
+  select('main').inert = show
   if (show) select('#nav a[aria-current]').focus()
+  else if (nav.contains(document.activeElement) && compact.matches) menu.focus()
 }
 menu.onclick = () => navigation(!document.body.classList.contains('show-nav'))
+compact.addEventListener('change', () => navigation(false))
+nav.onclick = (event) => {
+  const button = event.target.closest('.expand')
+  if (button) {
+    const section = document.getElementById(button.getAttribute('aria-controls'))
+    section.hidden = !section.hidden
+    button.setAttribute('aria-expanded', String(!section.hidden))
+  }
+  if (compact.matches && event.target.closest('a')) navigation(false)
+}
+select('.local-nav').onclick = (event) => {
+  if (event.target.closest('a')) event.currentTarget.open = false
+}
 select('#shade').onclick = () => {
   navigation(false)
   menu.focus()
@@ -33,9 +65,10 @@ function suggest() {
       if (!words[0]) return item.url.includes('#') ? [] : [{ ...item, rank: 0 }]
       const heading = normalize(item.title),
         body = normalize(item.text)
-      let rank = 0
+      let rank = heading === normalize(box.value) ? 12 : 0
       for (const word of words) {
         if (heading.includes(word)) rank += 4
+        else if (normalize(item.topic).includes(word)) rank += 2
         else if (body.includes(word)) rank++
         else if (!normalize(item.page).includes(word)) return []
       }
@@ -47,15 +80,18 @@ function suggest() {
     const link = document.createElement('a')
     link.href = item.url
     const group = document.createElement('small')
-    group.textContent = item.page
+    group.textContent = [item.page, item.topic].filter(Boolean).join(' › ')
     const title = document.createElement('strong')
     title.textContent = item.title
-    link.append(group, title)
+    if (item.title !== item.page) link.append(group)
+    link.append(title)
     if (words[0]) {
       const snippet = document.createElement('span')
-      const pos = Math.max(0, item.text.toLowerCase().indexOf(words[0]) - 25)
-      snippet.textContent = (pos ? '…' : '') + item.text.slice(pos, pos + 110)
-      link.append(snippet)
+      const body = item.text.startsWith(item.title) ? item.text.slice(item.title.length).trim() : item.text
+      const pos = item.rank >= 4 ? 0 : Math.max(0, body.toLowerCase().indexOf(words[0]) - 25)
+      snippet.textContent =
+        (pos ? '…' : '') + body.slice(pos, pos + 110) + (body.length > pos + 110 ? '…' : '')
+      if (body) link.append(snippet)
     }
     link.onclick = () => search.close()
     results.append(link)
@@ -85,23 +121,64 @@ search.onkeydown = (e) => {
   }
 }
 const zoom = select('#zoom'),
-  large = zoom.querySelector('img')
-for (const link of document.querySelectorAll('.shot')) {
+  large = zoom.querySelector('img'),
+  picture = zoom.querySelector('.picture'),
+  previous = select('#previous'),
+  following = select('#following'),
+  shots = Array.from(document.querySelectorAll('.shot'))
+let slide = 0
+function magnify(original) {
+  zoom.classList.toggle('original', original)
+  large.setAttribute('aria-label', original ? '화면에 맞추기' : '원본 크기로 보기')
+  picture.scrollTo(0, 0)
+}
+function showShot(index) {
+  const link = shots[index]
+  if (!link) return
+  slide = index
+  const image = link.querySelector('img')
+  large.src = image.src
+  large.alt = image.alt
+  magnify(false)
+  select('#position').textContent = select('h1').textContent + '  ·  ' + (index + 1) + ' / ' + shots.length
+  select('#instruction').textContent = image.alt
+  const control = document.activeElement
+  previous.disabled = index === 0
+  following.disabled = index + 1 === shots.length
+  if (!zoom.open) zoom.showModal()
+  if (control === previous && previous.disabled) following.focus()
+  if (control === following && following.disabled) previous.focus()
+}
+const walkthrough = select('#walkthrough')
+if (walkthrough) {
+  walkthrough.hidden = false
+  walkthrough.onclick = () => showShot(0)
+}
+for (const [index, link] of shots.entries()) {
   link.onclick = (e) => {
     if (e.ctrlKey || e.metaKey || e.shiftKey) return
     e.preventDefault()
-    large.src = link.href
-    large.alt = link.querySelector('img').alt
-    zoom.classList.remove('original')
-    zoom.showModal()
-    zoom.scrollTo(0, 0)
+    showShot(index)
   }
 }
-large.onclick = () => zoom.classList.toggle('original')
+previous.onclick = () => showShot(slide - 1)
+following.onclick = () => showShot(slide + 1)
+large.onclick = () => magnify(!zoom.classList.contains('original'))
+zoom.onkeydown = (e) => {
+  if (e.target === large && ['Enter', ' '].includes(e.key)) {
+    e.preventDefault()
+    large.click()
+  }
+  if (zoom.classList.contains('original') || e.altKey || e.metaKey || e.ctrlKey) return
+  if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+    e.preventDefault()
+    showShot(slide + (e.key === 'ArrowRight' ? 1 : -1))
+  }
+}
 for (const modal of [search, zoom]) {
   modal.querySelector('button').onclick = () => modal.close()
   modal.onclick = (e) => {
-    if (e.target === modal) modal.close()
+    if (e.target === modal || e.target === picture) modal.close()
   }
 }
 document.addEventListener('keydown', (e) => {
@@ -135,12 +212,34 @@ for (const button of document.querySelectorAll('.copy')) {
     }
   }
 }
-const heads = Array.from(document.querySelectorAll('article h2'))
-const anchors = Array.from(document.querySelectorAll('aside a'))
+const heads = Array.from(document.querySelectorAll('article h2, article h3'))
+const outline = select('aside')
+const anchors = Array.from(outline.querySelectorAll('a'))
+const topics = Array.from(document.querySelectorAll('.nav-chapter:has([aria-current]) .topics a'))
+let current = -1
 function highlight() {
   const end = page.scrollTop + innerHeight >= page.scrollHeight - 2
-  const position = end ? heads.length - 1 : heads.findLastIndex((el) => el.getBoundingClientRect().top <= 116)
-  anchors.forEach((el, i) => el.classList.toggle('on', i === Math.max(position, 0)))
+  const position = end
+    ? heads.length - 1
+    : Math.max(
+        0,
+        heads.findLastIndex((el) => el.getBoundingClientRect().top <= 116),
+      )
+  if (position === current) return
+  current = position
+  const active = anchors[position]
+  anchors.forEach((el, i) => el.classList.toggle('on', i === position))
+  const topic = anchors.slice(0, position + 1).findLast((el) => el.classList.contains('level-2'))
+  topics.forEach((el) => el.classList.toggle('on', el.hash === topic.hash))
+  const rect = active.getBoundingClientRect()
+  const panel = outline.getBoundingClientRect()
+  if (rect.top < panel.top || rect.bottom > panel.bottom) {
+    outline.scrollTop += rect.top - panel.top - panel.height / 2
+  }
 }
 addEventListener('scroll', highlight, { passive: true })
+addEventListener('resize', () => {
+  current = -1
+  highlight()
+})
 highlight()
