@@ -6,6 +6,12 @@ export function richBlocks(
   components: { name: string }[],
   onImage?: (href: string) => string,
 ) {
+  // Markdown must not introduce paragraphs or image slots inside an HTML document.
+  const output: { html?: string; jsx?: string }[] = []
+  if (/^\s*(?:<!doctype\s+html\b[^>]*>\s*)?<html\b/i.test(content) && /<\/html>\s*$/i.test(content)) {
+    output.push({ html: content })
+    return output
+  }
   const names = new Set(components.map((c) => c.name))
   // Recognize a registered invocation before Markdown consumes it and the
   // following lines as a raw HTML block. Let the lexer handle code fences.
@@ -46,13 +52,17 @@ export function richBlocks(
         tokenizer(src) {
           const match = matchWidget(src)
           if (match && names.has(match.name)) {
-            return { type: 'code', lang: 'jsx', raw: match.raw, text: match.jsx }
+            return {
+              type: 'code',
+              lang: 'jsx',
+              raw: match.raw,
+              text: match.jsx,
+            }
           }
         },
       },
     ],
   })
-  const output: { html?: string; jsx?: string }[] = []
   const pending: Token[] = []
   function flush() {
     if (pending.length) output.push({ html: markdown.parser(pending.splice(0)) })

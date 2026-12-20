@@ -115,6 +115,13 @@
   padding: 0.4em 0.7em;
   border: 1px solid var(--line);
 }
+.echo-rich-html {
+  display: block;
+  width: 100%;
+  height: 1px;
+  border: 0;
+  color-scheme: inherit;
+}
 .echo-rich-widget,
 .echo-rich-error {
   display: block;

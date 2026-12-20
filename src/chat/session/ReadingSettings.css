@@ -90,13 +90,12 @@
   margin-inline: calc((var(--reading-target) - 28px) / 2);
   position: relative;
   border-radius: 50%;
-  background: repeating-conic-gradient(#eee 0 25%, #52545c 0 50%) 50% / 10px
-    10px;
+  background: repeating-conic-gradient(#eee 0 25%, #52545c 0 50%) 50% / 10px 10px;
   box-shadow:
     inset 0 0 0 1px #0002,
     0 0 0 1px var(--line);
 }
-.reading-swatch input[type="color"] {
+.reading-swatch input[type='color'] {
   position: absolute;
   inset: 50% auto auto 50%;
   transform: translate(-50%, -50%);
@@ -123,7 +122,7 @@
   font-size: 12px;
 }
 .reading-preview h3::before {
-  content: "";
+  content: '';
   width: 7px;
   height: 7px;
   border-radius: 50%;

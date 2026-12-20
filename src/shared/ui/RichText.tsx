@@ -12,12 +12,35 @@ import {
 import type { DisplayValue, renderWidget, WidgetState } from '../../widgets/component.ts'
 import { preparedScript, ReactWidget } from '../../widgets/ReactWidget.tsx'
 import { highlightDialogue } from './quotes.ts'
+import { mountHtmlFrame } from './htmlFrame.ts'
 export { richBlocks }
 
 const allowedTags = (
   'a b blockquote br code del details div em h1 h2 h3 h4 h5 h6 hr i img kbd li mark meter ol ' +
-  'p pre progress s small span strong sub summary sup table tbody td th thead tr u ul'
+  'p pre progress s small span strong sub summary sup table tbody td th thead tr u ul ' +
+  'abbr address article aside bdi bdo caption cite col colgroup dd dl dt figcaption figure footer ' +
+  'header ins main nav q rp rt ruby samp section tfoot time wbr'
 ).split(' ')
+const allowedAttrs = [
+  'alt',
+  'href',
+  'src',
+  'title',
+  'open',
+  'value',
+  'max',
+  'min',
+  'start',
+  'colspan',
+  'rowspan',
+  'span',
+  'dir',
+  'lang',
+  'align',
+  'scope',
+  'datetime',
+  'reversed',
+]
 
 // Markdown, shorthand and HTML all resolve against this bot's local gallery.
 export function resolveLocalImage(
@@ -62,11 +85,15 @@ function mountReplyImage(img: HTMLImageElement, path: string) {
 
 // Export reads this detached tree without attaching image handlers or mounting it.
 export function sanitizedMarkup(html: string | DocumentFragment) {
+  return cleanMarkup(html, false)
+}
+
+function cleanMarkup(html: string | DocumentFragment, framed: boolean) {
   return (
     DOMPurify.sanitize(html, {
       RETURN_DOM_FRAGMENT: true,
-      ALLOWED_TAGS: allowedTags,
-      ALLOWED_ATTR: ['alt', 'href', 'src', 'title', 'open', 'value', 'max', 'min', 'start'],
+      ALLOWED_TAGS: framed ? [...allowedTags, 'style'] : allowedTags,
+      ALLOWED_ATTR: framed ? [...allowedAttrs, 'class', 'id', 'style', 'width', 'height'] : allowedAttrs,
       ALLOWED_URI_REGEXP: /^(?:asset:|\/images\/|https?:\/\/|[0-9])/i,
       ALLOW_DATA_ATTR: false,
       ALLOW_ARIA_ATTR: false,
@@ -75,17 +102,32 @@ export function sanitizedMarkup(html: string | DocumentFragment) {
 }
 
 function sanitize(html: string, images: Bot['images'], assets: AssetBinding[], replies: Map<string, string>) {
-  const fragment = sanitizedMarkup(html)
+  // Parse off-screen in an inert document so even rejected image URLs stay inert.
+  const template = document.createElement('template')
+  let body: HTMLElement | undefined
+  if (/^\s*(?:<!doctype\s+html\b|<html\b|<body\b)/i.test(html)) {
+    const root = document.implementation.createHTMLDocument('').documentElement
+    root.innerHTML = html
+    body = root.querySelector('body') ?? undefined
+    template.content.append(...root.querySelectorAll('head style'), ...(body?.childNodes ?? []))
+  } else {
+    template.innerHTML = html
+  }
+  const framed = !!body || !!template.content.querySelector('style,[style]')
+  const fragment = cleanMarkup(template.content, framed)
+  const frameImages = new Map<HTMLImageElement, string>()
   // Never mount a URL supplied by a message as an image, even a local one.
   for (const img of fragment.querySelectorAll('img')) {
     const src = img.getAttribute('src') ?? ''
     const reply = replies.get(src)
-    if (reply) {
+    const asset = reply ? undefined : resolveLocalImage(src, images, assets)
+    if (framed && (reply || asset)) {
+      img.removeAttribute('src')
+      img.alt ||= asset?.name ?? '외부 이미지'
+      frameImages.set(img, reply ?? asset!.url)
+    } else if (reply) {
       mountReplyImage(img, reply)
-      continue
-    }
-    const asset = resolveLocalImage(src, images, assets)
-    if (asset) {
+    } else if (asset) {
       img.loading = 'lazy'
       img.src = asset.url
       img.alt ||= asset.name
@@ -94,14 +136,14 @@ function sanitize(html: string, images: Bot['images'], assets: AssetBinding[], r
     }
   }
   for (const a of fragment.querySelectorAll('a')) {
-    if (!/^https?:\/\//i.test(a.getAttribute('href') ?? '')) {
+    if (framed || !/^https?:\/\//i.test(a.getAttribute('href') ?? '')) {
       a.removeAttribute('href')
     } else {
       a.target = '_blank'
       a.rel = 'noopener noreferrer nofollow'
     }
   }
-  return fragment
+  return { fragment, framed, frameImages, body }
 }
 
 function Markup({
@@ -119,9 +161,12 @@ function Markup({
 }) {
   const container = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
-    const fragment = sanitize(html, images, assets, replies)
+    const host = container.current
+    if (!host) return
+    const { fragment, framed, frameImages, body } = sanitize(html, images, assets, replies)
     if (dialogue) highlightDialogue(fragment)
-    container.current?.replaceChildren(fragment)
+    if (framed) return mountHtmlFrame(host, fragment, frameImages, body)
+    host.replaceChildren(fragment)
   }, [html, images, assets, replies, dialogue])
   return <div ref={container} className="echo-rich-markup" />
 }
@@ -152,7 +197,12 @@ function frameDocument(html: string) {
 
 type WidgetResult =
   | ReturnType<typeof renderWidget>
-  | { kind: 'react'; name: string; script: string; props: Map<string, DisplayValue> }
+  | {
+      kind: 'react'
+      name: string
+      script: string
+      props: Map<string, DisplayValue>
+    }
 
 // Asset calls identify gallery entries, never files or URLs. A missing
 // expression may fall back to 001 for the same character and outfit.
@@ -265,7 +315,12 @@ function Widget({
           const script = await preparedScript(bot.id, registered)
           if (!active) return
           if (script) {
-            setResult({ kind: 'react', name: next.name, props: next.props, script })
+            setResult({
+              kind: 'react',
+              name: next.name,
+              props: next.props,
+              script,
+            })
             return
           }
         }
