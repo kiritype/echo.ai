@@ -16,8 +16,9 @@ import { displayNames } from '../../labs/namesakes/logic.ts'
 import { allowsExpressions, renderSelf } from '../../shared/characters/actors.ts'
 import { enabledLore, selectLore } from '../../shared/works/lore.ts'
 import { withoutGalleryImages } from '../../shared/works/gallery.ts'
-import { matchWidget } from '../../shared/widgets/widgetCall.ts'
-import { widgetInputs } from '../../shared/widgets/widgetParser.ts'
+import { widgetSources } from '../../shared/widgets/widgetCall.ts'
+import { statusFields } from '../../shared/widgets/statusFields.ts'
+import { widgetInputs, type DisplayValue } from '../../shared/widgets/widgetParser.ts'
 import {
   emptyInputParts,
   type InputParts,
@@ -33,41 +34,42 @@ type Lore = Bot['lore'][number]
 const turnCost = (turn: Turn) => tokens(turn.content) + 6
 const asTurn = ({ role, content }: Turn): Turn => ({ role, content })
 const scanDepth = 4
-// Only the supplied transcript is authoritative, including for edits and branches.
-// Skip the parser unless a registered state widget could be present.
+// Only read literal values. Field names, numeric counters and widget source aren't lore.
+function statusWords(props: Map<string, DisplayValue>, selected?: string[]) {
+  const words = new Set<string>()
+  function collect(value: DisplayValue) {
+    if (typeof value === 'string') words.add(normalize(value))
+    else if (value && typeof value === 'object') Object.values(value).forEach(collect)
+  }
+  if (selected?.length) {
+    const fields = statusFields(props)
+    for (const key of selected) collect(fields.get(key) ?? null)
+  } else {
+    for (const value of props.values()) collect(value)
+  }
+  return [...words]
+}
+
 function latestWidget(bot: Bot, messages: Turn[], render: (text: string) => string) {
   const config = bot.stateWidget
-  if (!config || !bot.components.some((c) => c.name === config.name)) return
-  const names = new Set(bot.components.map((c) => c.name))
-  const prefix = '<' + config.name
+  const registered = new Set(bot.components.map((c) => c.name))
+  const names = [...registered].filter((name) =>
+    config ? name === config.name : /Status(?:Board|Window|Panel|Bar|Screen|Display|Card|UI|View)?$/.test(name),
+  )
+  if (!names.length) return
   for (let index = messages.length - 1; index >= 0; index--) {
     const { role, content } = messages[index]
-    if (role !== 'assistant' || !content.includes(prefix)) continue
+    if (role !== 'assistant' || !names.some((name) => content.includes('<' + name))) continue
     const blocks: string[] = []
     narrative(index === 0 ? render(content) : content, blocks)
-    for (const block of blocks.reverse()) {
-      if (!block.includes(prefix)) continue
-      // Like the renderer, split a JSX fence only if every line is a registered call.
-      const calls: string[] = []
-      let rest = block
-      while (rest) {
-        const call = matchWidget(rest)
-        if (!call || !names.has(call.name)) break
-        if (call.name === config.name) calls.push(call.raw.trim())
-        rest = rest.slice(call.raw.length).trimStart()
-      }
-      if (rest) continue
-      for (const source of calls.reverse()) {
-        try {
-          const { name, props } = widgetInputs(source)
-          const values = config.keywordProps.flatMap((key) => {
-            const value = props.get(key)
-            return typeof value === 'string' ? [normalize(value)] : []
-          })
-          return { index, name, values, props }
-        } catch {
-          // Never evaluate an expression or let broken display data block the next turn.
-        }
+    for (const jsx of blocks.flatMap((block) => widgetSources(block, registered)).reverse()) {
+      if (!names.some((name) => jsx.startsWith('<' + name))) continue
+      try {
+        const { name, props } = widgetInputs(jsx)
+        if (!names.includes(name)) continue
+        return { index, name, values: statusWords(props, config?.keywordProps), props }
+      } catch {
+        // Ignore incomplete or non-literal calls and keep the last valid state.
       }
     }
   }
@@ -384,6 +386,7 @@ export function buildContext(bot: Bot, memory: Memory, messages: Turn[], options
     ? scanned.slice(0, historyTurns * 2 + (messages.length - inputIndex)).filter((m) => !m.opening)
     : recent
   const state = latestWidget(bot, messages, render)
+  const stateMessage = state && scanned[messages.length - 1 - state.index]
   // All windows use the same scale, so an older match in a longer window
   // cannot displace a newer one. 1 is reserved for inverse (no-match) rules.
   const priority = Math.max(scanDepth, scanned.length) + 2
@@ -397,8 +400,13 @@ export function buildContext(bot: Bot, memory: Memory, messages: Turn[], options
       if (codes.some((key) => stateValues.some((value) => matches(value, key, true))))
         return { score: priority - 0.5, trigger: 'state' as const }
     }
-    const index = window.findIndex(({ text }) => words.some((word) => matches(text, word)))
-    if (index >= 0) return { score: priority - 1 - index, trigger: window[index].trigger }
+    for (const [index, message] of window.entries()) {
+      const score = priority - 1 - index
+      if (words.some((word) => matches(message.text, word))) return { score, trigger: message.trigger }
+      if (stateValues && message === stateMessage && words.some((word) =>
+        !word.startsWith('@') && stateValues.some((value) => matches(value, word)),
+      )) return { score, trigger: 'state' as const }
+    }
   }
   const relevance = (keys: string[]) => findMatch(keys, recent)?.score ?? 0
   const loreWindows = new Map<string, typeof scanned>()
@@ -411,7 +419,11 @@ export function buildContext(bot: Bot, memory: Memory, messages: Turn[], options
       if (!includeOpening) window = window.filter((message) => !message.opening)
       loreWindows.set(key, window)
     }
-    const hit = findMatch(keywords, window, !includeOpening && state?.index === 0 ? undefined : state?.values)
+    // Explicit @ codes retain the configured state beyond the scan window.
+    // Ordinary keywords can only match at the original message position.
+    const persistentCodes = bot.stateWidget?.keywordProps.length && (state?.index !== 0 || includeOpening)
+    const inWindow = stateMessage && window.includes(stateMessage)
+    const hit = findMatch(keywords, window, persistentCodes || inWindow ? state?.values : undefined)
     if (hit) triggersById.set(id, hit.trigger)
     return hit?.score ?? 0
   }
@@ -592,6 +604,7 @@ export function buildContext(bot: Bot, memory: Memory, messages: Turn[], options
   }
   // The original message already carries these props when it fits in history.
   if (
+    bot.stateWidget &&
     state &&
     state.index < start &&
     !pinnedTurns.get(state.index - 1)?.reserved &&

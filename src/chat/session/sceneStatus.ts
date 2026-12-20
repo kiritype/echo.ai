@@ -1,13 +1,10 @@
 import { richBlocks } from '../../../shared/chat/replyMarkdown.ts'
 import { completedTurns, type Bot, type Turn } from '../../../shared/types.ts'
 import type { DisplayValue, widgetInputs } from '../../../shared/widgets/widgetParser.ts'
+import { statusFields } from '../../../shared/widgets/statusFields.ts'
 
 function sceneFields(props: Map<string, DisplayValue>) {
-  const data = props.get('data')
-  const fields = new Map(props)
-  if (data && typeof data === 'object' && !Array.isArray(data)) {
-    for (const [key, value] of Object.entries(data)) fields.set(key, value)
-  }
+  const fields = statusFields(props)
   function read(...keys: string[]) {
     for (const key of keys) {
       const value = fields.get(key)

@@ -17,3 +17,17 @@ export function matchWidget(src: string) {
   }
   return { name, raw, jsx: '<' + name + " data='" + json + "' />" }
 }
+
+// A JSX fence may contain several calls. If it cannot be split, let the
+// literal parser validate the entire block as a single expression.
+export function widgetSources(block: string, names: ReadonlySet<string>) {
+  let rest = block.trim()
+  const calls: string[] = []
+  while (rest) {
+    const match = matchWidget(rest)
+    if (!match || !names.has(match.name)) return [block]
+    calls.push(match.jsx)
+    rest = rest.slice(match.raw.length).trimStart()
+  }
+  return calls.length ? calls : [block]
+}

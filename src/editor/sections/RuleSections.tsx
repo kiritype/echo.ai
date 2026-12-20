@@ -142,13 +142,19 @@ export function LoreSection({
                   })
                 }
               >
-                <option value="">연동하지 않음</option>
+                <option value="">로어북에서 상태창 자동 인식</option>
                 {components.map((c) => (
                   <option key={c.id} value={c.name}>
                     {c.name}
                   </option>
                 ))}
               </select>
+              {!stateWidget && (
+                <span className="hint">
+                  Status, StatusBoard 등으로 등록된 최근 상태창의 문자열에서 키워드를 찾습니다. 이름이 다르면
+                  위에서 선택하세요.
+                </span>
+              )}
             </label>
           )}
           {stateWidget && (
@@ -174,8 +180,8 @@ export function LoreSection({
                 </span>
               )}
               <span className="hint">
-                쉼표로 구분하세요. 모든 방에서 최근 답변의 상태창을 참고하고, 지정한 속성의 @키워드로 로어북을
-                찾습니다.
+                비우면 모든 문자열을 검색합니다. 특정 속성만 검색하려면 이름을 쉼표로 구분하세요. 지정한
+                속성의 @코드는 검색 범위를 지나도 최신 상태창에서 찾습니다.
               </span>
             </label>
           )}

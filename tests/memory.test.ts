@@ -548,7 +548,7 @@ test('summary guide and requested length apply to the current extraction only an
   )
 })
 
-test('JSX props do not activate lore or become relationship evidence', () => {
+test('user JSX props do not activate lore or become relationship evidence', () => {
   const turns: Turn[] = [
     { role: 'user', content: '안녕\n\n```jsx\n<Status label="등대" />\n```\n\n<Status label="금고" />' },
   ]
@@ -558,7 +558,7 @@ test('JSX props do not activate lore or become relationship evidence', () => {
   assert.deepEqual(ctx.activatedLore, ['l1'])
 })
 
-test('multiline widget props stay out of recall and extraction for all supported JSX fences', () => {
+test('multiline status props activate only lore for all supported JSX fences', () => {
   for (const [opening, closing] of [
     ['~~~jsx', '~~~'],
     ['``` jsx', '```'],
@@ -571,7 +571,7 @@ test('multiline widget props stay out of recall and extraction for all supported
     const systemInput = JSON.parse(extractionPrompt(bot, memory, turns, '유진').messages[0].content)
     assert.deepEqual(systemInput.turns[0].content.split(/\s+/), ['시작', '끝'])
     const context = buildContext(bot, memory, turns, options)
-    assert.deepEqual(context.activatedLore, ['l1'])
+    assert.deepEqual(context.activatedLore, ['l1', 'l2', 'l4'])
     assert.deepEqual(context.activatedFacts, ['f1'])
   }
 })
@@ -776,9 +776,11 @@ test('a starting relationship graph recalls active, recently named and user link
     assert.doesNotMatch(legacy.system, /가족/)
   }
 })
-test('recovered display-only JSON cannot introduce new memory or trigger a lore keyword', () => {
+test('a recovered status triggers lore without introducing new memory', () => {
   const turns = [assistant(`시작\n<Status data='{"text":"등대 금고 light"} />\n끝`)]
   const data = JSON.parse(extractionPrompt(bot, memory, turns, '유진').messages[0].content)
   assert.equal(data.turns[0].content, '시작\n끝')
-  assert.deepEqual(buildContext(bot, memory, turns, options).activatedLore, ['l1'])
+  const ctx = buildContext(bot, memory, turns, options)
+  assert.deepEqual(ctx.activatedLore, ['l1', 'l2', 'l4'])
+  assert.deepEqual(ctx.activatedFacts, ['f1'])
 })

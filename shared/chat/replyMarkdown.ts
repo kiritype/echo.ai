@@ -1,5 +1,5 @@
 import { Marked, type Token } from 'marked'
-import { matchWidget } from '../widgets/widgetCall.ts'
+import { matchWidget, widgetSources } from '../widgets/widgetCall.ts'
 
 export function richBlocks(
   content: string,
@@ -66,18 +66,7 @@ export function richBlocks(
     ) {
       flush()
       if (lang === 'html') output.push({ html: token.text })
-      else {
-        let rest = token.text.trim()
-        const calls: { jsx: string }[] = []
-        while (rest) {
-          const match = matchWidget(rest)
-          if (!match || !names.has(match.name)) break
-          calls.push({ jsx: match.jsx })
-          rest = rest.slice(match.raw.length).trimStart()
-        }
-        if (rest || !calls.length) output.push({ jsx: token.text })
-        else output.push(...calls)
-      }
+      else for (const jsx of widgetSources(token.text, names)) output.push({ jsx })
     } else if (token.type === 'paragraph' && token.tokens && names.size) {
       // A line following prose without a blank separator stays in that
       // paragraph. Only split on actual line breaks, never inside code spans.
