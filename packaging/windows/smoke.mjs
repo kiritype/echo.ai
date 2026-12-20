@@ -11,6 +11,8 @@ import { DatabaseSync } from 'node:sqlite'
 import { pipeline } from 'node:stream/promises'
 import { setTimeout as delay } from 'node:timers/promises'
 import { openPromise } from 'yauzl'
+import { defaultPrompts } from '../../shared/types.ts'
+import { platformPromptV010 } from '../../tests/platformPromptFixture.ts'
 
 const name = 'Echo-AI-windows-x64.zip'
 const archive = resolve(import.meta.dirname, '../../release', name)
@@ -208,6 +210,8 @@ async function check(phase) {
     }
     const { bots, rooms, settings } = await api('library')
     assert.equal(settings.contextSize, 100_000)
+    assert.equal(settings.platformPrompt, defaultPrompts.platformPrompt)
+    assert.doesNotMatch(settings.platformPrompt, /상대의 반응부터|명시하거나 위임하지 않은|사용자 차례가 오면/)
     const costDisplay = { currency: 'KRW', exchangeRate: 1412.54, extraPercent: 3.42 }
     if (phase !== 'first') assert.deepEqual(settings.costDisplay, costDisplay)
     assert.equal(settings.labs.namesakes, phase !== 'first')
@@ -373,10 +377,15 @@ async function check(phase) {
         const sample = await api('bots/' + id + '/rooms', {})
         const path = 'rooms/' + sample.id
         assert.equal(sample.prefs.historyTurns, 10)
+        const draft = { content: '회중시계' }
+        assert.match((await api(path + '/context', draft)).system, /\[사칭 방지\]/)
         await api(path + '/prefs', {
           title: sample.title,
-          prefs: { ...sample.prefs, memoryInterval: 0 },
+          prefs: { ...sample.prefs, memoryInterval: 0, noImpersonation: false },
         })
+        const unguarded = await api(path + '/context', draft)
+        assert.ok(unguarded.system.startsWith(settings.platformPrompt))
+        assert.doesNotMatch(unguarded.system, /\[사칭 방지\]/)
         for (let i = 0; i < 12; i++) {
           const result = await get('api/' + path + '/send', {
             count: sample.count + i * 2,
@@ -476,6 +485,8 @@ async function check(phase) {
         mock.closeAllConnections()
         if (mock.listening) await mock[Symbol.asyncDispose]()
       }
+      // On the next launch, exercise the same upgrade path as an unedited v0.1.0 profile.
+      await api('settings', { ...(await api('library')).settings, platformPrompt: platformPromptV010 })
     } else {
       assert.equal(bots.length, 1)
       assert.equal(rooms.length, 1)

@@ -115,6 +115,11 @@ test('scene guidance precedes the story, keeps short inputs intact and stays out
     assert.match(context.system, /사용자가 요청한 분량.*우선/)
     assert.match(context.system, /한마디.*지문과 대사.*5~8문단/)
     assert.match(context.system, /12~18문단/)
+    assert.doesNotMatch(
+      platformPrompt,
+      /사용자가 이미 한 말과 행동|상대의 반응부터|명시하거나 위임하지 않은|사용자 차례가 오면|사용자의 선택권|사용자가 반응할 만한/,
+    )
+    assert.match(context.system, /작품 밖 질문\(OOC\)/)
     assert.doesNotMatch(platformPrompt, /\{\{(?:#|getglobalvar::|random::)|<Thoughts>/i)
     assert.match(context.system, /작품의 호출 형식.*우선/)
     assert.doesNotMatch(context.system, /<Status \/>/)
