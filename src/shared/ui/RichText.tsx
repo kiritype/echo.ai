@@ -11,6 +11,7 @@ import {
 } from '../../../shared/works/gallery.ts'
 import type { DisplayValue, renderWidget, WidgetState } from '../../widgets/component.ts'
 import { preparedScript, ReactWidget } from '../../widgets/ReactWidget.tsx'
+import { highlightDialogue } from './quotes.ts'
 export { richBlocks }
 
 const allowedTags = (
@@ -101,47 +102,6 @@ function sanitize(html: string, images: Bot['images'], assets: AssetBinding[], r
     }
   }
   return fragment
-}
-
-// Work with sanitized text nodes, preserving HTML attributes, code and
-// Markdown formatting even when a single quote spans several inline tags.
-function highlightDialogue(fragment: DocumentFragment) {
-  const walker = document.createTreeWalker(fragment, NodeFilter.SHOW_TEXT)
-  const groups: Text[][] = []
-  let block: Element | null | undefined
-  while (walker.nextNode()) {
-    const node = walker.currentNode as Text
-    if (node.parentElement?.closest('pre,code,kbd')) continue
-    const current = node.parentElement?.closest('div,p,li,blockquote,td,th,h1,h2,h3,h4,summary') ?? null
-    if (current !== block) groups.push([])
-    block = current
-    groups[groups.length - 1].push(node)
-  }
-  for (const group of groups) {
-    const text = group.map((node) => node.data).join('')
-    const quotes = text.matchAll(/"[^"\n]+"|“[^“”\n]+”/gu)
-    let quote = quotes.next().value
-    let offset = 0
-    for (const node of group) {
-      if (!quote) break
-      const end = offset + node.length
-      let cursor = offset
-      const pieces: (string | HTMLSpanElement)[] = []
-      while (quote && quote.index < end) {
-        const start = Math.max(offset, quote.index)
-        const stop = quote.index + quote[0].length
-        const span = document.createElement('span')
-        span.className = 'echo-rich-dialogue'
-        span.textContent = text.slice(start, Math.min(stop, end))
-        pieces.push(text.slice(cursor, start), span)
-        cursor = Math.min(stop, end)
-        if (stop > end) break
-        quote = quotes.next().value
-      }
-      if (pieces.length) node.replaceWith(...pieces, text.slice(cursor, end))
-      offset = end
-    }
-  }
 }
 
 function Markup({

@@ -308,6 +308,10 @@ export type Prefs = {
   relationPromptOverride: string | null
   fontSize: number
   lineHeight: number
+  fontFamily?: 'pretendard' | 'system' | 'serif'
+  paragraphSpacing?: number
+  textColors?: { text?: string; dialogue?: string; thought?: string }
+  // Preserve the appearance of rooms saved with highlighting disabled.
   dialogue: boolean
   externalImages?: boolean
 }

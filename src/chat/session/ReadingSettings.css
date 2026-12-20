@@ -1,0 +1,155 @@
+.reading-settings {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  --reading-target: 38px;
+}
+.reading-settings h3,
+.reading-colors-heading,
+.reading-row,
+.reading-color label {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.reading-settings h3 {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 620;
+}
+.reading-settings .reading-controls {
+  padding: 6px 11px 6px 14px;
+}
+.reading-row {
+  min-height: calc(var(--reading-target) + 2px);
+  font-weight: 550;
+}
+.reading-row:first-child {
+  margin-block: 3px;
+}
+.reading-row select {
+  width: min(60%, 150px);
+  margin-left: auto;
+  font-size: 13px;
+  font-weight: 520;
+  padding: 6px 8px;
+  min-height: calc(var(--reading-target) - 4px);
+}
+.reading-row output {
+  flex: 1;
+  color: var(--sp-ink);
+  font-variant-numeric: tabular-nums;
+  font-weight: 650;
+}
+.reading-settings button {
+  min-height: var(--reading-target);
+  min-width: var(--reading-target);
+  border-radius: 10px;
+}
+.reading-settings button:enabled:hover {
+  background: var(--tint);
+  color: var(--sp-ink);
+}
+.reading-settings button:disabled {
+  color: var(--muted);
+  opacity: 0.55;
+}
+.reading-colors-heading {
+  justify-content: space-between;
+  margin: 2px 0 -4px;
+}
+.reading-colors-heading button {
+  padding-inline: 9px;
+  gap: 4px;
+  font-size: 12px;
+}
+.reading-color {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) var(--reading-target);
+  column-gap: 7px;
+  align-items: center;
+}
+.reading-color + .reading-color {
+  border-top: 1px solid var(--line);
+}
+.reading-color label {
+  justify-content: space-between;
+  cursor: pointer;
+  min-height: calc(var(--reading-target) + 8px);
+  font-weight: 540;
+}
+.reading-quotes,
+.reading-color button {
+  color: var(--muted);
+}
+.reading-swatch {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  margin-inline: calc((var(--reading-target) - 28px) / 2);
+  position: relative;
+  border-radius: 50%;
+  background: repeating-conic-gradient(#eee 0 25%, #52545c 0 50%) 50% / 10px
+    10px;
+  box-shadow:
+    inset 0 0 0 1px #0002,
+    0 0 0 1px var(--line);
+}
+.reading-swatch input[type="color"] {
+  position: absolute;
+  inset: 50% auto auto 50%;
+  transform: translate(-50%, -50%);
+  width: var(--reading-target);
+  height: var(--reading-target);
+  opacity: 0;
+  cursor: pointer;
+}
+.reading-swatch:has(input:focus-visible),
+.reading-color label:hover .reading-swatch {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+.reading-preview {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--bg);
+  overflow: hidden;
+}
+.reading-preview h3 {
+  padding: 6px 13px;
+  background: var(--soft);
+  justify-content: space-between;
+  font-size: 12px;
+}
+.reading-preview h3::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #cc736a;
+  box-shadow:
+    13px 0 #bd9c42,
+    26px 0 #549873;
+}
+.reading-preview-body {
+  padding: 13px 14px;
+  color: var(--reading-text);
+  font-family: var(--reading-font);
+  font-weight: 470;
+  word-spacing: 0.015em;
+}
+.reading-preview-body p + p {
+  margin-top: var(--reading-paragraph);
+}
+.reading-preview-body .echo-rich-dialogue {
+  color: var(--reading-dialogue);
+}
+.reading-preview-body .echo-rich-thought {
+  color: var(--reading-thought);
+}
+@media (pointer: coarse) {
+  .reading-settings {
+    --reading-target: 44px;
+  }
+}

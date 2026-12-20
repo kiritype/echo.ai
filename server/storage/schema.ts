@@ -318,6 +318,8 @@ export const castChangeSchema = z.object({
   baseUpdated: z.int(),
 })
 
+const readingColor = z.string().regex(/^#[0-9a-fA-F]{6}$/).optional()
+
 export const prefsSchema = z.object({
   ...profile,
   labs: z.partialRecord(z.enum(roomLabIds), z.boolean().nullable()).optional(),
@@ -372,6 +374,9 @@ export const prefsSchema = z.object({
   relationPromptOverride: z.string().max(30000).nullable().default(null),
   fontSize: z.int().min(12).max(24),
   lineHeight: z.number().min(1.4).max(2.6).multipleOf(0.05),
+  fontFamily: z.enum(['pretendard', 'system', 'serif']).optional(),
+  paragraphSpacing: z.number().min(0.4).max(2).multipleOf(0.2).optional(),
+  textColors: z.object({ text: readingColor, dialogue: readingColor, thought: readingColor }).optional(),
   dialogue: z.boolean(),
   externalImages: z.boolean().optional(),
 }) satisfies z.ZodType<Prefs>
