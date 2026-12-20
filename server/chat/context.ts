@@ -106,6 +106,7 @@ export async function compose(
   const { semantic, fallback } = await semanticSearch(engine, p, chunks, messages, selection)
   const result = buildContext({ ...bot, prompt: bot.prompt || bot.title }, room.memory, messages, {
     ...p,
+    emptyDraft: messages.at(-1)?.role !== 'user',
     distinguishNamesakes,
     selection,
     chunks,

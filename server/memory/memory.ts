@@ -84,6 +84,7 @@ function imageMarkdown({ name }: Bot['images'][number]) {
 }
 
 type ContextOptions = {
+  emptyDraft?: boolean
   distinguishNamesakes?: boolean
   platformPrompt?: string
   roomPrompt?: string
@@ -161,6 +162,9 @@ export function buildContext(bot: Bot, memory: Memory, messages: Turn[], options
     characterTurns,
   )
   const searching = historyTurns > 0 && (recall.enabled || !!(options.chunks && options.chunkTurns))
+  // Reserve the current turn for activation in an empty preview, without
+  // adding a fictitious message to history, token estimates or memory lookup.
+  const draftSlot = options.emptyDraft ? 1 : 0
   const scanned = scan(messages, Math.max(maxTurns, searching ? historyTurns + 1 : 0), render)
   const triggers = (c: Bot['characters'][number]) => {
     const linked = links.get(c.id)
@@ -183,7 +187,7 @@ export function buildContext(bot: Bot, memory: Memory, messages: Turn[], options
       const keys = triggers(c)
       return scanned.some(
         ({ text, turnsAfter, opening }, i) =>
-          turnsAfter < (c.scanTurns ?? 3) &&
+          turnsAfter + draftSlot < (c.scanTurns ?? 3) &&
           (!opening || c.includeOpening !== false) &&
           keys.some((key) => (mentions ? mentions[i].has(key) : matches(text, key))),
       )
@@ -395,7 +399,7 @@ export function buildContext(bot: Bot, memory: Memory, messages: Turn[], options
     if (stateValues) {
       // Keep explicit new codes ahead of the saved state, and both below pinned entries.
       const codes = words.filter((word) => word.startsWith('@') && word.length > 1)
-      if (codes.some((key) => matches(window[0]?.text ?? '', key)))
+      if (!draftSlot && codes.some((key) => matches(window[0]?.text ?? '', key)))
         return { score: priority - 0.25, trigger: window[0].trigger }
       if (codes.some((key) => stateValues.some((value) => matches(value, key, true))))
         return { score: priority - 0.5, trigger: 'state' as const }
@@ -415,7 +419,9 @@ export function buildContext(bot: Bot, memory: Memory, messages: Turn[], options
     const key = `${scanTurns ?? 'legacy'}:${includeOpening}`
     let window = loreWindows.get(key)
     if (!window) {
-      window = scanTurns === undefined ? recent : scanned.filter((message) => message.turnsAfter < scanTurns)
+      window = scanTurns === undefined
+        ? scanned.slice(0, scanDepth - draftSlot)
+        : scanned.filter((message) => message.turnsAfter + draftSlot < scanTurns)
       if (!includeOpening) window = window.filter((message) => !message.opening)
       loreWindows.set(key, window)
     }

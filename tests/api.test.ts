@@ -246,6 +246,47 @@ async function setup(t: TestContext, stories = seeds, options?: Parameters<typeo
   return { base, api, request, initial, path, send, replies, calls, routes, reports, resetApprovals }
 }
 
+test('empty preview reserves the same keyword window as the next input without sending a blank message', async (t) => {
+  const sample = {
+    ...seeds[0],
+    characters: [
+      ...seeds[0].characters,
+      { id: 'guest', name: '정원', description: '여행자', avatar: '', always: false, scanTurns: 1 },
+    ],
+    components: [
+      { id: 'status', name: 'Status', code: 'function Status(){return <div/>}', description: '현재 장소' },
+    ],
+    lore: ['달빛역', '우체국', '정원', '별빛'].map((word, i) => ({
+      id: String(i),
+      title: word,
+      keywords: [word],
+      content: word,
+      always: false,
+      enabled: true,
+      scanTurns: [3, undefined, 1, 2][i],
+    })),
+  }
+  const { api, path, initial, send, replies } = await setup(t, [sample])
+  await api(path + '/prefs', { title: initial.title, prefs: { ...initial.prefs, memoryInterval: 0 } })
+  replies.push('도착.\n<Status place="달빛역" />', '비가 온다.', '정원에 별빛이 비친다.')
+  for (const [i, content] of ['출발', '우체국', '다음'].entries()) {
+    assert.ok((await send(initial.count + i * 2, content)).at(-1)?.done)
+  }
+  const preview = (content: string, retry = false) => api<Context>(path + '/context', { content, retry })
+  const empty = await preview('')
+  const filled = await preview('계속')
+  assert.equal(empty.turnNumber, 4)
+  assert.deepEqual(filled.activatedLore, ['3'])
+  assert.deepEqual(empty.loreReport, filled.loreReport)
+  assert.deepEqual(empty.activatedCharacters, filled.activatedCharacters)
+  assert.ok(!empty.activatedCharacters.includes('guest'))
+  assert.equal(empty.inputParts.input, 0)
+  assert.deepEqual(empty.messages, filled.messages.slice(0, -1))
+  const retry = await preview('', true)
+  assert.equal(retry.turnNumber, 3)
+  assert.deepEqual(retry.activatedLore, ['1', '0'])
+})
+
 test('hybrid recall is room scoped, validates replies and cancels stale inference before sending', async (t) => {
   const seen: { ask: string; docs: { turn: number; text: string }[] }[] = []
   let score = async () => new Map([[1, 0.93]])
