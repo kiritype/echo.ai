@@ -183,6 +183,15 @@ test('selected fields also read data properties and supported repairs without le
   }
 })
 
+test('malformed status JSON cannot turn field names into keywords', () => {
+  for (const keywordProps of [[], ['data', 'zone']]) {
+    const current = { ...story, stateWidget: { name: 'Board', keywordProps } }
+    const call = reply(`<Board data='{"역":"@기타",}' zone="@노선_1" />`)
+    const ctx = buildContext(current, memory, [user('가'), call, user('나')], options)
+    assert.deepEqual(ctx.activatedLore, ['1'])
+  }
+})
+
 test('a status respects the lore window, opening, inverse rule and latest valid assistant state', () => {
   const current = {
     ...story,

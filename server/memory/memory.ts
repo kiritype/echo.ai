@@ -34,6 +34,7 @@ type Lore = Bot['lore'][number]
 const turnCost = (turn: Turn) => tokens(turn.content) + 6
 const asTurn = ({ role, content }: Turn): Turn => ({ role, content })
 const scanDepth = 4
+
 // Only read literal values. Field names, numeric counters and widget source aren't lore.
 function statusWords(props: Map<string, DisplayValue>, selected?: string[]) {
   const words = new Set<string>()
@@ -41,11 +42,12 @@ function statusWords(props: Map<string, DisplayValue>, selected?: string[]) {
     if (typeof value === 'string') words.add(normalize(value))
     else if (value && typeof value === 'object') Object.values(value).forEach(collect)
   }
-  if (selected?.length) {
-    const fields = statusFields(props)
-    for (const key of selected) collect(fields.get(key) ?? null)
-  } else {
-    for (const value of props.values()) collect(value)
+  const fields = selected?.length ? statusFields(props) : props
+  for (const key of selected?.length ? selected : fields.keys()) {
+    const value = fields.get(key)
+    // The display parser leaves unrecoverable JSON as text. Never search its syntax.
+    if (key === 'data' && typeof value === 'string' && /^\s*[\[{]/.test(value)) continue
+    if (value !== undefined) collect(value)
   }
   return [...words]
 }
@@ -407,9 +409,12 @@ export function buildContext(bot: Bot, memory: Memory, messages: Turn[], options
     for (const [index, message] of window.entries()) {
       const score = priority - 1 - index
       if (words.some((word) => matches(message.text, word))) return { score, trigger: message.trigger }
-      if (stateValues && message === stateMessage && words.some((word) =>
-        !word.startsWith('@') && stateValues.some((value) => matches(value, word)),
-      )) return { score, trigger: 'state' as const }
+      if (
+        stateValues &&
+        message === stateMessage &&
+        words.some((word) => !word.startsWith('@') && stateValues.some((value) => matches(value, word)))
+      )
+        return { score, trigger: 'state' as const }
     }
   }
   const relevance = (keys: string[]) => findMatch(keys, recent)?.score ?? 0
