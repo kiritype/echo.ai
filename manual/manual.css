@@ -255,6 +255,18 @@ nav a[aria-current] {
 nav svg {
   flex: none;
 }
+.community-links {
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.community-links a {
+  min-height: 44px;
+}
+.community-links svg:last-child {
+  margin-left: auto;
+  color: var(--muted);
+}
 aside {
   padding: 48px 0;
 }

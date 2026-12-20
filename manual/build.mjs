@@ -16,6 +16,9 @@ import {
   History,
   Images,
   MessageCircle,
+  MessagesSquare,
+  GitBranch,
+  ExternalLink,
   Users,
   WandSparkles,
   Search,
@@ -271,7 +274,13 @@ function renderPage(page, index) {
 <button id="theme" aria-label="테마 전환">${icon(Moon, 19)}${icon(Sun, 19)}</button>
 </div></header>
 <div class="layout">
-<nav id="nav" aria-label="설명서 목차"><div class="group">사용 설명서</div>${side}</nav>
+<nav id="nav" aria-label="설명서 목차">
+<div class="group">사용 설명서</div>${side}
+<div class="community-links">
+<a href="https://discord.gg/WVBzAu3FET" target="_blank" rel="noopener noreferrer" aria-label="Discord 커뮤니티 (새 탭)">${icon(MessagesSquare)}Discord${icon(ExternalLink, 15)}</a>
+<a href="https://github.com/kiritype/echo.ai" target="_blank" rel="noopener noreferrer" aria-label="GitHub 저장소 (새 탭)">${icon(GitBranch)}GitHub${icon(ExternalLink, 15)}</a>
+</div>
+</nav>
 <button id="shade" aria-label="목차 닫기"></button>
 <main id="content">
 ${moved}
