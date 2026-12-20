@@ -255,17 +255,31 @@ nav a[aria-current] {
 nav svg {
   flex: none;
 }
-.community-links {
-  margin-top: 16px;
-  padding-top: 12px;
-  border-top: 1px solid var(--line);
+.bar .community-links {
+  display: flex;
+  align-items: center;
+  gap: 2px;
 }
-.community-links a {
-  min-height: 44px;
+.bar .community-links::before {
+  content: '';
+  height: 20px;
+  border-left: 1px solid var(--line);
+  margin-right: 12px;
 }
-.community-links svg:last-child {
-  margin-left: auto;
-  color: var(--muted);
+.bar .community-links a {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 9px;
+  color: var(--fg);
+}
+.bar .community-links a:hover {
+  background: var(--soft);
+  color: var(--accent);
+}
+nav .community-links {
+  display: none;
 }
 aside {
   padding: 48px 0;
@@ -835,6 +849,22 @@ body:has(dialog[open]) {
     width: min(82vw, 300px);
     padding: 28px 18px;
     z-index: 4;
+  }
+  .bar .community-links {
+    display: none;
+  }
+  nav .community-links {
+    display: block;
+    margin-top: 16px;
+    padding-top: 12px;
+    border-top: 1px solid var(--line);
+  }
+  nav .community-links a {
+    min-height: 44px;
+  }
+  nav .community-links svg:last-child {
+    margin-left: auto;
+    color: var(--muted);
   }
   nav .expand {
     width: 44px;

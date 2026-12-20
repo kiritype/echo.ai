@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
 import { Marked } from 'marked'
 import sharp from 'sharp'
+import { community } from './community.mjs'
 import { redirects } from './redirects.mjs'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
@@ -16,8 +17,6 @@ import {
   History,
   Images,
   MessageCircle,
-  MessagesSquare,
-  GitBranch,
   ExternalLink,
   Users,
   WandSparkles,
@@ -57,6 +56,16 @@ const icon = (type, size = 18) =>
   renderToStaticMarkup(createElement(type, { size, 'aria-hidden': true, strokeWidth: 1.8 }))
 const escape = (text) =>
   text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;')
+function communityLinks(showNames) {
+  const links = community.map(({ name, label, href, path }) => {
+    const title = escape(label + ' (새 탭)')
+    const logo = `<svg aria-hidden="true" viewBox="0 0 24 24" width="21" height="21" fill="currentColor"><path d="${path}"/></svg>`
+    const text = showNames ? escape(name) + icon(ExternalLink, 15) : ''
+    return `<a href="${escape(href)}" target="_blank" rel="noopener noreferrer" aria-label="${title}" title="${title}">${logo}${text}</a>`
+  })
+  return `<div class="community-links">${links.join('')}</div>`
+}
+
 const images = new Map(),
   pages = [],
   references = []
@@ -272,14 +281,12 @@ function renderPage(page, index) {
 <span class="manual-title">사용 설명서</span>
 <button id="find" aria-label="설명서 검색">${icon(Search, 17)}<span>설명서 검색</span><kbd>/</kbd></button>
 <button id="theme" aria-label="테마 전환">${icon(Moon, 19)}${icon(Sun, 19)}</button>
+${communityLinks(false)}
 </div></header>
 <div class="layout">
 <nav id="nav" aria-label="설명서 목차">
 <div class="group">사용 설명서</div>${side}
-<div class="community-links">
-<a href="https://discord.gg/WVBzAu3FET" target="_blank" rel="noopener noreferrer" aria-label="Discord 커뮤니티 (새 탭)">${icon(MessagesSquare)}Discord${icon(ExternalLink, 15)}</a>
-<a href="https://github.com/kiritype/echo.ai" target="_blank" rel="noopener noreferrer" aria-label="GitHub 저장소 (새 탭)">${icon(GitBranch)}GitHub${icon(ExternalLink, 15)}</a>
-</div>
+${communityLinks(true)}
 </nav>
 <button id="shade" aria-label="목차 닫기"></button>
 <main id="content">
