@@ -88,7 +88,7 @@ test('a fresh database without a local library stays empty, even if a file appea
   const { write, open } = await localLibrary(t)
   const saved = open()
   assert.deepEqual(saved.bots, [])
-  assert.equal(saved.settings.contextSize, 6000)
+  assert.equal(saved.settings.contextSize, 100_000)
   await write(JSON.stringify([{ ...seeds[0], prompt: '가'.repeat(8000) }]))
   assert.deepEqual(open(), saved)
 })
@@ -148,21 +148,21 @@ test('invalid initial libraries fail atomically and an explicit empty array is r
   assert.deepEqual(open().bots, [])
 })
 
-test('an imported library sizes chat once for its largest mandatory prompt and respects later edits', async (t) => {
+test('an imported library keeps the default chat limit and respects later edits', async (t) => {
   const { write, open } = await localLibrary(t)
   const large = { ...seeds[0], prompt: '가'.repeat(7000) }
   await write(JSON.stringify([seeds[1], large]))
   const saved = open()
-  assert.equal(saved.settings.contextSize, 16384)
+  assert.equal(saved.settings.contextSize, 100_000)
   assert.equal(saved.settings.memorySize, 8192)
-  assert.equal(open().settings.contextSize, 16384)
+  assert.equal(open().settings.contextSize, 100_000)
   open((db) => db.saveSettings({ ...db.settings, contextSize: 3072 }))
   assert.equal(open().settings.contextSize, 3072)
 })
 
 test('new chat budgets skip optional profiles, include mandatory ones and respect the maximum', async (t) => {
   for (const [always, expected] of [
-    [false, 6000],
+    [false, 100_000],
     [true, 131072],
   ] as const) {
     const { write, open } = await localLibrary(t)
@@ -1661,15 +1661,22 @@ test('a missing last exchange requires confirmation before a send or retry start
   }
 })
 
-test('a first chat with a long imported prompt has room for the opening and a user message', async (t) => {
-  const prompt = '가'.repeat(7000)
-  const { api, path } = await setup(t, [{ ...seeds[0], prompt }])
+test('a first chat has a 100,000-token input limit in the preview and receipt', async (t) => {
+  const prompt = '가'.repeat(40_000)
+  const { api, path, initial, send, replies, calls } = await setup(t, [{ ...seeds[0], prompt }])
   const draft = '나'.repeat(4096)
   const preview = await api<Context>(path + '/context', { content: draft })
   assert.ok(preview.system.includes(prompt))
   assert.match(preview.system, /\[첫 대사\]/)
   assert.deepEqual(preview.messages, [{ role: 'user', content: draft }])
-  assert.ok(preview.estimatedTokens <= 16384)
+  assert.equal(preview.inputLimit, 100_000)
+  assert.ok(preview.estimatedTokens <= preview.inputLimit)
+  replies.push('시작합니다.', '{"summary":"시작","facts":[],"relations":[]}')
+  assert.ok((await send(initial.count, draft)).at(-1)?.done)
+  assert.deepEqual(calls[0].messages, [{ role: 'system', content: preview.system }, ...preview.messages])
+  const receipts = await api<TokenReceipt[]>(path + '/receipts')
+  assert.equal(receipts.find((r) => r.kind === 'chat')?.inputLimit, 100_000)
+  assert.equal(receipts.find((r) => r.kind === 'memory')?.inputLimit, 8192)
 })
 
 test('bot saves require a UUID, accept shared source IDs and preserve the original source on edit', async (t) => {

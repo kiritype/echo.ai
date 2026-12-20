@@ -266,6 +266,7 @@ export function copyNote({ id, version, title, content }: VaultItem): Prefs['not
   return { id: crypto.randomUUID(), title, content, enabled: true, source: { id, version } }
 }
 
+export const defaultChatInput = 100_000
 export const defaultHistoryTurns = 10
 export const defaultChunkTurns = 20
 export const defaultSensitivity = 50

@@ -227,15 +227,9 @@ export function ModelAssignments({ saved, draft, edit, connect, registry }: Prop
     const Icon = recording ? BrainCircuit : MessageSquareText
     const change = (patch: Partial<typeof cfg>) => edit({ [role]: { ...cfg, ...patch } })
     const choose = (link: ModelConnection) => edit(switchAssignment(draft, { [role]: assign(cfg, link) }))
-    const changeModel = (model: string) => {
+    const changeModel = (model: string, source: 'selection' | 'typing') => {
       const next = { ...draft, modelCatalog: cacheModels(draft, registry.catalogs) }
-      if (
-        model &&
-        (catalog?.options.some((o) => o.id === model) ||
-          draft.modelBudgets?.some((b) => b.connectionId === item.id && b.model === model))
-      )
-        edit(selectModel(next, role, { model, connectionId: item.id }))
-      else change({ model, disableReasoning: false, routerReasoning: undefined, reasoningEffort: undefined })
+      edit(selectModel(next, role, { model, connectionId: item.id }, source))
     }
     const inputLimit = recording ? draft.memorySize : draft.contextSize
     const fixedTemperature =
@@ -304,7 +298,7 @@ export function ModelAssignments({ saved, draft, edit, connect, registry }: Prop
                   maxLength={200}
                   value={cfg.model}
                   aria-label={names[role] + ' 모델 ID'}
-                  onChange={(e) => changeModel(e.target.value)}
+                  onChange={(e) => changeModel(e.target.value, 'typing')}
                   placeholder="모델 ID 직접 입력"
                   spellCheck={false}
                   autoComplete="off"
@@ -323,7 +317,7 @@ export function ModelAssignments({ saved, draft, edit, connect, registry }: Prop
                   <select
                     aria-label={names[role] + ' 조회된 모델'}
                     value={selected?.id ?? ''}
-                    onChange={(e) => changeModel(e.target.value)}
+                    onChange={(e) => changeModel(e.target.value, 'selection')}
                   >
                     <option value="">조회된 모델 {catalog.options.length}개에서 선택</option>
                     {catalog.options.map((option) => (

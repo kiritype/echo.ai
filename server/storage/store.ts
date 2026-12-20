@@ -18,6 +18,7 @@ import type {
 import { loreCounts, type TokenReceipt } from '../../shared/chat/tokenReceipt.ts'
 import {
   completedTurns,
+  defaultChatInput,
   defaultChunkTurns,
   defaultHistoryTurns,
   defaultPrompts,
@@ -131,7 +132,7 @@ const defaults: Settings = {
   memory: { ...local, temperature: 0.2, maxTokens: 1536 },
   separate: false,
   interval: 1,
-  contextSize: 6000,
+  contextSize: defaultChatInput,
   memorySize: defaultMemorySize,
 }
 
