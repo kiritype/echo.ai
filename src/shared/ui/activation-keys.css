@@ -1,0 +1,55 @@
+.activation-head,
+.activation-chips {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.activation-head {
+  justify-content: space-between;
+}
+.activation-head button {
+  gap: 4px;
+  font-size: 12px;
+  color: var(--accent);
+}
+.activation-chips > span {
+  display: inline-flex;
+  min-width: 0;
+  max-width: 100%;
+  background: var(--soft);
+  border-radius: 9px;
+}
+.activation-chips > .activation-name {
+  color: var(--accent);
+  background: var(--tint);
+}
+.activation-chips button {
+  border-radius: inherit;
+  min-height: 31px;
+  padding: 4px 3px 4px 10px;
+  gap: 6px;
+}
+.activation-chips button:last-child {
+  flex: none;
+  padding-inline: 6px;
+}
+.activation-chips button:hover {
+  background: color-mix(in srgb, currentColor 9%, transparent);
+}
+.activation-chips bdi {
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.activation-chips small {
+  flex: none;
+  color: inherit;
+  font-size: 11px;
+}
+.activation-keys > small {
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+.activation-keys > small[role='alert'] {
+  color: var(--accent);
+}

@@ -1,0 +1,193 @@
+import { strict as assert } from 'node:assert'
+import { test } from 'node:test'
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { createServer } from 'vite'
+import type { Room, Settings } from '../shared/types.ts'
+import { answerRequest } from '../src/shared/api/api.ts'
+
+const room = {
+  id: 'demo',
+  updated: 123,
+  count: 5,
+  messageIds: ['scene', 'first', 'second', 'question', 'target'],
+  messages: ['assistant', 'user', 'assistant', 'user', 'assistant'].map((role) => ({ role, content: role })),
+  prefs: { maxTokens: 500, historyTurns: 8 },
+} as Room
+
+test('preview and send distinguish a new message from retries with or without instructions', () => {
+  const payload = (guidance?: string) =>
+    JSON.parse(JSON.stringify(answerRequest(room, '다음 초안', guidance)))
+  assert.deepEqual(payload(), { content: '다음 초안', retry: false, baseUpdated: 123 })
+  assert.deepEqual(payload('  '), { content: '', retry: true, retryMessageId: 'target', baseUpdated: 123 })
+  assert.deepEqual(payload('  자세히  '), { ...payload(''), retryGuidance: '자세히' })
+})
+
+test('retry form, estimates, and one-request history confirmation stay separate from the next draft', async (t) => {
+  const vite = await createServer({
+    configFile: false,
+    server: { middlewareMode: true, hmr: false, ws: false, watch: null },
+    optimizeDeps: { noDiscovery: true },
+  })
+  t.after(() => vite.close())
+  const { RetryPanel, HistoryWarning } = await vite.ssrLoadModule('/src/chat/messages/RetryPanel.tsx')
+  const { ContextStats } = await vite.ssrLoadModule('/src/chat/context/ContextPreview.tsx')
+  const { ModelBudget } = await vite.ssrLoadModule('/src/settings/models/ModelBudget.tsx')
+  const card = renderToStaticMarkup(
+    createElement(ModelBudget, {
+      info: { contextWindow: 4096, maxOutput: 3686, rates: { input: 0, output: 0, request: 0.04 } },
+      input: 1024,
+      output: 3072,
+      local: false,
+      change: () => {},
+    }),
+  )
+  assert.match(card, /3,686/)
+  assert.match(card, /3,072/)
+  assert.match(card, /요청당/)
+  assert.match(card, /54원 \(\$0\.04\)/)
+  const { InputBudget } = await vite.ssrLoadModule('/src/chat/context/InputBudget.tsx')
+  const { CostDisplayProvider } = await vite.ssrLoadModule('/src/shared/ui/CostDisplay.tsx')
+  const slider = (info: object, local = false, currency = 'KRW') =>
+    renderToStaticMarkup(
+      createElement(
+        CostDisplayProvider,
+        {
+          value: { currency, exchangeRate: 1350, extraPercent: 0 },
+        },
+        createElement(InputBudget, {
+          info,
+          input: 16384,
+          output: 8000,
+          local,
+          change: () => {},
+        }),
+      ),
+    )
+  const shared = slider({ contextWindow: 1048576, rates: { input: 4 } })
+  assert.match(shared, /max="1040576"/)
+  assert.match(shared, /value="16384"/)
+  assert.match(shared, /실제 전송량/)
+  assert.match(shared, /88원/)
+  assert.match(slider({ contextWindow: 1048576, rates: { input: 4 } }, false, 'USD'), /\$0\.065536/)
+  assert.match(slider({ maxInput: 200000 }), /max="200000"/)
+  assert.match(slider({}, true), /disabled/)
+  assert.match(slider({}, true), /메모리 사용량/)
+  const { submitJob, putDraft, getDraft, protectDrafts } = await vite.ssrLoadModule('/src/app/jobs.tsx')
+  const settings = { chat: { model: 'example', provider: 'openrouter' }, contextSize: 8000 } as Settings
+  const panel = (guidance: string) =>
+    renderToStaticMarkup(createElement(RetryPanel, { room, settings, guidance }))
+  const empty = panel('   ')
+  assert.match(empty, /2턴 답변 다시 생성/)
+  assert.match(empty, /그대로 다시 생성/)
+  assert.match(empty, /외부 모델/)
+  assert.match(empty, /maxLength="1000"/i)
+  assert.match(panel('방향'), /지침 적용 후 다시 생성/)
+  const quote = (spec: object) => renderToStaticMarkup(createElement(ContextStats, { settings, room, spec }))
+  const estimate = quote({
+    estimatedTokens: 1024,
+    historyIncluded: 1,
+    historyAvailable: 2,
+    inputLimit: 4500,
+    estimatedInputCostUsd: 0,
+  })
+  assert.match(estimate, /직전 대화 1\/2쌍 포함/)
+  assert.match(estimate, /4,500토큰/)
+  assert.match(estimate, /입력 0원 \(\$0\)/)
+  assert.match(estimate, /합계 미확인/)
+  const warning = renderToStaticMarkup(createElement(HistoryWarning, { settings, tokens: 1234 }))
+  assert.match(warning, /1,234토큰/)
+  assert.match(warning, /이번만 이전 대화 없이 진행/)
+  assert.match(warning, /입력 한도 조정/)
+  assert.match(warning, /취소/)
+
+  const requests: Record<string, unknown>[] = []
+  const oldFetch = globalThis.fetch
+  t.after(() => {
+    globalThis.fetch = oldFetch
+  })
+  globalThis.fetch = async (_url, options) => {
+    const body = JSON.parse(String(options?.body))
+    requests.push(body)
+    if (!body.allowNoHistory)
+      return Response.json({ error: '한도 부족', historyShortfall: 1234 }, { status: 409 })
+    return Response.json({
+      id: body.jobId,
+      roomId: 'demo',
+      kind: 'retry',
+      stage: 'stopped',
+      saved: false,
+      started: 1,
+    })
+  }
+  protectDrafts(true, false)
+  putDraft('demo', '다음 초안')
+  await assert.rejects(submitJob(room, 'retry', '', { retryGuidance: ' 지침 ' }), { historyShortfall: 1234 })
+  assert.equal(requests.length, 1)
+  assert.equal(requests[0].retryGuidance, '지침')
+  assert.equal(requests[0].retryMessageId, 'target')
+  assert.equal(requests[0].allowNoHistory, undefined)
+  assert.equal(getDraft('demo').value, '다음 초안')
+  await submitJob(room, 'retry', '', { retryGuidance: '지침', allowNoHistory: true })
+  assert.equal(requests[1].allowNoHistory, true)
+  assert.equal(getDraft('demo').value, '다음 초안')
+  await assert.rejects(submitJob(room, 'send', '새 대사', { retryGuidance: '사용하지 않음' }), {
+    historyShortfall: 1234,
+  })
+  assert.equal(requests.length, 3)
+  assert.equal(requests[2].retryGuidance, undefined)
+  assert.equal(requests[2].retryMessageId, undefined)
+  assert.equal(requests[2].allowNoHistory, undefined)
+  assert.equal(getDraft('demo').value, '새 대사')
+  assert.equal(getDraft('demo').pending, undefined)
+  protectDrafts(true, true)
+  assert.equal(getDraft('demo').value, '')
+})
+
+test('one-off turns follow the current tab and room until the chosen answer is saved', async (t) => {
+  const vite = await createServer({
+    configFile: false,
+    server: { middlewareMode: true, hmr: false, ws: false, watch: null },
+    optimizeDeps: { noDiscovery: true },
+  })
+  t.after(() => vite.close())
+  const { setOnceRecall, submitJob, protectDrafts } = await vite.ssrLoadModule('/src/app/jobs.tsx')
+  const oldFetch = globalThis.fetch
+  t.after(() => {
+    globalThis.fetch = oldFetch
+  })
+  const payloads: (string[] | undefined)[] = []
+  let saved = false
+  globalThis.fetch = async (url, options) => {
+    const body = JSON.parse(String(options?.body))
+    payloads.push(body.onceIds)
+    const roomId = String(url).includes('/other/') ? 'other' : room.id
+    const kind = String(url).endsWith('summarize') ? 'summary' : body.retry ? 'retry' : 'send'
+    return Response.json({
+      id: body.jobId,
+      roomId,
+      kind,
+      saved,
+      started: payloads.length,
+      stage: saved ? 'failed' : 'stopped',
+      issue: saved ? '기억 갱신 실패' : '중단됨',
+    })
+  }
+  protectDrafts(true, false)
+  setOnceRecall(room, ['second'])
+  await submitJob({ ...room, id: 'other' }, 'send', '다른 방')
+  await submitJob(room, 'summary')
+  await submitJob(room, 'retry')
+  saved = true
+  await submitJob(room, 'send', '이어서')
+  await submitJob(room, 'send', '그다음')
+  assert.deepEqual(payloads, [undefined, undefined, ['second'], ['second'], undefined])
+  setOnceRecall(room, ['second'])
+  const messages = room.messages.map((m, i) => (i === 2 ? { ...m, content: '수정된 답변' } : m))
+  await submitJob({ ...room, messages }, 'send', '변경 후')
+  assert.equal(payloads.at(-1), undefined)
+  setOnceRecall(room, ['second'])
+  protectDrafts(true, true)
+  await submitJob(room, 'retry')
+  assert.equal(payloads.at(-1), undefined)
+})

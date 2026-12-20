@@ -1,0 +1,93 @@
+.remote-card h2 label {
+  cursor: pointer;
+}
+.remote-card .ai-check {
+  min-height: 34px;
+}
+.remote-address,
+.remote-auth,
+.remote-options {
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.remote-auth > div {
+  display: grid;
+  gap: 4px;
+  flex: 1 1 240px;
+  min-width: 0;
+}
+.remote-options .ai-check {
+  min-height: 24px;
+}
+.remote-options small {
+  display: block;
+  margin: 3px 0 0 24px;
+}
+.remote-address > span {
+  flex: 1 1 220px;
+  min-width: 0;
+  user-select: all;
+  word-break: break-all;
+  font-weight: 600;
+  line-height: 1.5;
+}
+.remote-pair {
+  display: grid;
+  align-items: center;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 18px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 14px;
+}
+.remote-pair > svg {
+  max-width: 100%;
+  height: auto;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+}
+.remote-instructions {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.remote-registration input[type='text'] {
+  font-size: 16px;
+  font-variant-numeric: tabular-nums;
+}
+.remote-registration .primary {
+  min-height: 34px;
+  font-size: 13px;
+  padding-inline: 12px;
+}
+.remote-digits {
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.055em;
+  font-size: 24px;
+  user-select: all;
+  white-space: nowrap;
+}
+.secure-box .remote-login input[type='text'] {
+  text-align: center;
+  font-size: 21px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.12em;
+}
+.secure-box .remote-login input::placeholder {
+  font-size: 16px;
+  letter-spacing: normal;
+  font-weight: 450;
+}
+@container (max-width: 480px) {
+  .remote-pair {
+    grid-template-columns: minmax(0, 1fr);
+    text-align: center;
+    justify-items: center;
+    gap: 12px;
+  }
+  .remote-instructions .ai-line {
+    justify-content: center;
+  }
+}

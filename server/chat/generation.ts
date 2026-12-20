@@ -1,0 +1,197 @@
+import { completedTurns, memoryInterval } from '../../shared/types.ts'
+import { labEnabled } from '../../labs/registry.ts'
+import type {
+  Bot,
+  Context,
+  MemoryContext,
+  ModelConfig,
+  Room,
+  TurnChunk,
+  Settings,
+} from '../../shared/types.ts'
+import type { TokenReceipt } from '../../shared/chat/tokenReceipt.ts'
+import { requestRates, type PromptCache } from '../../shared/models/promptCache.ts'
+import { tierRates } from '../../shared/models/serviceTier.ts'
+import type { Store } from '../storage/store.ts'
+import { requestBudget } from '../../shared/models/modelCatalog.ts'
+import { snapshotSchema } from '../storage/schema.ts'
+import type { Work } from './jobs.ts'
+import { assertModelConsent } from '../models/connections.ts'
+import { generate } from '../models/providers.ts'
+import { SearchChat } from '../models/searchChat.ts'
+import type { RecordingOwners } from '../memory/facts.ts'
+import { extractionSchema, mergeExtraction } from '../memory/extraction.ts'
+import { participantDirectory } from '../memory/prompt.ts'
+import { tokens } from './transcript.ts'
+import { recordingContext } from './context.ts'
+
+export async function generateForRoom(
+  db: Store,
+  work: Work,
+  {
+    roomId,
+    model,
+    spec,
+    promptCache,
+    kind,
+    position,
+    budget,
+    batchId,
+  }: {
+    roomId: string
+    model: ModelConfig
+    spec: Context | MemoryContext
+    promptCache?: PromptCache
+    kind: TokenReceipt['kind']
+    position: number
+    budget: ReturnType<typeof requestBudget>
+    batchId?: string
+  },
+  save: (text: string, receipt: TokenReceipt) => void,
+) {
+  const memory = kind === 'memory'
+  const at = Date.now()
+  const requestedTier = spec.route?.requestedTier
+  const search = !memory && spec.route?.searchChat ? new SearchChat() : undefined
+  const standardRates = requestRates(model, budget.info.rates, memory ? undefined : promptCache, at)
+  const receipt: TokenReceipt = {
+    kind,
+    batchId,
+    connectionId: model.connectionId,
+    ...(requestedTier && { requestedTier }),
+    rates: tierRates(model, standardRates, requestedTier ?? 'standard', at, budget.info.flex),
+    pricedAt:
+      requestedTier === 'flex'
+        ? (budget.info.flex?.checkedAt ?? budget.info.checkedAt)
+        : budget.info.checkedAt,
+    inputLimit: budget.input,
+    position,
+    usage: {},
+    at,
+    model: model.model,
+    provider: model.provider,
+    maxTokens: model.maxTokens,
+    estimatedInput: spec.estimatedTokens,
+    ...('inputParts' in spec
+      ? {
+          inputParts: spec.inputParts,
+          loreReport: spec.loreReport,
+          memoryUsage: spec.memoryUsage,
+          recallReport: spec.recallReport,
+          turnNumber: spec.turnNumber,
+          historyIncluded: spec.historyIncluded,
+          historyAvailable: spec.historyAvailable,
+        }
+      : {}),
+  }
+  try {
+    const text = await work.run(memory ? 'memory' : 'answer', model, () =>
+      generate(
+        model,
+        spec.system,
+        spec.messages,
+        memory ? () => {} : work.delta,
+        work.signal,
+        memory ? extractionSchema : undefined,
+        (counts) => {
+          receipt.usage = counts
+        },
+        !memory && promptCache && 'inputParts' in spec
+          ? { preference: promptCache, prefixLength: spec.cachePrefixLength }
+          : undefined,
+        requestedTier && {
+          requested: requestedTier,
+          info: budget.info.flex,
+          received(actual) {
+            receipt.serviceTier = actual
+            receipt.rates = tierRates(model, standardRates, actual, at, budget.info.flex)
+            receipt.pricedAt =
+              actual === 'flex'
+                ? (budget.info.flex?.checkedAt ?? budget.info.checkedAt)
+                : budget.info.checkedAt
+            receipt.standardRates = actual === 'flex' ? standardRates : undefined
+          },
+        },
+        search,
+      ),
+    )
+    receipt.estimatedVisible = tokens(text)
+    if (search) receipt.searchChat = search.usage(model.model)
+    work.signal.throwIfAborted()
+    let answerId: string | undefined
+    const commit = () => {
+      save(text, receipt)
+      answerId = db.saveReceipt(roomId, receipt)
+    }
+    if (memory) db.transaction(commit)
+    else work.commitAnswer(commit)
+    if (answerId) db.showSources(roomId, answerId, search?.attribution())
+  } catch (error) {
+    // A provider can charge for an empty reply or an unusable memory update.
+    // Never invent a usage record for a call that may not have left the queue.
+    if (search) receipt.searchChat = search.usage(model.model)
+    if (Object.keys(receipt.usage).length || search?.searched)
+      db.saveReceipt(roomId, { ...receipt, memoryUpdate: undefined, failed: true })
+    throw error
+  }
+}
+
+export async function summarize(db: Store, room: Room, s: Settings, bot: Bot, work: Work, batchId?: string) {
+  assertModelConsent(s, 'memory')
+  if (room.processed >= room.messages.length) throw new Error('새로 요약할 메시지가 없습니다.')
+  const p = room.prefs
+  const previousIds: string[] = []
+  const owners: RecordingOwners = new Map()
+  const spec = recordingContext(bot, room, s, previousIds, owners)
+  const model = s.separate ? s.memory : { ...s.chat, temperature: 0.2 }
+  const processed = room.processed + spec.consumed
+  const throughTurn = completedTurns(room.messages, processed)
+  const pendingTurns = completedTurns(room.messages) - throughTurn
+  await generateForRoom(
+    db,
+    work,
+    {
+      roomId: room.id,
+      model,
+      spec,
+      kind: 'memory',
+      batchId,
+      position: processed - 1,
+      budget: requestBudget(s, 'memory'),
+    },
+    (raw, receipt) => {
+      const chunks: TurnChunk[] = []
+      const memory = mergeExtraction(
+        room.memory,
+        raw,
+        participantDirectory(bot, p.userName, undefined, true),
+        {
+          firstTurn: completedTurns(room.messages, room.processed) + 1,
+          throughTurn,
+          previousIds,
+          owners,
+          distinguishNamesakes: labEnabled(s, 'namesakes', p),
+        },
+        (chunk) => chunks.push(chunk),
+      )
+      const snapshot = snapshotSchema.parse({ memory, processed })
+      const revision = db.saveMemory(
+        room,
+        snapshot,
+        '모델 요약 · 메시지 ' + snapshot.processed + '개까지',
+        'model',
+        chunks,
+      )
+      receipt.memoryUpdate = {
+        revision,
+        chunkCount: chunks.length,
+        localCount: Math.max(0, throughTurn - completedTurns(room.messages, room.processed) - chunks.length),
+        throughTurn,
+        pendingTurns,
+        consumed: spec.consumed,
+        remaining: room.count - processed,
+        interval: batchId ? memoryInterval(p, s) : undefined,
+      }
+    },
+  )
+}

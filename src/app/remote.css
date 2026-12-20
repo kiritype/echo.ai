@@ -1,0 +1,105 @@
+.shell.remote-session,
+.remote-session .chat.focused {
+  position: fixed;
+  inset: var(--visible-top, 0) 0 auto;
+  height: var(--visible-height, 100dvh);
+}
+.remote-session .remote-logout {
+  min-height: 40px;
+  padding-inline: 5px;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 580;
+}
+.remote-session .composer-wrap {
+  margin-bottom: max(12px, env(safe-area-inset-bottom));
+}
+.remote-session .turn-list {
+  max-height: min(calc(var(--visible-height, 100dvh) - 174px), 55dvh, 590px);
+}
+body:has(.remote-session) dialog[open]:has(> .dialog-content) {
+  max-height: min(92dvh, calc(var(--visible-height, 100dvh) - 20px));
+  inset-block-start: var(--visible-top, 0px);
+  inset-block-end: calc(100dvh - var(--visible-height, 100dvh) - var(--visible-top, 0px));
+}
+@media (max-width: 780px) {
+  .shell.remote-session {
+    --top: 52px;
+  }
+  /* Slide the room bar over a stationary transcript. */
+  .remote-session.chat-mode {
+    --header-space: var(--top);
+  }
+  .remote-session.chat-mode > main {
+    overflow: visible;
+  }
+  .remote-session .chat-head {
+    position: relative;
+    z-index: 1;
+    background: var(--bg);
+  }
+  .remote-session .chat-head + .scroll {
+    margin-top: calc(-1 * var(--header-space));
+    padding-top: var(--header-space);
+    scroll-padding-top: var(--header-space);
+    isolation: isolate;
+  }
+  .remote-session:has(.chat[data-hide-headers]) .chat-head {
+    transform: translateY(calc(-1 * var(--header-space)));
+    visibility: hidden;
+    pointer-events: none;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .remote-session.chat-mode .chat-head {
+      transition:
+        transform 160ms ease-out,
+        visibility 160ms;
+    }
+  }
+  .remote-session .top {
+    gap: 4px;
+  }
+  .remote-session .top .icon,
+  .remote-session .top .job-pill,
+  .remote-session .chat .chat-head :is(.icon, .token-btn, .cast-shortcut),
+  .remote-session .composer .icon,
+  .remote-session .send,
+  .remote-session .turn-actions .icon {
+    min-height: 38px;
+    min-width: 38px;
+  }
+  .remote-session .popover.plus {
+    max-height: min(calc(var(--visible-height, 100dvh) - 150px), 440px);
+  }
+  body:has(.remote-session)
+    :is(.session-panel, .ai-settings, dialog[open])
+    :is(input:not([type='checkbox'], [type='radio'], [type='range'], [type='file']), textarea, select),
+  .remote-session .composer textarea,
+  .remote-session .search input[type='search'],
+  .remote-session .turn-query input[type='search'],
+  .remote-session .retry-panel textarea {
+    font-size: 16px;
+  }
+  .remote-session .composer textarea {
+    max-height: min(180px, calc(var(--visible-height, 100dvh) * 0.24));
+  }
+}
+@media (max-width: 520px) {
+  .remote-session .chat-head .cast-shortcut {
+    width: 38px;
+    margin: 0;
+    padding: 0;
+    border: 0;
+  }
+  .remote-session .chat-head .cast-shortcut[aria-expanded='false']:not(:hover) {
+    background: transparent;
+  }
+  .remote-session .chat-head .cast-shortcut span {
+    display: none;
+  }
+}
+@media (max-width: 360px) {
+  .remote-session.chat-mode .top .brand > span {
+    display: none;
+  }
+}

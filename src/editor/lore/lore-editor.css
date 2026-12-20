@@ -1,0 +1,249 @@
+.lore-book {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.lore-intro {
+  padding: 14px 16px;
+  border-radius: 12px;
+  background: var(--bg);
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.65;
+  word-break: keep-all;
+}
+.lore-intro b {
+  font-size: 14px;
+  color: var(--text);
+}
+.lore-intro p {
+  margin-top: 5px;
+}
+.lore-intro strong,
+.lore-link {
+  color: var(--accent);
+}
+.lore-link {
+  margin-inline-start: 8px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  font-size: 13px;
+}
+.lore-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.lore-search {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 6px 0;
+  background: var(--surface);
+}
+.lore-search > svg {
+  position: absolute;
+  left: 12px;
+  color: var(--muted);
+  pointer-events: none;
+}
+.lore-search > input[type='search'] {
+  padding-left: 36px;
+}
+.lore-search select {
+  width: auto;
+  max-width: 105px;
+  flex: none;
+  font-size: 13px;
+  padding-inline: 8px;
+}
+.lore-search small {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.lore-item {
+  scroll-margin-top: 66px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.lore-item.open {
+  border-color: var(--accent);
+}
+.lore-item.dropping {
+  box-shadow: inset 0 0 0 2px var(--accent);
+  background: var(--tint);
+}
+.lore-head.row {
+  padding: 6px 8px;
+  gap: 2px;
+}
+.lore-grip {
+  padding: 5px;
+  min-width: 42px;
+  min-height: 34px;
+  gap: 2px;
+  border-radius: 8px;
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.lore-grip[draggable='true'] {
+  cursor: grab;
+}
+.lore-grip[aria-expanded='true'],
+.lore-grip:hover,
+.lore-choices button:hover,
+.lore-chips button:hover:not(:disabled) {
+  background: var(--soft);
+  color: var(--accent);
+}
+.lore-toggle {
+  flex: 1;
+  padding: 4px 8px;
+  text-align: start;
+}
+.lore-toggle:hover,
+.lore-toggle[aria-expanded='true'] {
+  color: var(--accent);
+}
+.lore-toggle[aria-expanded='true'] > svg {
+  transform: rotate(180deg);
+}
+.lore-label {
+  display: block;
+  min-width: 0;
+  flex: 1;
+}
+.lore-label > span {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.lore-label b,
+.lore-label > small,
+.lore-chips span {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.lore-label span small {
+  flex: none;
+  font-size: 11px;
+  background: var(--soft);
+  padding: 1px 5px;
+  border-radius: 5px;
+}
+.lore-label span .lore-linked {
+  max-width: 36%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--accent);
+  background: var(--tint);
+}
+.lore-body,
+.lore-order {
+  padding: 16px;
+  border-top: 1px solid var(--line);
+}
+.lore-order {
+  flex-wrap: wrap;
+  background: var(--bg);
+  border-radius: 0 0 12px 12px;
+}
+.lore-order input[type='number'] {
+  width: 80px;
+  padding-block: 7px;
+}
+.lore-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.lore-chips button {
+  max-width: 100%;
+  color: var(--accent);
+  background: var(--tint);
+  padding: 5px 9px;
+  border-radius: 9px;
+}
+.lore-advanced {
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+}
+.lore-advanced summary {
+  font-weight: 650;
+}
+.lore-advanced > div {
+  margin-top: 14px;
+}
+.lore-rules {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(210px, 100%), 1fr));
+  gap: 12px;
+}
+.lore-choices {
+  max-height: 180px;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.lore-choices button {
+  justify-content: flex-start;
+  width: 100%;
+  text-align: left;
+  padding: 7px;
+  white-space: normal;
+  border-radius: 8px;
+}
+.lore-add,
+.lore-empty {
+  min-height: 48px;
+  color: var(--muted);
+  border: 1px dashed var(--thumb);
+  border-radius: 12px;
+  padding: 12px;
+  text-align: center;
+}
+.lore-add:hover {
+  color: var(--accent);
+  border-color: currentColor;
+}
+@container (min-width: 820px) {
+  .lore-body.stack {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) clamp(315px, 32%, 500px);
+    gap: 24px;
+    align-items: start;
+    padding: 22px;
+  }
+  .lore-body #editor-설정-내용 {
+    min-height: max(240px, 35dvh);
+  }
+}
+@container (max-width:390px) {
+  .lore-head.row {
+    padding-inline: 3px;
+  }
+  .lore-grip {
+    flex-direction: column;
+    min-width: 30px;
+    padding: 2px;
+  }
+  .lore-toggle {
+    padding-inline: 3px;
+  }
+  .lore-body,
+  .lore-order {
+    padding: 12px;
+  }
+  .lore-order.row {
+    gap: 4px;
+  }
+  .lore-order label {
+    flex: 1 0 115px;
+  }
+  .lore-order input[type='number'] {
+    width: 55px;
+    padding: 7px;
+  }
+}

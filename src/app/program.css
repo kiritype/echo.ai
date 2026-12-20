@@ -1,0 +1,160 @@
+.app-menu {
+  position: relative;
+  flex: none;
+  display: flex;
+}
+.update-dot {
+  position: absolute;
+  width: 9px;
+  height: 9px;
+  top: 1px;
+  right: 1px;
+  background: var(--accent);
+  border-radius: 50%;
+  border: 1px solid var(--surface);
+}
+.program-popover {
+  position: absolute;
+  z-index: 50;
+  right: 0;
+  top: calc(100% + 6px);
+  display: grid;
+  width: min(264px, calc(100vw - 26px));
+  max-height: calc(100dvh - 78px);
+  overflow: auto;
+  padding: 8px;
+  border-radius: 15px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  box-shadow:
+    0 8px 30px #231c161a,
+    0 2px 6px var(--shadow);
+}
+.program-heading {
+  gap: 8px;
+}
+.program-heading small {
+  margin-left: auto;
+}
+.program-heading img {
+  width: 20px;
+}
+.program-popover .program-heading {
+  padding: 10px 11px;
+}
+.program-popover hr {
+  border: none;
+  border-top: 1px solid var(--line);
+  margin: 6px;
+}
+.program-popover > a,
+.program-popover > button,
+.program-popover .program-update button,
+.program-links > a {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 9px;
+  text-decoration: none;
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 540;
+  min-height: 38px;
+  padding: 8px 11px;
+  border-radius: 9px;
+  background: transparent;
+}
+.program-popover > a svg:last-child {
+  margin-left: auto;
+  color: var(--muted);
+}
+.program-popover .program-update button:first-child {
+  flex: 1;
+}
+.program-popover .program-update .program-recheck,
+.program-page .program-recheck {
+  color: var(--muted);
+  font-size: 13px;
+}
+.program-popover .program-update .primary {
+  color: var(--accent);
+  background: var(--tint);
+}
+.program-popover > a:hover,
+.program-popover > button:hover,
+.program-popover .program-update button:hover:not(:disabled),
+.program-links > a:hover {
+  background: var(--soft);
+  color: var(--accent);
+}
+.program-update small,
+.program-popover > [role='alert'] {
+  display: block;
+  margin-bottom: 8px;
+}
+.program-popover .program-update small,
+.program-popover > [role='alert'] {
+  margin: 3px 11px;
+  font-size: 13px;
+}
+.program-popover > [role='alert'] {
+  color: var(--accent);
+}
+.ai-page.program-page {
+  max-width: 800px;
+  padding-bottom: 30px;
+  gap: 24px;
+}
+.program-page .program-heading {
+  flex-wrap: wrap;
+}
+.program-page .program-heading strong {
+  font-size: 18px;
+}
+.program-page h3 {
+  font-size: 16px;
+}
+.program-page section {
+  gap: 12px;
+}
+.program-page code {
+  font: inherit;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+.program-page a.secondary {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  text-decoration: none;
+  align-self: flex-start;
+}
+.program-page .program-links {
+  gap: 6px;
+}
+.program-links > a {
+  border: 1px solid var(--line);
+}
+@media (max-width: 520px) {
+  .workspace .top:has(.resource-nav):has(.search) .job-pill {
+    margin-left: auto;
+  }
+}
+@media (max-width: 470px) {
+  .workspace .top:has(.resource-nav) {
+    gap: 3px;
+    padding-inline: 8px;
+  }
+}
+@media (max-width: 380px) {
+  .workspace .top:has(.resource-nav) {
+    gap: 1px;
+    padding-inline: 6px;
+  }
+  .workspace.chat-mode .top .brand {
+    display: none;
+  }
+  .workspace .top .resource-nav button {
+    padding-inline: 5px;
+  }
+}

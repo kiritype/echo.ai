@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, readdir, rm, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test, { type TestContext } from 'node:test'
@@ -228,6 +228,86 @@ test('cancel and shutdown wait for an in-flight Windows download to clean up', a
     } else await updater.close()
     assert.deepEqual(await readdir(dir), [])
   }
+})
+
+test('tray startup checks once, respects opt-out and still allows a manual check in the app', async (t) => {
+  const home = await workspace(t)
+  const root = join(home, 'data')
+  let checks = 0
+  const start = () =>
+    createUpdater('0.1.0', join(home, 'updates'), async () => {
+      checks++
+      return Response.json(latest)
+    })
+  const first = start()
+  assert.equal(first.command('update-start'), 'checking')
+  assert.equal(first.command('update-start'), 'checking')
+  const available = await waitFor(first, 'available')
+  assert.equal(first.command('update-start'), available)
+  assert.equal(checks, 1)
+  await first.program(root, 'automatic-off')
+  const next = start()
+  assert.equal(next.command('update-start'), 'idle')
+  assert.equal(checks, 1)
+  await next.program(root, 'check')
+  await waitFor(next, 'available')
+  assert.equal(checks, 2)
+})
+
+test('app preferences follow the Windows launcher on restart and do not start an update by themselves', async (t) => {
+  const home = await workspace(t)
+  const root = join(home, 'data')
+  const open = () => createUpdater('0.1.0', join(home, 'updates'), reply())
+  const first = open()
+  assert.deepEqual(await first.program(root), {
+    state: 'idle',
+    automatic: true,
+  })
+  assert.deepEqual(await first.program(root, 'automatic-off'), {
+    state: 'idle',
+    automatic: false,
+  })
+  const next = open()
+  assert.equal((await next.program(root)).automatic, false)
+  const disabled = join(home, 'disable-update-check')
+  await unlink(disabled)
+  assert.equal((await next.program(root)).automatic, true)
+  await writeFile(disabled, '')
+  assert.equal((await next.program(root, 'automatic-on')).automatic, true)
+  assert.equal(next.command('update-status'), 'idle')
+})
+
+test('app download uses the launcher release and offers only the verified local ZIP', async (t) => {
+  const home = await workspace(t)
+  const root = join(home, 'data')
+  const dir = join(home, 'updates')
+  const updater = createUpdater('0.1.0', dir, async (url) => {
+    if (url === api + '/latest') return Response.json(latest)
+    return new Response(url === api + '/assets/102' ? line : bytes)
+  })
+  await assert.rejects(updater.program(root, 'open-download'), /ZIP/)
+  updater.command('update-check')
+  await waitFor(updater, 'available')
+  const offer = await updater.program(root)
+  assert.deepEqual(offer, {
+    state: 'available',
+    tag: 'v0.10.0',
+    size: bytes.length,
+    automatic: true,
+  })
+  assert.equal((await updater.program(root, 'download')).state, 'downloading')
+  assert.equal(updater.downloading, true)
+  const file = 'Echo-AI-v0.10.0-windows-x64.zip'
+  assert.equal(await waitFor(updater, 'ready'), 'ready\tv0.10.0\t' + file)
+  assert.equal(updater.downloading, false)
+  assert.deepEqual(await updater.program(root), {
+    state: 'ready',
+    tag: 'v0.10.0',
+    file,
+    automatic: true,
+  })
+  await unlink(join(dir, file))
+  await assert.rejects(updater.program(root, 'open-download'), /ZIP/)
 })
 
 test('closing the launcher aborts a pending GitHub check without waiting for its timeout', async (t) => {

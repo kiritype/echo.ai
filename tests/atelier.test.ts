@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { exportManuscript, importManuscript } from '../server/atelier.ts'
-import { botSchema, uuidSchema } from '../server/schema.ts'
-import { seeds } from '../server/seeds.ts'
+import { exportManuscript, importManuscript } from '../server/works/atelier.ts'
+import { botSchema, uuidSchema } from '../server/storage/schema.ts'
+import { seeds } from '../server/storage/seeds.ts'
 
 const ko = '| 경로 | ID | 이름 | 키워드 | 우선순위 | 항상 넣기 |\n|---|---|---|---|---|---|\n'
 const en = '| Path | ID | Name | Keywords | Priority | Always |\n|---|---|---|---|---|---|\n'
@@ -55,6 +55,39 @@ test('AtelierX export contains enabled bodies, alternate openings, JSX and a six
   assert.deepEqual(restored.images, [])
   assert.equal(restored.cover, '')
   assert.equal(restored.sourceId, undefined)
+})
+
+test('AtelierX uses linked profiles once and excludes disabled cast and lore', () => {
+  const person = { ...source.characters[0], id: 'profile', description: '기존 설정', name: '길잡이' }
+  const guest = { ...person, id: 'guest', enabled: false }
+  const entry = {
+    ...source.lore[0],
+    id: 'linked',
+    characterId: person.id,
+    title: '야간',
+    content: '현재 설정',
+    keywords: ['심야'],
+    always: false,
+    enabled: true,
+  }
+  const story = {
+    ...source,
+    characters: [person, guest],
+    lore: [
+      { ...entry, id: 'off', enabled: false, content: '이전 원고' },
+      entry,
+      { ...entry, id: 'supplement', content: '추가 원고' },
+      { ...entry, id: 'muted', characterId: guest.id, content: '꺼진 인물' },
+    ],
+  }
+  const files = exportManuscript(story)
+  const imported = importManuscript(files, '복원')
+  assert.equal(imported.characters.length, 1)
+  assert.equal(imported.characters[0].description, entry.content)
+  assert.deepEqual(imported.characters[0].keywords, entry.keywords)
+  assert.equal(imported.characters[0].always, false)
+  assert.deepEqual(imported.lore.map((row) => row.content), ['추가 원고'])
+  assert.doesNotMatch([...files.values()].join('\n'), /기존 설정|이전 원고|꺼진 인물/)
 })
 
 test('English table supports arbitrary item folders, quoted commas, escaped bars, BOM and inert JSX source', () => {

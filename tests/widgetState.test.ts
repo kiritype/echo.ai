@@ -1,7 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import type { Bot, Memory, Turn } from '../shared.ts'
-import { buildContext, extractionPrompt } from '../server/memory.ts'
+import type { Bot, Memory, Turn } from '../shared/types.ts'
+import { buildContext } from '../server/memory/memory.ts'
+import { extractionPrompt } from '../server/memory/extraction.ts'
 
 const story: Bot = {
   id: 'c8c74225-b97e-499f-b5f2-95dc9d87eff4',

@@ -1,16 +1,34 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import { once } from 'node:events'
+import { EventEmitter, once } from 'node:events'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { createServer, get, type Server } from 'node:http'
+import https from 'node:https'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
+import { Readable } from 'node:stream'
 import { json } from 'node:stream/consumers'
 import test, { type TestContext } from 'node:test'
 import sharp from 'sharp'
 import { createApp } from '../server/app.ts'
-import { seedIds, seeds } from '../server/seeds.ts'
-import type { Context, Library, Memory, MemoryContext, PromptSource, RelationEvent, Room } from '../shared.ts'
+import { tokens } from '../server/chat/transcript.ts'
+import { connectedSettings, consentScope, googleStudioUrl } from '../shared/models/modelRoutes.ts'
+import { characterLabels } from '../shared/characters/characterNames.ts'
+import { labEnabled, roomLabs } from '../labs/registry.ts'
+import { cacheModels, costUsd } from '../shared/models/modelCatalog.ts'
+import { seedIds, seeds } from '../server/storage/seeds.ts'
+import { summarizeReceipts, type TokenReceipt } from '../shared/chat/tokenReceipt.ts'
+import type {
+  Context,
+  Library,
+  Memory,
+  MemoryChanges,
+  MemoryContext,
+  ModelOption,
+  PromptSource,
+  RelationEvent,
+  Room,
+} from '../shared/types.ts'
 
 const uuidV4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
 
@@ -28,6 +46,7 @@ function assertBranchedMemory(branch: Memory, original: Memory) {
 
 type Call = {
   model: string
+  reasoning_effort?: string
   max_tokens: number
   temperature: number
   messages: { role: string; content: string }[]
@@ -135,7 +154,7 @@ test('an imported library sizes chat once for its largest mandatory prompt and r
   await write(JSON.stringify([seeds[1], large]))
   const saved = open()
   assert.equal(saved.settings.contextSize, 16384)
-  assert.equal(saved.settings.memorySize, 4096)
+  assert.equal(saved.settings.memorySize, 8192)
   assert.equal(open().settings.contextSize, 16384)
   open((db) => db.saveSettings({ ...db.settings, contextSize: 3072 }))
   assert.equal(open().settings.contextSize, 3072)
@@ -153,24 +172,33 @@ test('new chat budgets skip optional profiles, include mandatory ones and respec
   }
 })
 
-async function setup(t: TestContext, stories = seeds) {
+async function setup(t: TestContext, stories = seeds, options?: Parameters<typeof createApp>[1]) {
   const parent = resolve(tmpdir())
   const temp = await mkdtemp(join(parent, 'echo-api-'))
   await writeFile(join(temp, 'initial-library.json'), JSON.stringify(stories))
-  const { app, db } = createApp(temp)
+  const { app, db, resetApprovals } = createApp(temp, options)
+  t.after(resetApprovals)
   const server = createServer(app)
   const calls: Call[] = []
-  const replies: (string | null)[] = []
+  const routes: string[] = []
+  const replies: (string | null | (() => Promise<string>))[] = []
+  const reports: object[] = []
   const model = createServer(async (req, res) => {
-    if (req.url !== '/v1/chat/completions' || !replies.length) return res.writeHead(404).end()
+    if (!replies.length || (req.url !== '/v1/chat/completions' && req.url !== '/memory/v1/chat/completions'))
+      return res.writeHead(404).end()
+    routes.push(req.url)
     calls.push((await json(req)) as Call)
-    const text = replies.shift()
+    const reply = replies.shift()
+    const text = typeof reply === 'function' ? await reply() : reply
     const chunk = (content: string) =>
       'data: ' + JSON.stringify({ choices: [{ delta: { content } }] }) + '\n\n'
     res.setHeader('Content-Type', 'text/event-stream')
     if (text == null) return res.end(chunk('미완성')) // EOF without [DONE]
     res.write(chunk(text.slice(0, 1)))
-    res.end(chunk(text.slice(1)) + 'data: [DONE]\n\n')
+    res.write(chunk(text.slice(1)))
+    const usage = reports.shift()
+    if (usage) res.write('data: ' + JSON.stringify({ choices: [], usage }) + '\n\n')
+    res.end('data: [DONE]\n\n')
   })
   t.after(async () => {
     await Promise.all([server[Symbol.asyncDispose](), model[Symbol.asyncDispose]()])
@@ -215,8 +243,1423 @@ async function setup(t: TestContext, stories = seeds) {
       .split('\n')
       .map((line) => JSON.parse(line))
   }
-  return { base, api, request, initial, path, send, replies, calls }
+  return { base, api, request, initial, path, send, replies, calls, routes, reports, resetApprovals }
 }
+
+test('hybrid recall is room scoped, validates replies and cancels stale inference before sending', async (t) => {
+  const seen: { ask: string; docs: { turn: number; text: string }[] }[] = []
+  let score = async () => new Map([[1, 0.93]])
+  const { api, path, initial, send, replies, calls, request, resetApprovals } = await setup(t, seeds, {
+    embeddings: {
+      async score(ask, docs) {
+        seen.push({ ask, docs })
+        return score()
+      },
+      clear() {},
+    },
+  })
+  assert.equal(initial.prefs.searchMode, 'hybrid')
+  const prefs = { ...initial.prefs, historyTurns: 1, chunkTurns: 1, memoryInterval: 0 }
+  const save = (change: Partial<Room['prefs']>) =>
+    api(path + '/prefs', { title: initial.title, prefs: { ...prefs, ...change } })
+  await save({})
+  replies.push('시계탑 안에 있어.', '살짝 비가 와.', '강변에서 보자.')
+  for (const [i, text] of ['금빛 열쇠', '오늘 날씨', '소풍 계획'].entries()) {
+    await send(initial.count + i * 2, text)
+  }
+  const room = await api(path)
+  const content = '금빛 열쇠는 어디야?'
+  const preview = () => api<Context>(path + '/context', { content })
+  await api(path + '/context', { retry: true, content: '' })
+  assert.equal(seen.length, 0)
+  const found = await preview()
+  assert.equal(found.recallReport?.method, 'hybrid')
+  assert.match(found.system, /시계탑/)
+  assert.deepEqual(seen[0].docs.map((d) => d.turn), [1])
+  assert.equal(seen[0].ask, content)
+  score = async () => new Map([[1, 0.42]])
+  const rejected = await preview()
+  assert.equal(rejected.recallReport?.method, 'hybrid')
+  assert.doesNotMatch(rejected.system, /시계탑/)
+  score = async () => { throw new Error('PRIVATE WORKER ERROR') }
+  const fallback = await preview()
+  assert.equal(fallback.recallReport?.method, 'fallback')
+  assert.match(fallback.system, /시계탑/)
+  assert.doesNotMatch(JSON.stringify(fallback), /PRIVATE WORKER ERROR/)
+  for (const change of [{ searchMode: 'keyword' as const }, { historyTurns: 0 },
+    { recall: { ...prefs.recall!, enabled: false } }]) {
+    await save(change)
+    await preview()
+  }
+  assert.equal(seen.length, 3)
+  await save({})
+  for (const action of [async () => resetApprovals(), () => save({ sensitivity: 37 })]) {
+    let start!: () => void
+    let finish!: () => void
+    const started = new Promise<void>((resolve) => { start = resolve })
+    const wait = new Promise<void>((resolve) => { finish = resolve })
+    score = async () => {
+      start()
+      await wait
+      return new Map([[1, 0.99]])
+    }
+    const sending = request(path + '/send', { count: room.count, content, retry: false })
+    await started
+    await action()
+    finish()
+    assert.equal((await sending).status, 400)
+  }
+  assert.equal(calls.length, 3)
+})
+
+test('room input limits follow both the connection and model and leave previous receipts unchanged', async (t) => {
+  const { api, path, initial, request, send, replies, calls } = await setup(t)
+  const settings = connectedSettings((await api<Library>('library')).settings)
+  const route = { connectionId: settings.chat.connectionId!, model: settings.chat.model }
+  const other = { ...settings.connections[0], id: 'other-local', name: '두 번째 연결' }
+  const tokens = 8192
+  const globalLimit = 4096
+  const select = (chat = settings.chat) =>
+    api<Library>('settings', {
+      ...settings,
+      chat,
+      interval: 0,
+      contextSize: globalLimit,
+      connections: [...settings.connections, other],
+      modelCatalog: [{ ...route, info: { contextWindow: tokens + initial.prefs.maxTokens } }],
+    })
+  const prefs = (limit?: number) => ({
+    title: initial.title,
+    prefs: { ...initial.prefs, inputLimit: limit === undefined ? undefined : { ...route, tokens: limit } },
+  })
+  const preview = (room = path) => api<Context>(room + '/context', { content: '계속' })
+  await select()
+  assert.equal((await preview()).inputLimit, globalLimit)
+  await api(path + '/prefs', prefs(tokens))
+  assert.equal((await preview()).inputLimit, tokens)
+  const second = await api('bots/' + initial.botId + '/rooms', {})
+  assert.equal((await preview('rooms/' + second.id)).inputLimit, globalLimit)
+  assert.equal((await request(path + '/prefs', prefs(tokens + 1))).status, 400)
+  assert.equal((await preview()).inputLimit, tokens)
+
+  await select({ ...settings.chat, model: 'other-writer' })
+  assert.equal((await preview()).inputLimit, globalLimit)
+  await select({ ...settings.chat, connectionId: other.id })
+  assert.equal((await preview()).inputLimit, globalLimit)
+  await select()
+  const content = '가'.repeat(globalLimit + 1)
+  const before = await api<Context>(path + '/context', { content })
+  assert.equal(before.inputLimit, tokens)
+  assert.ok(before.estimatedTokens > globalLimit)
+  replies.push('답변')
+  assert.ok((await send(initial.count, content)).at(-1)?.done)
+  assert.deepEqual(calls[0].messages, [{ role: 'system', content: before.system }, ...before.messages])
+
+  await api(path + '/prefs', prefs())
+  assert.equal((await preview()).inputLimit, globalLimit)
+  assert.equal((await request(path + '/context', { content })).status, 400)
+  assert.equal((await api<TokenReceipt[]>(path + '/receipts'))[0].inputLimit, tokens)
+})
+
+test('a Gemini room writes its cache preference to chat and retry only, preserving memory defaults', async (t) => {
+  const { api, base, path, initial, request, send } = await setup(t)
+  const settings = connectedSettings((await api<Library>('library')).settings)
+  const provider = 'google' as const
+  const route = { connectionId: settings.chat.connectionId!, model: 'gemini-4-carbon', provider }
+  const connections = settings.connections.map((c) =>
+    c.id === route.connectionId ? { ...c, provider, apiKey: 'mock', baseUrl: googleStudioUrl } : c,
+  )
+  const chat = { ...settings.chat, ...route, baseUrl: googleStudioUrl, reasoningEffort: 'medium' as const }
+  const next = { ...settings, chat, memory: chat, connections, separate: false }
+  await api('settings', { ...next, externalConsent: consentScope(next) })
+  const preference = { ...route, mode: 'no-write' }
+  const prefs = (promptCache?: object) => ({
+    title: initial.title,
+    prefs: { ...initial.prefs, promptCache, reasoning: { ...route, level: 'high' } },
+  })
+  for (const change of [
+    { mode: 'prefix' },
+    { mode: 'invalid' },
+    { connectionId: 'other' },
+    { model: 'other' },
+  ]) {
+    assert.equal((await request(path + '/prefs', prefs({ ...preference, ...change }))).status, 400)
+  }
+  await api(path + '/prefs', prefs(preference))
+  assert.deepEqual((await api(path)).prefs.promptCache, preference)
+  const localFetch = globalThis.fetch
+  const received: [string, string | undefined][] = []
+  t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+    if (url.startsWith(base + '/api/')) return localFetch(url, init)
+    assert.ok(url.startsWith(googleStudioUrl + '/models/gemini-4-carbon:streamGenerateContent'))
+    const { generationConfig: config, cacheControl } = JSON.parse(String(init.body))
+    received.push([config.thinkingConfig.thinkingLevel, cacheControl?.mode])
+    const text =
+      config.responseSchema || config.responseJsonSchema
+        ? JSON.stringify({ summary: '테스트', facts: [], relations: [] })
+        : '다음 장면'
+    return Response.json({
+      candidates: [{ content: { parts: [{ text }] }, finishReason: 'STOP' }],
+      usageMetadata: {
+        promptTokenCount: 20000,
+        cachedContentTokenCount: 12000,
+        candidatesTokenCount: 2500,
+        thoughtsTokenCount: 500,
+      },
+    })
+  })
+  assert.ok((await send(initial.count, '계속')).at(-1)?.done)
+  assert.ok((await send(initial.count + 2, '', true)).at(-1)?.done)
+  await api(path + '/prefs', prefs())
+  assert.ok((await send(initial.count + 2, '다음')).at(-1)?.done)
+  assert.deepEqual(received, [
+    ['HIGH', 'OFF'],
+    ['MEDIUM', undefined],
+    ['HIGH', 'OFF'],
+    ['MEDIUM', undefined],
+    ['HIGH', undefined],
+    ['MEDIUM', undefined],
+  ])
+  const receipts = await api<TokenReceipt[]>(path + '/receipts')
+  assert.equal(receipts.length, 6)
+  assert.ok(receipts.every((r) => r.usage.cacheRead === 12000 && r.usage.input === 20000))
+})
+
+test('Gemini SearchChat keeps room sources out of memory, receipts and replacement answers', async (t) => {
+  const { api, base, path, initial, request, send } = await setup(t)
+  const prefs = (searchChat?: boolean) => ({
+    title: initial.title,
+    prefs: { ...initial.prefs, memoryInterval: 1, searchChat },
+  })
+  const preview = (room = path) => api<Context>(room + '/context', { content: '계속' })
+  assert.equal((await request(path + '/prefs', prefs(true))).status, 400) // unsupported local route
+  const settings = connectedSettings((await api<Library>('library')).settings)
+  const provider = 'google' as const
+  const chat = { ...settings.chat, provider, model: 'gemini-4-carbon', baseUrl: googleStudioUrl }
+  const connections = settings.connections.map((c) =>
+    c.id === chat.connectionId ? { ...c, provider, apiKey: 'mock', baseUrl: googleStudioUrl } : c,
+  )
+  const next = { ...settings, chat, memory: chat, connections, separate: false }
+  await api('settings', { ...next, externalConsent: consentScope(next) })
+  assert.equal((await preview()).route?.searchChat, undefined)
+  await api(path + '/prefs', prefs(true))
+  assert.equal((await api(path + '/prefs', prefs())).prefs.searchChat, true) // older client
+  const other = await api('bots/' + initial.botId + '/rooms', {})
+  assert.equal((await preview('rooms/' + other.id)).route?.searchChat, undefined)
+  const active = await preview()
+  assert.equal(active.route?.searchChat, true)
+  assert.match(active.system, /\[서치챗\].*Google 검색/)
+  assert.equal((await api<MemoryContext>(path + '/memory-context')).route?.searchChat, undefined)
+  await api('settings', { ...settings, externalConsent: consentScope(settings) })
+  const inactive = await preview()
+  assert.equal(inactive.route?.searchChat, undefined)
+  assert.doesNotMatch(inactive.system, /\[서치챗\]/)
+  await api('settings', { ...next, externalConsent: consentScope(next) })
+  assert.equal((await preview()).route?.searchChat, true)
+
+  const web = { title: 'source-title', uri: 'https://example.org/source-link' }
+  const suggestions = '<div>search-suggestion</div>'
+  const metadata = /private-query|source-title|source-link|search-suggestion/
+  const groundingMetadata = {
+    webSearchQueries: ['private-query-a', 'private-query-b', ' private-query-a ', ''],
+    groundingChunks: [{ web }],
+    searchEntryPoint: { renderedContent: suggestions },
+  }
+  const local = globalThis.fetch
+  const calls: string[] = []
+  let grounded = true
+  t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+    if (url.startsWith(base + '/api/')) return local(url, init)
+    assert.equal(url, googleStudioUrl + '/models/gemini-4-carbon:streamGenerateContent?alt=sse')
+    assert.doesNotMatch(String(init.body), metadata)
+    const { generationConfig, tools, systemInstruction } = JSON.parse(String(init.body))
+    const memory = !!generationConfig.responseJsonSchema
+    if (memory || !tools) {
+      assert.equal(tools, undefined)
+      assert.doesNotMatch(systemInstruction.parts[0].text, /\[서치챗\]/)
+    } else {
+      assert.deepEqual(tools, [{ google_search: {} }])
+      assert.match(systemInstruction.parts[0].text, /\[서치챗\]/)
+    }
+    calls.push(memory ? 'memory' : tools ? 'search' : 'chat')
+    const text = memory ? JSON.stringify({ summary: '기억', facts: [], relations: [] }) : '답변'
+    const attribution = tools && grounded ? { groundingMetadata } : {}
+    // The same grounding data can arrive in both a text and a terminal frame.
+    const frames = [
+      { candidates: [{ content: { parts: [{ text }] }, ...attribution }] },
+      {
+        candidates: [{ finishReason: 'STOP', ...attribution }],
+        usageMetadata: { promptTokenCount: 400, candidatesTokenCount: 40 },
+      },
+    ]
+    return new Response(frames.map((frame) => 'data: ' + JSON.stringify(frame) + '\n\n').join(''), {
+      headers: { 'Content-Type': 'text/event-stream' },
+    })
+  })
+
+  assert.ok((await send(initial.count, '계속')).at(-1)?.done)
+  const room = await api(path)
+  const answerId = room.messageIds!.at(-1)!
+  assert.deepEqual(room.searchAttributions, { [answerId]: { sources: [web], suggestions } })
+  assert.doesNotMatch(JSON.stringify(room.messages), metadata)
+  assert.doesNotMatch(JSON.stringify(await preview()), metadata)
+  assert.equal((await api('rooms/' + other.id)).searchAttributions, undefined)
+  grounded = false
+  assert.ok((await send(room.count, '', true)).at(-1)?.done)
+  assert.equal((await api(path)).searchAttributions, undefined)
+  grounded = true
+  assert.ok((await send(room.count, '', true)).at(-1)?.done)
+  assert.deepEqual((await api(path)).searchAttributions?.[answerId], { sources: [web], suggestions })
+  await api(path + '/prefs', prefs(false))
+  assert.equal((await preview()).route?.searchChat, undefined)
+  assert.ok((await send(room.count, '', true)).at(-1)?.done)
+  assert.equal((await api(path)).searchAttributions, undefined)
+  assert.deepEqual(calls, ['search', 'memory', 'search', 'memory', 'search', 'memory', 'chat', 'memory'])
+  const receipts = (await api<TokenReceipt[]>(path + '/receipts')).reverse()
+  assert.doesNotMatch(JSON.stringify(receipts), metadata)
+  const usage = { billing: 'query', unitUsd: 0.014, queries: 2 }
+  assert.deepEqual(
+    receipts.map((entry) => entry.searchChat),
+    [usage, undefined, { ...usage, queries: 0 }, undefined, usage, undefined, undefined, undefined],
+  )
+  await api(path + '/prefs', prefs(true))
+  assert.ok((await send(room.count, '', true)).at(-1)?.done)
+  assert.ok((await api(path)).searchAttributions?.[answerId])
+  const edited = await api(path + '/edit', { pos: room.count - 1, content: '수정본' })
+  assert.equal(edited.searchAttributions, undefined)
+  assert.ok((await send(room.count, '', true)).at(-1)?.done)
+  const latest = await api(path)
+  assert.ok(latest.searchAttributions?.[answerId])
+  await api(path + '/delete-pair', {
+    inputId: latest.messageIds!.at(-2)!,
+    answerId,
+    baseUpdated: latest.updated,
+  })
+  assert.equal((await api(path)).searchAttributions, undefined)
+})
+
+test('Gemini room Flex is independent for answers, retries and automatic or manual memory', async (t) => {
+  const { api, base, path, initial, request, send } = await setup(t)
+  const settings = connectedSettings((await api<Library>('library')).settings)
+  const chat = {
+    provider: 'google' as const,
+    connectionId: settings.chat.connectionId!,
+    model: 'gemini-4-carbon',
+  }
+  const memory = { ...chat, model: 'gemini-3.8-flash' }
+  const connections = settings.connections.map((c) =>
+    c.id === chat.connectionId
+      ? { ...c, provider: chat.provider, apiKey: 'mock', baseUrl: googleStudioUrl }
+      : c,
+  )
+  const next = {
+    ...settings,
+    connections,
+    separate: true,
+    chat: { ...settings.chat, ...chat, baseUrl: googleStudioUrl },
+    memory: { ...settings.memory, ...memory, baseUrl: googleStudioUrl },
+  }
+  const calls: string[] = []
+  let reportStandard = false
+  function packet(url: string, body: string, flex: boolean) {
+    const { generationConfig, service_tier } = JSON.parse(body)
+    assert.equal(service_tier, flex ? 'flex' : undefined)
+    const recording = generationConfig.responseJsonSchema || generationConfig.responseSchema
+    const model = recording ? memory.model : chat.model
+    assert.ok(url.startsWith(googleStudioUrl + '/models/' + model + ':streamGenerateContent'))
+    calls.push((recording ? 'memory' : 'chat') + '/' + (service_tier ?? 'standard'))
+    const text = recording ? JSON.stringify({ summary: '다음 장면', facts: [], relations: [] }) : '대답'
+    return {
+      candidates: [{ content: { parts: [{ text }] }, finishReason: 'STOP' }],
+      usageMetadata: {
+        serviceTier: flex && !reportStandard ? 'FLEX' : 'STANDARD',
+        promptTokenCount: 20000,
+        cachedContentTokenCount: 12000,
+        candidatesTokenCount: 2500,
+        thoughtsTokenCount: 500,
+      },
+    }
+  }
+  const localFetch = globalThis.fetch
+  t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+    if (url.startsWith(base + '/api/')) return localFetch(url, init)
+    return Response.json(packet(url, String(init.body), false))
+  })
+  t.mock.method(
+    https,
+    'request',
+    (url: string, options: https.RequestOptions, reply: (r: Readable) => void) => {
+      assert.equal(options.method, 'POST')
+      return Object.assign(new EventEmitter(), {
+        end(body: string) {
+          const stream = Readable.from([Buffer.from(JSON.stringify(packet(url, body, true)))])
+          reply(Object.assign(stream, { statusCode: 200, rawHeaders: ['Content-Type', 'application/json'] }))
+        },
+      })
+    },
+  )
+
+  const prefs = (flex?: object, memoryInterval = 1) => ({
+    title: initial.title,
+    prefs: { ...initial.prefs, flex, memoryInterval },
+  })
+  const preview = async (room = path) => (await api<Context>(room + '/context', { content: '계속' })).route
+  await api('settings', { ...next, externalConsent: consentScope(next) })
+  assert.equal((await preview())?.requestedTier, 'standard')
+  for (const invalid of [{ chat: memory }, { memory: chat }, { chat: { ...chat, connectionId: 'other' } }])
+    assert.equal((await request(path + '/prefs', prefs(invalid))).status, 400)
+  await api(path + '/prefs', prefs({ chat }))
+  assert.deepEqual((await api(path + '/prefs', prefs())).prefs.flex, { chat }) // older client
+  assert.equal((await preview())?.requestedTier, 'flex')
+  const other = await api('bots/' + initial.botId + '/rooms', {})
+  assert.equal((await preview('rooms/' + other.id))?.requestedTier, 'standard')
+  const changed = { ...next, chat: next.memory }
+  await api('settings', { ...changed, externalConsent: consentScope(changed) })
+  assert.equal((await preview())?.requestedTier, 'standard')
+  await api('settings', { ...next, externalConsent: consentScope(next) })
+  assert.ok((await send(initial.count, '계속')).at(-1)?.done)
+  await api(path + '/prefs', prefs({ memory }))
+  assert.ok((await send(initial.count + 2, '', true)).at(-1)?.done)
+  await api(path + '/prefs', prefs({ memory }, 0))
+  assert.ok((await send(initial.count + 2, '다음')).at(-1)?.done)
+  assert.equal((await api<MemoryContext>(path + '/memory-context')).route?.requestedTier, 'flex')
+  reportStandard = true // A reported tier overrides the requested tier for pricing.
+  await api(path + '/summarize', {})
+  assert.deepEqual(calls, [
+    'chat/flex',
+    'memory/standard',
+    'chat/standard',
+    'memory/flex',
+    'chat/standard',
+    'memory/flex',
+  ])
+  assert.equal((await api(path + '/prefs', prefs({}))).prefs.flex, undefined)
+  assert.equal((await api<MemoryContext>(path + '/memory-context')).route?.requestedTier, 'standard')
+  const receipts = (await api<TokenReceipt[]>(path + '/receipts')).reverse()
+  assert.deepEqual(
+    receipts.map((r) => (r.kind === 'retry' ? 'chat' : r.kind) + '/' + r.requestedTier),
+    calls,
+  )
+  const [answer, , retry, automatic, , manual] = receipts
+  assert.equal(retry.kind, 'retry')
+  assert.equal(answer.serviceTier, 'flex')
+  assert.equal(answer.rates?.input, 2)
+  assert.equal(answer.standardRates?.input, 4)
+  assert.equal(retry.rates?.input, 4)
+  assert.equal(automatic.serviceTier, 'flex')
+  assert.equal(manual.serviceTier, 'standard')
+  assert.equal(manual.standardRates, undefined)
+  assert.ok(automatic.rates?.input && manual.rates?.input)
+  assert.equal(automatic.rates.input * 2, manual.rates.input)
+})
+
+test('Google refresh discovers a new Flex model, protects its quote and blocks a withdrawn tier', async (t) => {
+  const { api, base, path, initial, request, send } = await setup(t)
+  const settings = connectedSettings((await api<Library>('library')).settings)
+  const connectionId = settings.chat.connectionId!
+  const model = 'gemini-future-text'
+  const route = { connectionId, provider: 'google' as const, model }
+  const chat = { ...settings.chat, ...route, baseUrl: googleStudioUrl }
+  const connections = settings.connections.map((c) =>
+    c.id === connectionId ? { ...c, provider: route.provider, apiKey: 'mock', baseUrl: googleStudioUrl } : c,
+  )
+  const next = { ...settings, connections, chat, memory: chat, separate: false }
+  const save = async (modelCatalog: Library['settings']['modelCatalog']) =>
+    (await api<Library>('settings', { ...next, externalConsent: consentScope(next), modelCatalog })).settings
+  const prefs = (flex: object) => ({
+    title: initial.title,
+    prefs: { ...initial.prefs, flex, memoryInterval: 0 },
+  })
+  const enabled = prefs({ chat: route })
+  const stored = await save([
+    {
+      connectionId,
+      model,
+      info: {
+        flex: {
+          provider: 'google',
+          supported: true,
+          checkedAt: '2026-12-19',
+          rates: { input: 0, output: 0 },
+        },
+      },
+    },
+  ])
+  assert.equal(stored.modelCatalog?.[0]?.info.flex, undefined)
+  assert.equal((await request(path + '/prefs', enabled)).status, 400)
+
+  let supported = true
+  const support = () =>
+    [
+      '## Supported models {#supported-models}',
+      '| Model | Flex inference |',
+      '| --- | :---: |',
+      '| [Other](/docs/models/gemini-anchor) | ✔️ |',
+      '| [Future](/docs/models/' + model + ') | ' + (supported ? '✔️' : '❌') + ' |',
+    ].join('\n')
+  const rates = { input: 1.3, output: 7, cacheRead: 0.2 }
+  const standard = { input: 2.5, output: 14, cacheRead: 0.2 }
+  const table = (tier: string, price: typeof rates) => `${tier}
+
+<table>
+<tr><th>Feature</th><th>Paid Tier, per 1M tokens in USD</th></tr>
+<tr><th>Input price</th><th>$${price.input}</th></tr>
+<tr><td>Output price</td><td>$${price.output}</td></tr>
+<tr><td>Context caching price</td><td>$${price.cacheRead}</td></tr>
+</table>`
+  const pricing = [
+    '## Other {#gemini-anchor}',
+    table('Flex', { input: 1, output: 2, cacheRead: 0.1 }),
+    '## Future {#' + model + '}',
+    table('Standard', standard),
+    table('Flex', rates),
+  ].join('\n')
+  const calls: string[] = []
+  const markdown: string[] = []
+  function packet(url: string, body: string, flex: boolean) {
+    assert.ok(url.startsWith(googleStudioUrl + '/models/' + model + ':streamGenerateContent'))
+    const tier = JSON.parse(body).service_tier
+    calls.push(tier ?? 'standard')
+    assert.equal(tier, flex ? 'flex' : undefined)
+    return {
+      candidates: [{ content: { parts: [{ text: '다음 장면' }] }, finishReason: 'STOP' }],
+      usageMetadata: {
+        serviceTier: flex ? 'FLEX' : 'STANDARD',
+        promptTokenCount: 10000,
+        cachedContentTokenCount: 4000,
+        candidatesTokenCount: 1000,
+      },
+    }
+  }
+  const localFetch = globalThis.fetch
+  t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+    const address = String(url)
+    if (address.startsWith(base + '/api/')) return localFetch(url, init)
+    const headers = new Headers(init.headers)
+    if (address.startsWith('https://aistudio.google.com/docs/')) {
+      assert.equal(init.method ?? 'GET', 'GET')
+      assert.equal(init.redirect, 'error')
+      assert.equal(init.credentials, 'omit')
+      assert.equal(headers.get('accept'), 'text/markdown')
+      assert.equal(headers.has('x-goog-api-key') || headers.has('authorization'), false)
+      markdown.push(address)
+      return new Response(address.endsWith('/pricing.md') ? pricing : support(), {
+        headers: { 'Content-Type': 'text/markdown; charset=utf-8' },
+      })
+    }
+    assert.equal(headers.get('x-goog-api-key'), 'mock')
+    if (init.method === 'POST') return Response.json(packet(address, String(init.body), false))
+    assert.equal(address, googleStudioUrl + '/models?pageSize=1000')
+    return Response.json({
+      models: [{ name: 'models/' + model, supportedGenerationMethods: ['generateContent'] }],
+    })
+  })
+  t.mock.method(
+    https,
+    'request',
+    (url: string, options: https.RequestOptions, reply: (r: Readable) => void) => {
+      assert.equal(options.method, 'POST')
+      return Object.assign(new EventEmitter(), {
+        end(body: string) {
+          const stream = Readable.from([Buffer.from(JSON.stringify(packet(url, body, true)))])
+          reply(Object.assign(stream, { statusCode: 200, rawHeaders: ['Content-Type', 'application/json'] }))
+        },
+      })
+    },
+  )
+
+  const refresh = async () => {
+    const catalog = await api<{ options: ModelOption[]; partial: boolean }>('models', {
+      slot: 'chat',
+      config: stored.chat,
+      inspect: true,
+    })
+    assert.equal(catalog.partial, false)
+    assert.equal(catalog.options[0]?.info?.flex?.supported, supported)
+    return cacheModels(next, { [connectionId]: catalog })
+  }
+  const verified = await refresh()
+  assert.deepEqual(verified[0].info.flex?.rates, rates)
+  assert.deepEqual(verified[0].info.flex?.standard, standard)
+  const saved = await save(verified)
+  assert.deepEqual(saved.modelCatalog?.[0].info.flex, verified[0].info.flex)
+  const forged = structuredClone(verified)
+  forged[0].info.flex!.rates = { input: 0, output: 0, cacheRead: 0 }
+  assert.deepEqual((await save(forged)).modelCatalog?.[0].info.flex?.rates, rates)
+  await api(path + '/prefs', enabled)
+  const preview = await api<Context>(path + '/context', { content: '계속' })
+  assert.equal(preview.route?.requestedTier, 'flex')
+  assert.equal(preview.estimatedInputCostUsd, (preview.estimatedTokens * rates.input) / 1e6)
+  assert.ok((await send(initial.count, '계속')).at(-1)?.done)
+  const [answer] = await api<TokenReceipt[]>(path + '/receipts')
+  assert.equal(answer.serviceTier, 'flex')
+  assert.deepEqual(answer.rates, rates)
+  assert.deepEqual(answer.standardRates, standard)
+
+  supported = false
+  await save(await refresh())
+  assert.equal((await save(verified)).modelCatalog?.[0].info.flex?.supported, false)
+  const blocked = await request(path + '/send', { count: initial.count + 2, content: '다음', retry: false })
+  assert.equal(blocked.status, 400)
+  assert.match((await blocked.json()).error, /Flex.*일반/)
+  assert.deepEqual(calls, ['flex'])
+  await api(path + '/prefs', prefs({}))
+  assert.equal((await request(path + '/prefs', enabled)).status, 400)
+  assert.ok((await send(initial.count + 2, '다음')).at(-1)?.done)
+  assert.deepEqual(calls, ['flex', 'standard'])
+  assert.deepEqual(
+    markdown.sort(),
+    ['flex-inference', 'flex-inference', 'pricing', 'pricing'].map(
+      (id) => 'https://aistudio.google.com/docs/' + id + '.md',
+    ),
+  )
+})
+
+test('a room overrides reasoning for answers and retries without changing shared memory or other rooms', async (t) => {
+  const { api, path, initial, request, send, replies, calls } = await setup(t)
+  const settings = connectedSettings((await api<Library>('library')).settings)
+  const provider = 'openai' as const
+  const route = { connectionId: settings.chat.connectionId!, model: 'gpt-5', provider }
+  const connections = settings.connections.map((c) =>
+    c.id === route.connectionId ? { ...c, provider, apiKey: 'mock' } : c,
+  )
+  await api('settings', {
+    ...settings,
+    chat: { ...settings.chat, ...route, reasoningEffort: 'high' },
+    memory: { ...settings.memory, ...route },
+    connections,
+    separate: false,
+  })
+  const reasoning = { ...route, level: 'low' }
+  const prefs = (choice?: object) => ({ title: initial.title, prefs: { ...initial.prefs, reasoning: choice } })
+  for (const change of [
+    { level: 'max' },
+    { provider: 'google' },
+    { model: 'gpt-5-mini' },
+    { connectionId: 'other' },
+  ]) {
+    assert.equal((await request(path + '/prefs', prefs({ ...reasoning, ...change }))).status, 400)
+  }
+  await api(path + '/prefs', prefs(reasoning))
+  assert.deepEqual((await api(path)).prefs.reasoning, reasoning)
+  const memory = '{"summary":"다음 장면","facts":[],"relations":[]}'
+  replies.push('첫 응답', memory, '새 응답', memory)
+  assert.ok((await send(initial.count, '계속')).at(-1)?.done)
+  assert.ok((await send(initial.count + 2, '', true)).at(-1)?.done)
+  assert.deepEqual(
+    calls.map((c) => c.reasoning_effort),
+    ['low', 'high', 'low', 'high'],
+  )
+  const second = await api('bots/' + initial.botId + '/rooms', {})
+  replies.push('두 번째 방', memory, '다시 기본값', memory)
+  assert.ok((await send(second.count, '계속', false, 'rooms/' + second.id)).at(-1)?.done)
+  await api(path + '/prefs', prefs())
+  assert.ok((await send(initial.count + 2, '다음')).at(-1)?.done)
+  assert.deepEqual(
+    calls.slice(4).map((c) => c.reasoning_effort),
+    ['high', 'high', 'high', 'high'],
+  )
+  assert.equal((await api<Library>('library')).settings.chat.reasoningEffort, 'high')
+})
+
+test('room receipts keep the sent input breakdown, provider counts and the separate memory call', async (t) => {
+  const { api, path, initial, send, replies, reports } = await setup(t)
+  const content = '주파수 테스트 123'
+  const before = await api<Context>(path + '/context', { content })
+  assert.ok(before.inputParts.lore > 0 && before.inputParts.room > 0)
+  replies.push('라디오를 켜 봐.', '{"summary":"신호","facts":[],"relations":[]}')
+  reports.push(
+    { prompt_tokens: 834, completion_tokens: 71, completion_tokens_details: { reasoning_tokens: 32 } },
+    { prompt_tokens: 511, completion_tokens: 55 },
+  )
+  assert.ok((await send(initial.count, content)).at(-1)?.done)
+  const receipts = await api<TokenReceipt[]>(path + '/receipts')
+  assert.equal(receipts.length, 2)
+  const [summary, answer] = receipts
+  assert.equal(answer.kind, 'chat')
+  assert.equal(answer.position, initial.count + 1)
+  assert.equal(answer.model, 'writer')
+  assert.deepEqual(answer.usage, { input: 834, output: 71, reasoning: 32, visible: 39 })
+  assert.deepEqual(answer.inputParts, before.inputParts)
+  assert.equal(answer.estimatedInput, before.estimatedTokens)
+  assert.deepEqual((await api(path)).lastAnswerTokens, { count: 39, estimated: false })
+  assert.equal(summary.kind, 'memory')
+  assert.equal(summary.model, 'small')
+  assert.deepEqual(summary.usage, { input: 511, output: 55 })
+  assert.doesNotMatch(JSON.stringify(receipts), /주파수|라디오|신호|127\.0\.0\.1/)
+})
+
+test('separate chat and recording routes preserve prices, limits and per-answer lore across a guided retry', async (t) => {
+  const rule = {
+    id: 'station',
+    title: '대합실',
+    enabled: true,
+    always: false,
+    keywords: ['비공개검색어'],
+    content: '비공개로어본문',
+  }
+  const tooLong = { ...rule, id: 'long', title: '운행표', content: '비공개제외본문'.repeat(20) }
+  const story = { ...seeds[0], greeting: '', lore: [rule, tooLong] }
+  const { api, path, initial, request, send, calls, routes, replies, reports } = await setup(t, [story])
+  const settings = connectedSettings((await api<Library>('library')).settings)
+  const writer = { connectionId: settings.chat.connectionId!, model: 'writer' }
+  const recorder = { connectionId: 'recording', model: 'small' }
+  const endpoint = {
+    id: recorder.connectionId,
+    name: '기억용 서버',
+    provider: 'strata' as const,
+    apiKey: '',
+    baseUrl: settings.chat.baseUrl.replace(/\/v1$/, '/memory/v1'),
+  }
+  const chatRates = { input: 2, output: 6, request: 0.002 }
+  const memoryRates = { input: 0.25, output: 1 }
+  const config = {
+    ...settings,
+    separate: true,
+    interval: 1,
+    contextSize: 6000,
+    memorySize: 4096,
+    connections: [...settings.connections, endpoint],
+    memory: {
+      ...settings.memory,
+      ...recorder,
+      provider: endpoint.provider,
+      baseUrl: endpoint.baseUrl,
+      maxTokens: 768,
+    },
+    modelCatalog: [
+      { ...writer, info: { contextWindow: 12000, rates: chatRates, checkedAt: '2026-11-02' } },
+      { ...recorder, info: { maxInput: 4096, maxOutput: 768, rates: memoryRates, checkedAt: '2026-12-01' } },
+    ],
+  }
+  await api('settings', config)
+  await api(path + '/prefs', {
+    title: initial.title,
+    prefs: { ...initial.prefs, inputLimit: { ...writer, tokens: 7168 }, maxTokens: 1536, loreBudget: 30 },
+  })
+  const chatRoute = { ...writer, role: 'chat', provider: 'lmstudio', maxTokens: 1536, local: true }
+  const memoryRoute = { ...recorder, role: 'memory', provider: 'strata', maxTokens: 768, local: true }
+  const content = '비공개검색어 비공개대사'
+  const before = await api<Context>(path + '/context', { content })
+  assert.deepEqual(before.route, chatRoute)
+  assert.equal(before.inputLimit, 7168)
+  assert.equal(before.estimatedInputCostUsd, (before.estimatedTokens * 2) / 1e6)
+  assert.equal(before.estimatedCostUsd, (before.estimatedTokens * 2 + 1536 * 6) / 1e6 + 0.002)
+  assert.deepEqual(before.activatedLore, ['station'])
+  assert.match(before.system, /비공개로어본문/)
+  assert.doesNotMatch(before.system, /비공개제외본문/)
+  replies.push('비공개첫응답', '{"summary":"비공개자동요약"}', '비공개새응답', '{"summary":"비공개수동요약"}')
+  reports.push(
+    { prompt_tokens: 1000, completion_tokens: 100, completion_tokens_details: { reasoning_tokens: 10 } },
+    { prompt_tokens: 400, completion_tokens: 30 },
+    { prompt_tokens: 1100, completion_tokens: 200, completion_tokens_details: { reasoning_tokens: 15 } },
+    { prompt_tokens: 480, completion_tokens: 40 },
+  )
+  assert.ok((await send(initial.count, content)).at(-1)?.done)
+  const room = await api(path)
+  assert.equal(room.memory.summary, '비공개자동요약')
+  const first = await api<TokenReceipt[]>(path + '/receipts')
+  const [automatic, answer] = first
+  assert.deepEqual(calls[0].messages, [{ role: 'system', content: before.system }, ...before.messages])
+  assert.equal(answer.messageId, room.messageIds!.at(-1))
+  assert.equal(answer.estimatedInput, before.estimatedTokens)
+  assert.deepEqual(answer.loreReport, before.loreReport)
+  assert.deepEqual(
+    answer.loreReport!.included.map((i) => [i.title, i.trigger]),
+    [['대합실', 'input']],
+  )
+  assert.deepEqual(
+    answer.loreReport!.excluded.map((i) => [i.title, i.reason]),
+    [['운행표', 'loreBudget']],
+  )
+  assert.deepEqual(room.lastAnswerLore, { count: 1, linked: 0, excluded: 1 })
+  assert.deepEqual(room.lastAnswerTokens, { count: 90, estimated: false })
+
+  // The retry sees today's settings and lore, while the old answer's receipt stays frozen.
+  const revisedRates = { input: 3, output: 8 }
+  await api('settings', {
+    ...config,
+    interval: 0,
+    modelCatalog: [
+      { ...writer, info: { rates: revisedRates, checkedAt: '2026-12-09' } },
+      config.modelCatalog[1],
+    ],
+  })
+  await api('bots', { ...story, lore: [{ ...rule, title: '승강장', content: '비공개수정본문' }] })
+  const retry = {
+    retry: true,
+    content: '',
+    retryGuidance: '비공개지침',
+    retryMessageId: answer.messageId,
+    count: room.count,
+    baseUpdated: room.updated,
+  }
+  const again = await api<Context>(path + '/context', retry)
+  assert.deepEqual(again.route, chatRoute)
+  assert.equal(again.estimatedCostUsd, (again.estimatedTokens * 3 + 1536 * 8) / 1e6)
+  const response = await request(path + '/send', retry)
+  assert.match(await response.text(), /"done":true/)
+  assert.equal(calls.length, 3)
+  assert.deepEqual(calls[2].messages, [{ role: 'system', content: again.system }, ...again.messages])
+
+  const recording = await api<MemoryContext>(path + '/memory-context')
+  assert.deepEqual(recording.route, memoryRoute)
+  assert.equal(recording.inputLimit, 4096)
+  assert.equal(recording.consumed, 2)
+  assert.ok(!('loreReport' in recording))
+  const saved = await api(path + '/summarize', {})
+  assert.equal(saved.memory.summary, '비공개수동요약')
+  assert.deepEqual(saved.lastAnswerLore, { count: 1, linked: 0, excluded: 0 })
+  assert.deepEqual(saved.lastAnswerTokens, { count: 185, estimated: false })
+  assert.deepEqual(calls[3].messages, [{ role: 'system', content: recording.system }, ...recording.messages])
+  const entries = await api<TokenReceipt[]>(path + '/receipts')
+  const [manual, replacement] = entries
+  assert.deepEqual(entries.slice(2), first)
+  assert.deepEqual(
+    entries.map((e) => e.kind),
+    ['memory', 'retry', 'memory', 'chat'],
+  )
+  assert.equal(replacement.messageId, answer.messageId)
+  assert.deepEqual(replacement.loreReport, again.loreReport)
+  assert.equal(replacement.loreReport!.included[0].title, '승강장')
+  assert.equal(recording.estimatedTokens, manual.estimatedInput)
+  assert.equal(recording.estimatedInputCostUsd, (manual.estimatedInput * 0.25) / 1e6)
+  assert.equal(recording.estimatedCostUsd, (manual.estimatedInput * 0.25 + 768) / 1e6)
+  assert.deepEqual(answer.rates, chatRates)
+  assert.deepEqual(replacement.rates, revisedRates)
+  assert.equal(answer.pricedAt, '2026-11-02')
+  assert.equal(replacement.pricedAt, '2026-12-09')
+  for (const [i, e] of [answer, automatic, replacement, manual].entries()) {
+    const memory = i % 2 === 1
+    const route = memory ? memoryRoute : chatRoute
+    assert.equal(routes[i], memory ? '/memory/v1/chat/completions' : '/v1/chat/completions')
+    assert.equal(calls[i].model, route.model)
+    assert.equal(calls[i].max_tokens, route.maxTokens)
+    assert.equal(e.model, route.model)
+    assert.equal(e.provider, route.provider)
+    assert.equal(e.connectionId, route.connectionId)
+    assert.equal(e.maxTokens, route.maxTokens)
+    assert.equal(e.inputLimit, memory ? 4096 : 7168)
+    if (memory) {
+      assert.deepEqual(e.rates, memoryRates)
+      assert.equal(e.pricedAt, '2026-12-01')
+      assert.equal(e.messageId, undefined)
+      assert.equal(e.inputParts, undefined)
+      assert.equal(e.loreReport, undefined)
+      assert.equal(e.turnNumber, undefined)
+      assert.doesNotMatch(JSON.stringify(calls[i]), /비공개(지침|로어본문|제외본문|수정본문)/)
+    }
+  }
+  assert.doesNotMatch(JSON.stringify(calls[3]), /비공개(첫응답|자동요약)/)
+  assert.doesNotMatch(JSON.stringify(entries), /비공개|127\.0\.0\.1|baseUrl|apiKey/)
+  const totals = summarizeReceipts(entries)
+  assert.equal(totals.input.value, 2980)
+  assert.equal(totals.output.value, 370)
+  assert.equal(totals.parts.lore, before.inputParts.lore + again.inputParts.lore)
+  assert.deepEqual(
+    entries.map((e) => costUsd(e.rates, e.usage)),
+    [160 / 1e6, 4900 / 1e6, 130 / 1e6, 2600 / 1e6 + 0.002],
+  )
+})
+
+test('same-name models use their own connection and role budgets, including a switch to shared recording', async (t) => {
+  const { api, path, initial, calls } = await setup(t)
+  const settings = connectedSettings((await api<Library>('library')).settings)
+  const { chat } = settings
+  const second = { ...settings.connections[0], id: 'second-local', name: '다른 연결' }
+  const common = {
+    ...settings,
+    connections: [...settings.connections, second],
+    memory: { ...chat, connectionId: second.id, maxTokens: 512 },
+    modelCatalog: [
+      { connectionId: chat.connectionId, model: chat.model, info: { rates: { input: 3, output: 4 } } },
+      { connectionId: second.id, model: chat.model, info: { rates: { input: 1, output: 2 } } },
+    ],
+  }
+  await api('settings', common)
+  await api(path + '/prefs', { title: initial.title, prefs: { ...initial.prefs, maxTokens: 2048 } })
+  const preview = await api<Context>(path + '/context', { content: '계속' })
+  const separate = await api<MemoryContext>(path + '/memory-context')
+  assert.equal(preview.route?.connectionId, chat.connectionId)
+  assert.equal(preview.route?.maxTokens, 2048)
+  assert.equal(separate.route?.model, chat.model)
+  assert.equal(separate.route?.connectionId, second.id)
+  assert.equal(separate.route?.maxTokens, 512)
+  await api('settings', { ...common, separate: false })
+  const shared = await api<MemoryContext>(path + '/memory-context')
+  assert.deepEqual(shared.route, { ...preview.route, role: 'memory', maxTokens: chat.maxTokens })
+  assert.equal(shared.inputLimit, settings.memorySize)
+  assert.ok(Math.abs(shared.estimatedInputCostUsd! - separate.estimatedInputCostUsd! * 3) < 1e-12)
+  assert.equal(calls.length, 0)
+})
+
+test('empty replies with charged reasoning are recorded without adding a turn', async (t) => {
+  const { api, path, initial, send, replies, reports } = await setup(t)
+  replies.push('')
+  reports.push({
+    prompt_tokens: 237,
+    completion_tokens: 99,
+    completion_tokens_details: { reasoning_tokens: 99 },
+  })
+  assert.ok((await send(initial.count, '안녕')).at(-1)?.error)
+  assert.equal((await api(path)).count, initial.count)
+  const entries = await api<TokenReceipt[]>(path + '/receipts')
+  assert.equal(entries.length, 1)
+  assert.equal(entries[0].failed, true)
+  assert.deepEqual(entries[0].usage, { input: 237, output: 99, reasoning: 99, visible: 0 })
+})
+
+test('a retry keeps the original cost, marks estimates, and does not charge a new branch', async (t) => {
+  const { api, path, initial, send, replies, reports } = await setup(t)
+  const { settings } = await api<Library>('library')
+  await api('settings', { ...settings, interval: 0 })
+  replies.push('abc', '가나다')
+  reports.push({
+    prompt_tokens: 300,
+    completion_tokens: 2,
+    completion_tokens_details: { reasoning_tokens: 0 },
+  })
+  await send(initial.count, '처음')
+  await send(initial.count + 2, '', true)
+  const entries = await api<TokenReceipt[]>(path + '/receipts')
+  assert.deepEqual(
+    entries.map((e) => e.kind),
+    ['retry', 'chat'],
+  )
+  assert.deepEqual(entries[0].usage, {})
+  assert.equal(entries[0].estimatedVisible, 3)
+  assert.deepEqual((await api(path)).lastAnswerTokens, { count: 3, estimated: true })
+  const total = summarizeReceipts(entries)
+  assert.deepEqual(total.visible, { value: 5, estimated: 1, missing: 0 })
+  assert.deepEqual(total.reasoning, { value: 0, estimated: 0, missing: 1 })
+  assert.deepEqual(total.output, { value: 2, estimated: 0, missing: 1 })
+  assert.equal(total.input.value, 300 + entries[0].estimatedInput)
+  assert.equal(total.parts.lore, entries[0].inputParts!.lore + entries[1].inputParts!.lore)
+  const branch = await api(path + '/branch', { count: initial.count + 2 })
+  assert.deepEqual(await api('rooms/' + branch.id + '/receipts'), [])
+  await api(path + '/edit', { pos: initial.count + 1, content: '수정한 본문' })
+  assert.deepEqual(await api(path + '/receipts'), entries)
+  await api(path + '/delete', {})
+  assert.deepEqual(await api(path + '/receipts'), [])
+})
+
+test('guided retry preview rewinds the answer and summary and the instruction is used only once', async (t) => {
+  const { api, initial, path, request, send, replies, calls } = await setup(t)
+  replies.push('교체될 답변', '{"summary":"교체될 요약"}', '새 답변', '{"summary":"새 요약"}')
+  await send(initial.count, '원래 입력')
+  const saved = await api(path)
+  const retry = {
+    retry: true,
+    content: '보내지 않을 임시 글',
+    retryGuidance: '비밀지침표식',
+    retryMessageId: saved.messageIds?.at(-1),
+    count: saved.count,
+    baseUpdated: saved.updated,
+  }
+  for (const route of ['/context', '/send']) {
+    for (const invalid of [
+      { retry: false, retryMessageId: undefined },
+      { retryGuidance: '가'.repeat(1001) },
+      { retryMessageId: randomUUID() },
+      { baseUpdated: saved.updated - 1 },
+    ]) {
+      assert.equal((await request(path + route, { ...retry, ...invalid })).status, 400)
+    }
+  }
+  const preview = await api<Context>(path + '/context', retry)
+  assert.equal(preview.turnNumber, 1)
+  assert.equal(preview.historyAvailable, 0)
+  assert.match(preview.system, /비밀지침표식/)
+  assert.doesNotMatch(JSON.stringify(preview), /교체될|임시 글/)
+  assert.deepEqual(preview.messages, [{ role: 'user', content: '원래 입력' }])
+  assert.deepEqual(await api(path), saved)
+  assert.equal(calls.length, 2)
+  const response = await request(path + '/send', retry)
+  assert.match(await response.text(), /"done":true/)
+  assert.deepEqual(calls[2].messages, [{ role: 'system', content: preview.system }, ...preview.messages])
+  const updated = await api(path)
+  assert.equal(updated.count, saved.count)
+  assert.equal(updated.last, '새 답변')
+  assert.equal(updated.memory.summary, '새 요약')
+  const receipts = await api<TokenReceipt[]>(path + '/receipts')
+  const receipt = receipts.find((r) => r.kind === 'retry')
+  assert.deepEqual(receipt?.inputParts, preview.inputParts)
+  assert.equal(receipt?.turnNumber, preview.turnNumber)
+  assert.equal(receipt?.historyAvailable, preview.historyAvailable)
+  assert.equal(receipt?.historyIncluded, preview.historyIncluded)
+  const again = await api<Context>(path + '/context', { retry: true, content: '' })
+  const next = await api<Context>(path + '/context', { content: '계속' })
+  assert.equal(again.turnNumber, 1)
+  assert.equal(next.turnNumber, 2)
+  assert.doesNotMatch(JSON.stringify([updated, receipts, calls[3], again, next]), /비밀지침표식/)
+})
+
+test('batched memory stores a chunk per pair, remaps fact links on branches and invalidates stale summaries', async (t) => {
+  const { api, path, initial, send, replies } = await setup(t)
+  assert.equal(initial.prefs.chunkTurns, 20)
+  assert.equal(initial.prefs.sensitivity, 50)
+  const prefs = { ...initial.prefs, historyTurns: 1, chunkTurns: 1, memoryInterval: 2 }
+  await api(path + '/prefs', { title: initial.title, prefs })
+  const first = {
+    turn: 1,
+    summary: '열쇠를 숨겼다',
+    keywords: ['열쇠'],
+    characters: [],
+    facts: [{ subject: '열쇠', attribute: '위치', content: '금고', keywords: ['열쇠'], previous: 0 }],
+    relations: [],
+  }
+  const second = { ...first, turn: 2, summary: '산책을 마쳤다', facts: [], keywords: ['산책'] }
+  replies.push('비밀장소', '집에 돌아왔다', JSON.stringify({ chunks: [first, second] }))
+  const count = initial.count
+  await send(count, '열쇠 보관')
+  const pending = await api(path)
+  assert.equal(pending.chunks?.[0].source, 'local')
+  assert.match(pending.chunks![0].summary, /비밀장소/)
+  await send(count + 2, '산책')
+  const room = await api(path)
+  assert.deepEqual(
+    room.chunks?.map((c) => [c.turn, c.source, c.summary]),
+    [
+      [1, 'model', first.summary],
+      [2, 'model', second.summary],
+    ],
+  )
+  assert.equal(room.memory.summary, '')
+  assert.deepEqual(room.chunks![0].factIds, [room.memory.facts[0].id])
+  const receipts = await api<TokenReceipt[]>(path + '/receipts')
+  assert.equal(receipts[0].memoryUpdate?.chunkCount, 2)
+  assert.doesNotMatch(JSON.stringify(receipts), /열쇠|산책|금고/)
+  const next = await api<Context>(path + '/context', { content: '계속' })
+  assert.deepEqual(
+    next.recallReport?.included.map((m) => [m.turn, m.source]),
+    [[1, 'chunk']],
+  )
+  assert.match(next.system, /열쇠를 숨겼다/)
+  assert.doesNotMatch(next.system, /비밀장소|산책을 마쳤다/)
+  const branch = await api(path + '/branch', { count: room.count })
+  assert.notEqual(branch.memory.facts[0].id, room.memory.facts[0].id)
+  assert.deepEqual(branch.chunks![0].factIds, [branch.memory.facts[0].id])
+  replies.push(null)
+  assert.ok((await send(room.count, '', true)).at(-1)?.error)
+  assert.deepEqual((await api(path)).chunks, room.chunks)
+  const replacement = { ...second, summary: '공원으로 갔다' }
+  replies.push('공원 도착', JSON.stringify({ chunks: [first, replacement] }))
+  await send(room.count, '', true)
+  const retried = await api(path)
+  assert.equal(retried.chunks![1].summary, replacement.summary)
+  const deleted = await api(path + '/delete-pair', {
+    inputId: retried.messageIds!.at(-2),
+    answerId: retried.messageIds!.at(-1),
+    baseUpdated: retried.updated,
+  })
+  assert.equal(deleted.chunks?.length, 1)
+  const edited = await api(path + '/edit', { pos: count + 1, content: '다른장소' })
+  assert.equal(edited.chunks?.[0].source, 'local')
+  assert.match(edited.chunks![0].summary, /다른장소/)
+  assert.deepEqual((await api('rooms/' + branch.id)).chunks, branch.chunks)
+})
+
+test('recall keeps ten full pairs, searches older turns and only sends those chunks to the writer', async (t) => {
+  const { api, path, initial, send, replies, calls } = await setup(t)
+  assert.equal(initial.prefs.historyTurns, 10)
+  await api(path + '/prefs', {
+    title: initial.title,
+    prefs: { ...initial.prefs, chunkTurns: 0, sensitivity: 100, searchMode: 'keyword' },
+  })
+  const pairs = [
+    ['기상관측소 도착', '칠보단추 발견'],
+    ['회중시계 수리', '자개함에 보관'],
+    ...Array.from({ length: 9 }, (_, i) => ['산책 ' + i, '바람이 잔잔하다 ' + i]),
+    ['언덕에 올랐다', '멀리 기상관측소 건물이 보인다'],
+  ]
+  for (const [i, [input, answer]] of pairs.entries()) {
+    replies.push(answer, JSON.stringify({
+      chunks: [{ turn: 1, summary: input + ' ' + answer, keywords: [], characters: [], facts: [], relations: [] }],
+    }))
+    assert.ok((await send(initial.count + 2 * i, input)).at(-1)?.done)
+  }
+  const room = await api(path)
+  const content = '회중시계 어디 있어?'
+  const preview = await api<Context>(path + '/context', { content })
+  assert.equal(preview.turnNumber, 13)
+  assert.equal(preview.historyAvailable, 12)
+  assert.equal(preview.historyIncluded, 10)
+  assert.deepEqual(preview.messages, [...room.messages.slice(-20), { role: 'user', content }])
+  const report = preview.recallReport
+  assert.ok(report?.enabled)
+  assert.equal(report.matches, 2)
+  assert.ok(preview.inputParts.recall > 0)
+  assert.deepEqual(Object.fromEntries(report.included.map((m) => [m.turn, m.source])), {
+    1: 'recent',
+    2: 'input',
+  })
+  assert.deepEqual(preview.recallTerms?.flatMap((item) => item.keywords).sort(), ['기상관측소', '회중시계'])
+  for (const text of pairs.slice(0, 2).flat()) assert.ok(preview.system.includes(text), text)
+
+  replies.push('잘 찾아보자', '{"summary":"탐색 중"}')
+  await send(room.count, content)
+  assert.deepEqual(calls.at(-2)!.messages, [{ role: 'system', content: preview.system }, ...preview.messages])
+  const memory = calls.at(-1)!
+  assert.equal(memory.model, 'small')
+  assert.doesNotMatch(JSON.stringify(memory), /칠보단추|자개함/)
+  assert.deepEqual(JSON.parse(memory.messages[1].content).turns, [
+    { role: 'user', content },
+    { role: 'assistant', content: '잘 찾아보자' },
+  ])
+  const [update, answer] = await api<TokenReceipt[]>(path + '/receipts')
+  assert.deepEqual(answer.recallReport, report)
+  assert.equal(answer.inputParts?.recall, preview.inputParts.recall)
+  assert.equal(update.recallReport, undefined)
+  assert.doesNotMatch(JSON.stringify([update, answer]), /recallTerms|기상관측소|회중시계|칠보단추|자개함/)
+  await api(path + '/prefs', {
+    title: room.title,
+    prefs: { ...room.prefs, recall: { enabled: false, limit: 5, budget: 4096 } },
+  })
+  const disabled = await api<Context>(path + '/context', { content })
+  assert.equal(disabled.inputParts.recall, 0)
+  assert.doesNotMatch(disabled.system, /칠보단추|자개함/)
+})
+
+test('manual recall validates scope, overrides exclusion once, and respects limits before calling a model', async (t) => {
+  const { api, request, path, initial, send, replies, calls } = await setup(t)
+  const count = initial.count
+  const prefs = {
+    ...initial.prefs,
+    historyTurns: 1,
+    chunkTurns: 0,
+    memoryInterval: 0,
+    recall: { enabled: true, limit: 1, budget: 512 },
+  }
+  await api(path + '/prefs', { title: initial.title, prefs })
+  replies.push('첫번째보석', '두번째보석', '세번째보석')
+  await send(count, '등대지기 방문')
+  await send(count + 2, '해시계 기록')
+  await send(count + 4, '바다 산책')
+  const room = await api(path)
+  const [input, first, , second, , last] = room.messageIds!.slice(count)
+  const rule = path + '/turn-recall'
+  const firstPair = room.messages.slice(count, count + 2)
+  const originalTokens = firstPair.reduce((sum, message) => sum + tokens(message.content) + 6, 0)
+  const both = { count: room.count, content: '계속', baseUpdated: room.updated, onceIds: [first, second] }
+  const overLimit = await request(path + '/send', { ...both, retry: false, allowNoHistory: true })
+  assert.equal(overLimit.status, 400)
+  assert.match((await overLimit.json()).error, /이번 응답에 선택한 턴/)
+  const pin = { answerId: first, mode: 'pin', baseUpdated: room.updated }
+  const pinned = await api(rule, pin)
+  assert.deepEqual(pinned.turnRecall, { [first]: 'pin' })
+  assert.deepEqual(pinned.messages, room.messages)
+  assert.deepEqual(pinned.memory, room.memory)
+  assert.ok(!(await request(rule, pin)).ok)
+  const excluded = await api(rule, { answerId: second, mode: 'exclude', baseUpdated: pinned.updated })
+  const baseUpdated = excluded.updated
+  const persistent = await api<Context>(path + '/context', { content: '해시계' })
+  assert.deepEqual(persistent.messages.slice(0, 2), firstPair)
+  assert.doesNotMatch(persistent.system, /첫번째보석|두번째보석/)
+  assert.equal(persistent.recallReport?.excludedCount, 1)
+  assert.deepEqual(persistent.recallReport?.selected, [
+    { turn: 1, mode: 'pin', outcome: 'included', originalTokens },
+  ])
+  const branch = await api(path + '/branch', { count: count + 2 })
+  const other = branch.messageIds!.at(-1)!
+  assert.notEqual(first, other)
+  assert.deepEqual(branch.turnRecall, { [other]: 'pin' })
+  for (const answerId of [input, other, room.messageIds![0]]) {
+    assert.ok(!(await request(rule, { ...pin, baseUpdated, answerId })).ok)
+  }
+  const body = { count: excluded.count, content: '계속', retry: false, baseUpdated, onceIds: [second] }
+  for (const invalid of [
+    { onceIds: [first, first] },
+    { onceIds: [input] },
+    { onceIds: [other] },
+    { baseUpdated: room.updated },
+    { baseUpdated: undefined },
+    { retry: true, onceIds: [last] },
+  ])
+    assert.ok(!(await request(path + '/send', { ...body, ...invalid })).ok)
+  assert.equal(calls.length, 3)
+  const preview = await api<Context>(path + '/context', body)
+  assert.equal(preview.recallReport?.included[0].source, 'once')
+  assert.deepEqual(preview.recallReport?.selected, [
+    { turn: 2, mode: 'once', outcome: 'included' },
+    { turn: 1, mode: 'pin', outcome: 'included', originalTokens },
+  ])
+  assert.deepEqual(preview.messages, [
+    ...firstPair,
+    ...room.messages.slice(-2),
+    { role: 'user', content: '계속' },
+  ])
+  assert.doesNotMatch(preview.system, /첫번째보석/)
+  assert.match(preview.system, /두번째보석/)
+  assert.deepEqual((await api(path)).turnRecall, excluded.turnRecall)
+  replies.push('완료')
+  // If a stale one-off selection also names the pin, that pair still goes once, in full.
+  const response = await request(path + '/send', { ...body, onceIds: [first, second] })
+  assert.equal(response.status, 200)
+  assert.ok(JSON.parse((await response.text()).trim().split('\n').at(-1)!).done)
+  assert.deepEqual(calls.at(-1)!.messages, [{ role: 'system', content: preview.system }, ...preview.messages])
+  const [receipt] = await api<TokenReceipt[]>(path + '/receipts')
+  assert.deepEqual(receipt.recallReport, preview.recallReport)
+  assert.doesNotMatch(JSON.stringify(receipt), /등대지기 방문|첫번째보석|해시계|두번째보석|onceIds/)
+  assert.ok(!JSON.stringify(receipt).includes(first))
+  assert.ok(!JSON.stringify(receipt).includes(second))
+  const next = await api<Context>(path + '/context', { content: '해시계' })
+  assert.deepEqual(next.messages.slice(0, 2), firstPair)
+  assert.doesNotMatch(next.system, /첫번째보석|두번째보석/)
+  const current = await api(path)
+  const cleared = await api(rule, { ...pin, mode: 'auto', baseUpdated: current.updated })
+  assert.deepEqual(cleared.turnRecall, { [second]: 'exclude' })
+  const unpinned = await api<Context>(path + '/context', { content: '계속' })
+  assert.deepEqual(unpinned.messages, [...cleared.messages.slice(-2), { role: 'user', content: '계속' }])
+  assert.deepEqual((await api('rooms/' + branch.id)).turnRecall, branch.turnRecall)
+})
+
+test('an oversized pin blocks generation before any model call, even when skipping history is allowed', async (t) => {
+  const { api, request, path, initial, send, replies, calls } = await setup(t)
+  const { settings } = await api<Library>('library')
+  await api('settings', { ...settings, platformPrompt: '', interval: 0 })
+  await api(path + '/prefs', {
+    title: initial.title,
+    prefs: { ...initial.prefs, historyTurns: 1, chunkTurns: 1, searchMode: 'keyword' },
+  })
+  const long = '가'.repeat(1200) + ' 생략되면 안 되는 단서 ' + '나'.repeat(1200)
+  replies.push(long, '최근 답변', '원문 확인')
+  await send(initial.count, '긴 이야기')
+  await send(initial.count + 2, '다음 장면')
+  const room = await api(path)
+  const pinned = await api(path + '/turn-recall', {
+    answerId: room.messageIds![initial.count + 1],
+    mode: 'pin',
+    baseUpdated: room.updated,
+  })
+  await api('settings', { ...settings, platformPrompt: '', interval: 0, contextSize: 2048 })
+  const draft = { retry: false, count: pinned.count, content: '이어서', baseUpdated: pinned.updated }
+  const preview = await api<Context>(path + '/context', draft)
+  assert.ok(preview.pinShortfall! > 0)
+  assert.equal(preview.recallReport?.selected?.[0].outcome, 'budget')
+  assert.doesNotMatch(preview.system + JSON.stringify(preview.messages), /긴 이야기|가가가|나나나|단서/)
+  for (const allowNoHistory of [false, true]) {
+    const blocked = await request(path + '/send', { ...draft, background: true, allowNoHistory })
+    assert.equal(blocked.status, 409)
+    const problem = await blocked.json()
+    assert.match(problem.error, /고정/)
+    assert.equal(problem.pinShortfall, preview.pinShortfall)
+  }
+  assert.equal(calls.length, 2)
+  assert.deepEqual(await api(path), pinned)
+  await api('settings', { ...settings, platformPrompt: '', interval: 0 })
+  const restored = await api<Context>(path + '/context', draft)
+  assert.ok(!restored.pinShortfall)
+  assert.equal(restored.messages[1].content, long)
+  assert.doesNotMatch(restored.system, /긴 이야기|가가가|나나나|단서/)
+  assert.ok((await send(pinned.count, draft.content)).at(-1)?.done)
+  assert.deepEqual(calls.at(-1)!.messages, [
+    { role: 'system', content: restored.system },
+    ...restored.messages,
+  ])
+})
+
+test('a turn rule tracks edits and retry replacements but never a deleted and reused turn number', async (t) => {
+  const { api, path, initial, send, replies } = await setup(t)
+  await api(path + '/prefs', {
+    title: initial.title,
+    prefs: { ...initial.prefs, historyTurns: 1, memoryInterval: 0 },
+  })
+  replies.push('옛답변', '대체답변', '새로운대화')
+  await send(initial.count, '첫질문')
+  const room = await api(path)
+  const answerId = room.messageIds!.at(-1)!
+  await api(path + '/turn-recall', { answerId, mode: 'pin', baseUpdated: room.updated })
+  const retry = await api<Context>(path + '/context', { content: '', retry: true })
+  assert.equal(retry.recallReport?.selected, undefined)
+  assert.doesNotMatch(JSON.stringify(retry), /옛답변/)
+  await send(room.count, '', true)
+  assert.deepEqual((await api(path)).turnRecall, { [answerId]: 'pin' })
+  const edited = await api(path + '/edit', { pos: room.count - 1, content: '편집한내용' })
+  assert.deepEqual(edited.turnRecall, { [answerId]: 'pin' })
+  const preview = await api<Context>(path + '/context', { content: '이어서' })
+  assert.deepEqual(preview.recallReport?.selected, [
+    {
+      turn: 1,
+      mode: 'pin',
+      outcome: 'history',
+      originalTokens: tokens('첫질문') + tokens('편집한내용') + 12,
+    },
+  ])
+  assert.equal(preview.messages.at(-2)?.content, '편집한내용')
+  const deleted = await api(path + '/delete-pair', {
+    inputId: room.messageIds!.at(-2),
+    answerId,
+    baseUpdated: edited.updated,
+  })
+  assert.equal(deleted.turnRecall, undefined)
+  await send(deleted.count, '새질문')
+  const fresh = await api(path)
+  assert.notEqual(fresh.messageIds!.at(-1), answerId)
+  assert.equal(fresh.turnRecall, undefined)
+})
+
+test('recall follows the live branch through failed and successful retries, edits and last-pair deletion', async (t) => {
+  const { api, path, initial, send, replies } = await setup(t)
+  await api(path + '/prefs', {
+    title: initial.title,
+    prefs: { ...initial.prefs, historyTurns: 1, chunkTurns: 0, memoryInterval: 0 },
+  })
+  const lookup = (route = path) => api<Context>(route + '/context', { content: '천문대' })
+  async function deleteLast() {
+    const room = await api(path)
+    return api(path + '/delete-pair', {
+      inputId: room.messageIds!.at(-2),
+      answerId: room.messageIds!.at(-1),
+      baseUpdated: room.updated,
+    })
+  }
+  const count = initial.count
+  replies.push('노랑리본', '잔잔한 바다')
+  await send(count, '천문대 방문')
+  await send(count + 2, '해변 산책')
+  const branch = await api(path + '/branch', { count: count + 4 })
+  assert.match((await lookup()).system, /노랑리본/)
+  const original = await deleteLast()
+  replies.push(null, '잔잔한 바다')
+  assert.ok((await send(original.count, '', true)).at(-1)?.error)
+  assert.deepEqual((await api(path)).messages, original.messages)
+  await send(original.count, '해변 산책')
+  assert.match((await lookup()).system, /노랑리본/)
+  await deleteLast()
+  replies.push('보랏빛유리', '잔잔한 바다')
+  await send(original.count, '', true)
+  await send(original.count, '해변 산책')
+  const rerolled = await lookup()
+  assert.match(rerolled.system, /보랏빛유리/)
+  assert.doesNotMatch(rerolled.system, /노랑리본/)
+  await api(path + '/edit', { pos: count + 1, content: '은빛거울' })
+  const edited = await lookup()
+  assert.match(edited.system, /은빛거울/)
+  assert.doesNotMatch(edited.system, /보랏빛유리|노랑리본/)
+  await deleteLast()
+  await deleteLast()
+  replies.push('사과나무', '잔잔한 바다')
+  await send(count, '과수원 방문')
+  await send(count + 2, '해변 산책')
+  const replaced = await lookup()
+  assert.doesNotMatch(replaced.system, /은빛거울|보랏빛유리|노랑리본/)
+  assert.equal(replaced.inputParts.recall, 0)
+  assert.match((await lookup('rooms/' + branch.id)).system, /노랑리본/)
+})
+
+test('fact changes survive branch, reroll and tail deletion without replaying inactive records', async (t) => {
+  const { api, path, initial, send, replies, calls } = await setup(t)
+  const place = (value: string) => JSON.stringify({
+    summary: '이동 완료',
+    facts: [{ subject: '열쇠', attribute: '위치', content: value, keywords: ['열쇠'], previous: 0, turn: 1 }],
+    relations: [],
+  })
+  const count = initial.count
+  replies.push('맡겼다', place('부두'), '옮겼다', place('수납장'))
+  await send(count, '열쇠 보관')
+  await send(count + 2, '열쇠 이동')
+  const room = await api(path)
+  const [first, second] = room.memory.facts
+  assert.equal(first.validFrom, 1)
+  assert.equal(first.validUntil, 2)
+  assert.equal(second.validFrom, 2)
+  assert.equal(second.validUntil, undefined)
+  const [saved] = await api<TokenReceipt[]>(path + '/receipts')
+  assert.equal(saved.memoryUpdate?.throughTurn, 2)
+  assert.equal(saved.memoryUpdate?.pendingTurns, 0)
+  const route = path + '/receipts/memory/' + saved.memoryUpdate!.revision
+  const delta = await api<MemoryChanges>(route)
+  assert.deepEqual(delta.endedFacts, ['부두'])
+  assert.deepEqual(delta.facts, ['수납장'])
+  const preview = await api<Context>(path + '/context', { content: '열쇠' })
+  assert.match(preview.system, /수납장/)
+  assert.doesNotMatch(preview.system, /부두/)
+  const branch = await api(path + '/branch', { count: room.count })
+  replies.push('다시 옮겼다', place('대기실'))
+  await send(room.count, '', true)
+  assert.match(calls.at(-2)!.messages[0].content, /부두/)
+  assert.doesNotMatch(JSON.stringify(calls.slice(-2)), /수납장/)
+  const revised = await api(path)
+  assert.deepEqual(revised.memory.facts.map((f) => f.content), ['부두', '대기실'])
+  assert.equal((await api<MemoryChanges>(route)).invalidated, true)
+  const deleted = await api(path + '/delete-pair', {
+    inputId: revised.messageIds!.at(-2),
+    answerId: revised.messageIds!.at(-1),
+    baseUpdated: revised.updated,
+  })
+  assert.deepEqual(deleted.memory.facts.map((f) => [f.content, f.validUntil]), [['부두', undefined]])
+  assert.equal((await api('rooms/' + branch.id)).memory.facts.at(-1)?.content, '수납장')
+  const pinned = { ...deleted.memory.facts[0], pinned: true }
+  await api(path + '/memory', {
+    processed: deleted.processed, memory: { ...deleted.memory, facts: [pinned] },
+  })
+  replies.push('이동했다', place('제안장소'))
+  await send(deleted.count, '열쇠 이동')
+  const protectedRoom = await api(path)
+  assert.equal(protectedRoom.memory.facts[1].pending, true)
+  assert.equal(protectedRoom.memory.facts[1].replaces, pinned.id)
+  const suggestion = (await api<TokenReceipt[]>(path + '/receipts'))[0]
+  const changes = await api<MemoryChanges>(path + '/receipts/memory/' + suggestion.memoryUpdate!.revision)
+  assert.deepEqual(changes.pendingFacts, ['제안장소'])
+  assert.deepEqual(changes.facts, [])
+  assert.doesNotMatch(JSON.stringify(suggestion), /제안장소|부두/)
+  assert.doesNotMatch((await api<Context>(path + '/context', { content: '열쇠' })).system, /제안장소/)
+  const split = await api(path + '/branch', { count: protectedRoom.count })
+  assert.notEqual(split.memory.facts[0].id, pinned.id)
+  assert.equal(split.memory.facts[1].replaces, split.memory.facts[0].id)
+})
+
+test('partial recording receipts count actual completed turns and preserve backlog across batches', async (t) => {
+  const { api, path, initial, send, replies } = await setup(t)
+  const { settings } = await api<Library>('library')
+  await api('settings', { ...settings, interval: 3, memorySize: 2400, contextSize: 8192 })
+  for (let i = 0; i < 3; i++) {
+    replies.push('길'.repeat(1100))
+    if (i === 2) replies.push('{"summary":"진행 중"}')
+    await send(initial.count + i * 2, '장면 ' + i)
+  }
+  const [update, chat] = await api<TokenReceipt[]>(path + '/receipts')
+  assert.equal(chat.turnNumber, 3)
+  assert.equal(update.batchId, chat.batchId)
+  assert.equal(update.memoryUpdate?.throughTurn, 1)
+  assert.equal(update.memoryUpdate?.pendingTurns, 2)
+  assert.equal(update.memoryUpdate?.remaining, 4)
+  replies.push('{"summary":"진행 중"}')
+  await api(path + '/summarize', {})
+  const [later] = await api<TokenReceipt[]>(path + '/receipts')
+  assert.equal(later.memoryUpdate?.throughTurn, 2)
+  assert.equal(later.memoryUpdate?.pendingTurns, 1)
+})
+
+test('a missing last exchange requires confirmation before a send or retry starts', async (t) => {
+  const { api, path, request, initial, send, replies, calls } = await setup(t)
+  const { settings } = await api<Library>('library')
+  await api('settings', { ...settings, interval: 0 })
+  replies.push('긴'.repeat(settings.contextSize), '다음 답변', '교체 답변')
+  await send(initial.count, '긴 대화')
+  for (const retry of [false, true]) {
+    const room = await api(path)
+    const draft = { retry, count: room.count, content: retry ? '' : '다음', baseUpdated: room.updated }
+    const preview = await api<Context>(path + '/context', draft)
+    assert.equal(preview.turnNumber, 2)
+    assert.equal(preview.historyIncluded, 0)
+    assert.equal(preview.historyAvailable, 1)
+    assert.ok(preview.historyShortfall! > 0)
+    const blocked = await request(path + '/send', { ...draft, background: true })
+    assert.equal(blocked.status, 409)
+    const result = await blocked.json()
+    assert.equal(result.historyShortfall, preview.historyShortfall)
+    assert.match(result.error, /직전 대화/)
+    assert.deepEqual(await api(path), room)
+    assert.equal(calls.length, retry ? 2 : 1)
+    const sent = await request(path + '/send', { ...draft, allowNoHistory: true })
+    assert.match(await sent.text(), /"done":true/)
+    assert.deepEqual(calls.at(-1)?.messages, [
+      { role: 'system', content: preview.system },
+      ...preview.messages,
+    ])
+  }
+})
 
 test('a first chat with a long imported prompt has room for the opening and a user message', async (t) => {
   const prompt = '가'.repeat(7000)
@@ -286,7 +1729,7 @@ test('global prompt overrides apply to existing rooms, in order, only on the int
   const recording = await api<MemoryContext>(path + '/memory-context')
   assert.equal(recording.consumed, 3)
   assert.equal(calls.length, 1)
-  assert.match(recording.system, /^여행자의 약속을 500자 내로 요약.\n이루나가 신뢰를 얻은 근거만 기록./)
+  assert.match(recording.system, /^여행자의 약속을 300자 내로 요약.\n이루나가 신뢰를 얻은 근거만 기록./)
   assert.doesNotMatch(recording.system, /공통 지침|몰입감 있는|\[누적 줄거리\]|\[관계 기록\]|사칭 방지/)
   await api(path + '/summarize', {})
   assert.equal(
@@ -341,6 +1784,51 @@ test('global chat and memory model changes reach every existing room while sampl
   }
 })
 
+test('room schedules override both manual and automatic defaults, branch, and revert independently', async (t) => {
+  const { api, initial, path, request, send, replies, calls } = await setup(t)
+  const { settings } = await api<Library>('library')
+  const other = await api('bots/' + initial.botId + '/rooms', {})
+  const edit = (memoryInterval?: number) => ({
+    title: initial.title,
+    prefs: { ...initial.prefs, memoryInterval },
+  })
+  for (const value of [-1, 101, 1.5]) assert.equal((await request(path + '/prefs', edit(value))).status, 400)
+  await api(path + '/prefs', edit(2))
+  replies.push('첫 답변', '별도 방 답변', '{"summary":"별도 방 요약"}', '둘째 답변', '{"summary":"두 쌍"}')
+  await send(initial.count, '처음')
+  assert.equal(calls.length, 1)
+  await send(other.count, '다른 방', false, 'rooms/' + other.id)
+  assert.equal((await api('rooms/' + other.id)).memory.summary, '별도 방 요약')
+  await send(initial.count + 2, '두 번째')
+  const saved = await api(path)
+  assert.equal(saved.memory.summary, '두 쌍')
+  assert.equal(JSON.parse(calls.at(-1)!.messages[1].content).turns.length, initial.count + 4)
+  const branch = await api(path + '/branch', { count: saved.count })
+  assert.equal(branch.prefs.memoryInterval, 2)
+  await api(path + '/prefs', edit(0))
+  replies.push('수동으로', '갱신 시작', '{"summary":"따로 저장"}', '전역으로')
+  await send(saved.count, '세 번째')
+  assert.equal((await api(path)).processed, saved.count)
+  await api('settings', { ...settings, interval: 0 })
+  await api(path + '/prefs', edit(1))
+  await send(saved.count + 2, '네 번째')
+  assert.equal((await api(path)).memory.summary, '따로 저장')
+  assert.equal(JSON.parse(calls.at(-1)!.messages[1].content).turns.length, 4)
+  assert.equal((await api(path + '/prefs', edit())).prefs.memoryInterval, undefined)
+  await send(saved.count + 4, '다섯 번째')
+  assert.equal((await api(path)).processed, saved.count + 4)
+  assert.equal((await api('rooms/' + branch.id)).prefs.memoryInterval, 2)
+  assert.deepEqual(
+    calls.map((c) => c.model),
+    ['writer', 'writer', 'small', 'writer', 'small', 'writer', 'writer', 'small', 'writer'],
+  )
+  const updates = (await api<TokenReceipt[]>(path + '/receipts')).filter((e) => e.memoryUpdate)
+  assert.deepEqual(
+    updates.map((e) => e.memoryUpdate!.interval),
+    [1, 2],
+  )
+})
+
 test('the sixth exchange records facts and relationships together for the next chat turn', async (t) => {
   const { api, initial, path, send, replies, calls } = await setup(t)
   const { settings } = await api<Library>('library')
@@ -371,7 +1859,7 @@ test('the sixth exchange records facts and relationships together for the next c
 })
 
 test('session notes reach chat and an independent summary becomes the next context', async (t) => {
-  const { api, initial, path, send, replies, calls } = await setup(t)
+  const { api, initial, path, send, replies, calls, request } = await setup(t)
   const prefs = {
     ...initial.prefs,
     persona: '음향 기사',
@@ -414,7 +1902,23 @@ test('session notes reach chat and an independent summary becomes the next conte
   assert.match(calls[1].messages[0].content, /사건 순서 강조/)
   const first = await api(path)
   assert.equal(first.processed, 3)
+  const [update, answer] = await api<TokenReceipt[]>(path + '/receipts')
+  assert.ok(answer.batchId)
+  assert.equal(update.batchId, answer.batchId)
+  assert.equal(update.memoryUpdate?.consumed, 3)
+  assert.equal(update.memoryUpdate?.remaining, 0)
+  assert.doesNotMatch(JSON.stringify(update), /반지를 받았다|전파를 수신했다|동료/)
+  const changes = (receipt: TokenReceipt) => '/receipts/memory/' + receipt.memoryUpdate!.revision
+  const delta = await api<MemoryChanges>(path + changes(update))
+  assert.equal(delta.summary, first.memory.summary)
+  assert.deepEqual(delta.facts, ['반지를 받았다.'])
+  assert.deepEqual(
+    delta.relations.map((item) => item.label),
+    ['동료'],
+  )
+  assert.equal(delta.invalidated, false)
   const preview = await api<Context>(path + '/context', { content: '반지' })
+  assert.deepEqual(preview.memoryUsage, { summary: true, facts: 1, relations: 1 })
   assert.deepEqual(preview.activatedFacts, [first.memory.facts[0].id])
   for (const text of ['전파를 수신했다.', '반지를 받았다.', '유진 → 이루나 · 동료'])
     assert.ok(preview.system.includes(text))
@@ -432,6 +1936,16 @@ test('session notes reach chat and an independent summary becomes the next conte
   assert.equal(retried.last, '새 답변')
   assert.equal(retried.memory.summary, '바뀐 사건')
   const branch = await api(path + '/branch', { count: 3 })
+  assert.equal((await request('rooms/' + branch.id + changes(update))).status, 404)
+  const [fresh, replacement, oldUpdate, previous] = await api<TokenReceipt[]>(path + '/receipts')
+  assert.equal(fresh.batchId, replacement.batchId)
+  assert.notEqual(replacement.batchId, previous.batchId)
+  const stale = await api<MemoryChanges>(path + changes(oldUpdate))
+  assert.equal(stale.invalidated, true)
+  assert.equal(stale.summary, '두 번째 사건')
+  const revised = await api<MemoryChanges>(path + changes(fresh))
+  assert.equal(revised.summary, '바뀐 사건')
+  assert.deepEqual([revised.facts, revised.relations], [[], []])
   assertBranchedMemory(branch.memory, first.memory)
   assert.deepEqual(branch.prefs, prefs)
   const edited = await api(path + '/edit', { pos: 1, content: '달라진 질문' })
@@ -579,6 +2093,34 @@ test('room memory and relationship instructions independently override, suppress
   assert.deepEqual((await api<Library>('library')).settings, latest)
 })
 
+test('the selected opening survives the first send and regeneration, even after the work changes', async (t) => {
+  const { api, send, replies, calls, initial } = await setup(t)
+  const { settings, bots } = await api<Library>('library')
+  await api('settings', { ...settings, interval: 0 })
+  const bot = bots.find((b) => b.id === initial.botId)!
+  const content = '첫 대사 · 여기는 송신탑.\n\n<Signal />'
+  await api('bots', { ...bot, openings: [{ id: 'tower', title: '옥상', content }] })
+  const room = await api('bots/' + bot.id + '/rooms', { openingId: 'tower' })
+  await api('bots', { ...bot, greeting: '변경한 기본 장면' })
+  const path = 'rooms/' + room.id
+  replies.push('답변', '새 답변')
+  for (const [retry, reply] of [
+    [false, '답변'],
+    [true, '새 답변'],
+  ] as const) {
+    const events = await send(retry ? 3 : 1, '누구세요?', retry, path)
+    assert.ok(events.at(-1)?.done)
+    const opening = calls.at(-1)!.messages[0].content
+    assert.match(opening, /첫 대사 · 여기는 송신탑/)
+    assert.doesNotMatch(opening, /변경한 기본 장면/)
+    assert.deepEqual((await api(path)).messages, [
+      { role: 'assistant', content },
+      { role: 'user', content: '누구세요?' },
+      { role: 'assistant', content: reply },
+    ])
+  }
+})
+
 test('alternate openings belong to a single room and remain in the transcript after changes and branches', async (t) => {
   const { api, request, initial } = await setup(t)
   const { settings, bots } = await api<Library>('library')
@@ -621,7 +2163,10 @@ test('memory saves require UUIDs for both facts and relations and leave invalid 
     const response = await request(path + '/memory', { processed: 0, memory: { ...memory, ...invalid } })
     assert.equal(response.status, 400)
   }
-  assert.deepEqual((await api(path)).memory, memory)
+  assert.deepEqual((await api(path)).memory, {
+    ...memory,
+    relations: [{ ...relation, fromId: 'lead', toId: 'second' }],
+  })
 })
 
 test('initial relationships use cast IDs, seed independent rooms and preserve branch history', async (t) => {
@@ -681,6 +2226,204 @@ test('initial relationships use cast IDs, seed independent rooms and preserve br
   assert.equal((await request('bots', { ...story, initialRelations: duplicate })).status, 400)
 })
 
+function namesakeStory() {
+  const [a, b] = seeds[0].characters.map((person) => ({ ...person, name: '해솔', always: true }))
+  return {
+    ...seeds[0],
+    greeting: '해솔에게서 편지가 도착했다.',
+    characters: [a, b],
+    initialRelations: [{ fromId: a.id, toId: b.id, label: '사촌', detail: '함께 자람' }],
+  }
+}
+
+test('a room cannot override a global-only lab', async (t) => {
+  const { api, request, path, initial } = await setup(t)
+  const body = { title: initial.title, prefs: { ...initial.prefs, labs: { namesakes: true } } }
+  assert.equal((await request(path + '/prefs', body)).status, 400)
+  assert.equal((await api(path)).prefs.labs, undefined)
+})
+
+for (const { id } of roomLabs) {
+  test(`room override for ${id} is isolated and can return to the global choice`, async (t) => {
+    const { api, path, initial } = await setup(t)
+    const other = await api('bots/' + initial.botId + '/rooms', {})
+    const { settings } = await api<Library>('library')
+    const save = (labs?: Room['prefs']['labs']) =>
+      api(path + '/prefs', { title: initial.title, prefs: { ...initial.prefs, labs } })
+    const original = labEnabled(settings, id)
+    await save({ [id]: !original })
+    assert.equal(labEnabled(settings, id, (await api(path)).prefs), !original)
+    assert.equal(labEnabled(settings, id, (await api('rooms/' + other.id)).prefs), original)
+    assert.equal(labEnabled(settings, id, (await save()).prefs), !original)
+    assert.equal((await save({ [id]: null })).prefs.labs, undefined)
+    const updated = await api<Library>('settings', { ...settings, labs: { [id]: !original } })
+    assert.equal(labEnabled(updated.settings, id, (await api(path)).prefs), !original)
+  })
+}
+
+test('the namesake lab is opt-in and switches both prompts without rewriting existing records', async (t) => {
+  const story = namesakeStory()
+  const { api, path, initial, request } = await setup(t, [story])
+  const { settings, bots } = await api<Library>('library')
+  const labels = [...characterLabels(story.characters, initial.prefs.userName).values()]
+  const snapshot = await api(path + '/memory', {
+    processed: 0,
+    memory: { ...initial.memory, summary: labels[0] + '의 편지' },
+  })
+  const verify = async (enabled: boolean) => {
+    const library = await api<Library>('library')
+    assert.equal(library.settings.labs?.namesakes, enabled)
+    assert.ok(!('distinguishNamesakes' in library.settings))
+    assert.deepEqual(library.bots, bots)
+    const preview = await api<Context>(path + '/context', { content: '해솔의 편지는?' })
+    const recording = await api<MemoryContext>(path + '/memory-context')
+    const json = JSON.parse(recording.messages[0].content)
+    assert.equal(preview.system.includes('인물 구분 표시'), enabled)
+    assert.equal(preview.system.includes('함께 자람'), enabled)
+    assert.equal(recording.system.includes('동명이인'), enabled)
+    assert.equal('namesakes' in json, enabled)
+    for (const label of labels) {
+      assert.equal(preview.system.includes(label), enabled)
+      assert.equal(json.participants.includes(label), enabled)
+    }
+    assert.equal(json.previousSummary, (enabled ? labels[0] : '해솔') + '의 편지')
+    assert.equal(json.previousRelations.length, enabled ? 1 : 0)
+    assert.deepEqual(await api(path), snapshot)
+  }
+  await verify(false)
+  for (const invalid of [
+    { distinguishNamesakes: 'false' },
+    { labs: { namesakes: 'true' } },
+    { labs: { namesakes: 1 } },
+    { labs: { namesakes: true, unknownExperiment: true } },
+  ]) {
+    assert.equal((await request('settings', { ...settings, ...invalid })).status, 400)
+  }
+  await verify(false)
+  await api('settings', { ...settings, labs: { namesakes: true } })
+  await verify(true)
+  // An older client saving unrelated preferences must not reset an omitted switch.
+  const { labs, ...legacy } = settings
+  await api('settings', legacy)
+  await verify(true)
+  await api('settings', { ...settings, labs: {} })
+  await verify(true)
+  await api('settings', { ...legacy, distinguishNamesakes: false })
+  await verify(false)
+  await api('settings', { ...legacy, distinguishNamesakes: true })
+  await verify(true)
+  await api('settings', { ...legacy, distinguishNamesakes: true, labs: { namesakes: false } })
+  await verify(false)
+})
+
+test('a lab change during generation takes effect after the current answer and its memory update', async (t) => {
+  const story = namesakeStory()
+  const { api, path, initial, send, replies, calls, request } = await setup(t, [story])
+  const { settings } = await api<Library>('library')
+  await api('settings', { ...settings, labs: { namesakes: true } })
+  const [first] = story.characters
+  const label = characterLabels(story.characters, initial.prefs.userName).get(first.id)!
+  const content = label + '에게 편지를 맡긴다.'
+  const preview = await api<Context>(path + '/context', { content })
+  const record = (change: string) =>
+    JSON.stringify({
+      chunks: [
+        {
+          turn: 1,
+          summary: '편지를 맡겼다.',
+          characters: [label],
+          keywords: ['편지'],
+          facts: [],
+          relations: [{ from: label, to: initial.prefs.userName, label: change, detail: '' }],
+        },
+      ],
+    })
+  replies.push(
+    async () => {
+      // Change settings after the mock chat model gets the prompt but before returning its answer.
+      const response = await request('settings', { ...settings, labs: { namesakes: false } })
+      await response.text()
+      return '편지를 보관할게.'
+    },
+    record('동료'),
+    '편지를 돌려줄게.',
+    record('잘못된 변경'),
+  )
+  assert.ok((await send(initial.count, content)).at(-1)?.done)
+  assert.equal((await api<Library>('library')).settings.labs?.namesakes, false)
+  assert.deepEqual(calls[0].messages, [{ role: 'system', content: preview.system }, ...preview.messages])
+  assert.match(calls[0].messages[0].content, /인물 구분 표시/)
+  assert.ok(JSON.parse(calls[1].messages[1].content).participants.includes(label))
+  const firstTurn = await api(path)
+  assert.ok(firstTurn.memory.relations.some((r) => r.fromId === first.id && r.label === '동료'))
+
+  assert.ok((await send(firstTurn.count, '편지를 돌려받는다.')).at(-1)?.done)
+  assert.doesNotMatch(calls[2].messages[0].content, /인물 구분 표시/)
+  assert.ok(!JSON.parse(calls[3].messages[1].content).participants.includes(label))
+  const secondTurn = await api(path)
+  assert.deepEqual(secondTurn.memory.relations, firstTurn.memory.relations)
+  assert.equal(secondTurn.chunks?.[1].source, 'model')
+})
+
+test('namesakes in works and rooms retain independent relationships through changes and branching', async (t) => {
+  const { api, request, initial } = await setup(t)
+  const bot = (await api<Library>('library')).bots.find((b) => b.id === initial.botId)!
+  const [a, b] = bot.characters.map((person) => ({ ...person, name: '새봄' }))
+  const story = {
+    ...bot,
+    characters: [a, b],
+    initialRelations: [{ fromId: a.id, toId: b.id, label: '친구', detail: '동창' }],
+  }
+  await api<Library>('bots', story)
+  const room = await api('bots/' + bot.id + '/rooms', {})
+  const path = 'rooms/' + room.id
+  const [pair] = room.memory.relations
+  assert.deepEqual([pair.from, pair.to, pair.fromId, pair.toId], [a.name, b.name, a.id, b.id])
+  const guest = {
+    ...a,
+    id: randomUUID(),
+    portable: true,
+    actorSource: { id: randomUUID(), version: 1 },
+  }
+  const patch = { baseUpdated: room.updated, guestCharacters: [guest], guestImages: [] }
+  await api(path + '/guests', patch)
+  const us = [a, b, guest].map((c) => ({
+    id: randomUUID(),
+    from: room.prefs.userName,
+    to: c.name,
+    toId: c.id,
+    label: '동료',
+    detail: '',
+  }))
+  const snapshot = (relations: Memory['relations']) => ({
+    processed: 0,
+    memory: { ...room.memory, relations },
+  })
+  const saved = await api(path + '/memory', snapshot([pair, ...us]))
+  for (const invalid of [
+    [{ ...us[0], toId: undefined }],
+    [{ ...us[0], toId: 'missing' }],
+    [{ ...us[0], to: '다른 이름' }],
+    [{ ...pair, fromId: pair.toId }],
+    [us[0], { ...us[0], id: randomUUID() }],
+  ]) {
+    assert.equal((await request(path + '/memory', snapshot(invalid))).status, 400)
+  }
+  assert.deepEqual((await api(path)).memory, saved.memory)
+  // The visible name stays identical, so the history must also compare IDs.
+  const switched = { ...pair, toId: guest.id }
+  const changed = await api(path + '/memory', snapshot([switched, ...us]))
+  const [event] = await api<RelationEvent[]>(path + '/relations')
+  assert.deepEqual([event.previous?.toId, event.current?.toId], [b.id, guest.id])
+  const branch = await api(path + '/branch', { count: room.count })
+  assertBranchedMemory(branch.memory, changed.memory)
+  const updated = await api(path + '/guests', { ...patch, guestCharacters: [], baseUpdated: changed.updated })
+  await api('bots', { ...story, characters: [{ ...a, name: '가을' }, b] })
+  await api(path + '/memory', snapshot([]))
+  const restored = await api(path + '/memory', snapshot(updated.memory.relations))
+  assert.deepEqual(restored.memory, changed.memory)
+})
+
 test('character activation validates image links, resolves the enabled lead and survives room creation', async (t) => {
   const { api, request, initial } = await setup(t)
   const source = (await api<Library>('library')).bots.find((b) => b.id === initial.botId)!
@@ -723,7 +2466,7 @@ test('character activation validates image links, resolves the enabled lead and 
   assert.doesNotMatch(named.system, /asset:항구/)
   assert.deepEqual((await api('rooms/' + initial.id)).messages, initial.messages)
   for (const patch of [
-    { name: '  유나  ' },
+    { id: lead.id },
     { scanTurns: 0 },
     { scanTurns: 21 },
     { scanTurns: 1.5 },
@@ -803,7 +2546,7 @@ test('room cast switches affect both prompts and generated relations without edi
   assert.deepEqual(data.participants, [first.prefs.userName])
   assert.deepEqual(data.previousRelations, [])
   const after = await api(path)
-  assert.deepEqual(after.memory.relations, [edge])
+  assert.deepEqual(after.memory.relations, [{ ...edge, toId: lead.id }])
   const branch = await api(path + '/branch', { count: after.count })
   assert.deepEqual(branch.prefs.disabledCharacterIds, ids)
   await change(after.updated, ids, true)
@@ -856,7 +2599,7 @@ test('disabling a character hides linked context without losing stored relations
   assert.ok(!extracted.participants.includes(guest.name))
   assert.deepEqual(extracted.previousRelations, [])
   const room = await api(path)
-  assert.deepEqual(room.memory.relations, [edge])
+  assert.deepEqual(room.memory.relations, [{ ...edge, toId: guest.id }])
   assert.deepEqual(room.messages.slice(0, initial.count), initial.messages)
   await edit(true)
   const restored = await preview()

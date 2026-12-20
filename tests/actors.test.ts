@@ -12,13 +12,14 @@ import {
   removeActor,
   type ActorCard,
   type ActorOptions,
-} from '../actors.ts'
-import { forRoom } from '../cast.ts'
+} from '../shared/characters/actors.ts'
+import { forRoom } from '../shared/characters/cast.ts'
 import { createApp } from '../server/app.ts'
-import { readActors } from '../server/actors.ts'
-import { buildContext, participants } from '../server/memory.ts'
-import { Store } from '../server/store.ts'
-import { type Bot, type Room } from '../shared.ts'
+import { readActors, saveActors } from '../server/works/actors.ts'
+import { buildContext } from '../server/memory/memory.ts'
+import { participants } from '../server/memory/prompt.ts'
+import { Store } from '../server/storage/store.ts'
+import type { Bot, Room } from '../shared/types.ts'
 
 const options: ActorOptions = {
   name: '이슬',
@@ -53,6 +54,22 @@ function card(): ActorCard {
     ],
   }
 }
+test('library namesakes keep separate UUIDs, edits, versions, and deletions', (t) => {
+  const { db } = new Store(':memory:')
+  t.after(() => db.close())
+  const a = card()
+  const b = { ...card(), description: '두 번째 원본' }
+  const stored = saveActors(db, { ...readActors(db), items: [a, b] })
+  const updated = saveActors(db, { ...stored, items: [b, { ...a, description: '첫 번째만 수정' }] })
+  assert.deepEqual(updated.items.map((i) => [i.id, i.name, i.version]), [
+    [b.id, a.name, 1],
+    [a.id, a.name, 2],
+  ])
+  assert.throws(() => saveActors(db, { ...updated, items: [a, a] }), /ID/)
+  saveActors(db, { ...updated, items: [b] })
+  assert.deepEqual(readActors(db).items, [b])
+})
+
 function work(): Bot {
   return {
     id: randomUUID(),
@@ -165,14 +182,24 @@ test('a relevant expression beyond the initial eight is still offered within the
   assert.equal(result.system.match(/{{img::actor_/g)?.length, 8)
 })
 
-test('portable copy conflict checks cover normalized names, user, overlapping triggers, and viewpoint', () => {
+test('portable copies warn for matching names and triggers but still reject a matching persona', () => {
   const source = { ...card(), keywords: ['진행자'], description: '1인칭으로 진행' }
   const bot = work()
   const checked = checkActor(bot, source, options, '이슬')
   assert.equal(checked.errors.length, 1)
+  assert.match(checked.errors[0], /페르소나/)
   assert.match(checked.warnings.join(' '), /시점/)
   assert.match(checked.warnings.join(' '), /호출어/)
-  assert.throws(() => insertActor(bot, source, { ...options, name: ' 루나 '.normalize('NFD') }), /이름/)
+  const same = { ...options, name: ' 루나 '.normalize('NFD') }
+  const namesake = checkActor(bot, card(), same, '나')
+  assert.deepEqual(namesake.errors, [])
+  assert.match(namesake.warnings.join(' '), /호출어/)
+  assert.match(checkActor(bot, source, same, '루나').errors.join(' '), /페르소나/)
+  assert.throws(() => insertActor(bot, source, { ...options, name: ' ' }), /이름/)
+  const added = insertActor(bot, source, same)
+  assert.equal(added.characters[1].name, same.name.trim())
+  assert.notEqual(added.characters[1].id, bot.characters[0].id)
+  assert.deepEqual(added.characters[0], bot.characters[0])
 })
 
 test('expression keys are independent across copies and immutable across manual refresh and deletion', () => {
@@ -180,11 +207,15 @@ test('expression keys are independent across copies and immutable across manual 
   const first = insertActor(work(), source, options)
   const id = first.characters[1].id
   first.characters[1].enabled = false
-  const second = insertActor(first, source, { ...options, name: '겨울' })
+  const second = insertActor(first, source, options)
+  const namesake = second.characters[2]
+  assert.notEqual(namesake.id, id)
+  assert.equal(namesake.name, options.name)
   assert.notEqual(second.images[0].name, second.images[1].name)
   const refreshed = insertActor(second, { ...source, version: 2, appearance: '변경' }, options, id)
   assert.deepEqual(refreshed.images, second.images)
   assert.equal(refreshed.characters[1].enabled, false)
+  assert.deepEqual(refreshed.characters[2], namesake)
   const next = insertActor(
     refreshed,
     { ...source, version: 3, expressions: [{ ...source.expressions[0], url: '/uploads/two.webp' }] },
@@ -196,6 +227,8 @@ test('expression keys are independent across copies and immutable across manual 
   assert.notEqual(next.images[0].name, next.images[2].name)
   const removed = removeActor(next, id)
   assert.equal(removed.images[2].retired, true)
+  assert.deepEqual(removed.characters[1], namesake)
+  assert.equal(removed.images[1].characterId, namesake.id)
   assert.ok(!preview(removed).system.includes(removed.images[0].name))
   const db = new Store(':memory:')
   try {
@@ -254,8 +287,11 @@ test('an existing v2 work and conversation survive additive upgrade, room change
   assert.deepEqual(db.room(original.id), before)
   const empty = await api('actors')
   assert.deepEqual(empty, { revision: 1, items: [], folders: [] })
-  const source = card()
-  const saved = await api('actors', { ...empty, items: [source] })
+  const source = { ...card(), includeName: false }
+  await api('actors', { ...empty, items: [source, source] }, 400)
+  const namesake = { ...card(), description: '별도의 원본' }
+  const saved = await api('actors', { ...empty, items: [source, namesake] })
+  assert.deepEqual((await api('actors')).items, [source, namesake])
   await api('actors', empty, 400)
   await api('actors', { ...saved, items: [{ ...source, avatar: 'https://example.com/avatar.webp' }] }, 400)
   const folder = { id: randomUUID(), name: '내 인물' }
@@ -285,10 +321,13 @@ test('an existing v2 work and conversation survive additive upgrade, room change
     prefs: { ...room.prefs, guestCharacters: [], guestImages: [], note: '메모' },
   })
   assert.equal(room.prefs.guestCharacters?.length, 1)
+  assert.equal(room.prefs.guestCharacters?.[0].includeName, false)
   assert.deepEqual(room.messages, structuredClone(before.messages))
   assert.deepEqual(room.memory, before.memory)
   await api('actors', { ...revised, items: [] })
-  const context = () => api(path + '/context', { content: guest.name })
+  const byName = await api(path + '/context', { content: guest.name })
+  assert.doesNotMatch(byName.system, /신중함/)
+  const context = () => api(path + '/context', { content: '작가님' })
   const active = await context()
   assert.match(active.system, /신중함/)
   assert.doesNotMatch(active.system, /새 설정/)

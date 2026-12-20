@@ -2,8 +2,8 @@ import { strict as assert } from 'node:assert'
 import { test } from 'node:test'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import type { Bot } from '../shared.ts'
-import { changes, keywordHits, previewSize, sections, type Section } from '../src/editorState.ts'
+import type { Bot } from '../shared/types.ts'
+import { changes, keywordHits } from '../src/editor/editorState.ts'
 
 const sample: Bot = {
   id: 'work',
@@ -39,22 +39,13 @@ const sample: Bot = {
   components: [{ id: 'card', name: 'Card', description: '일정', code: '<div />' }],
 }
 
-test('editor width follows the window until resized and constrains a preference without rewriting it', () => {
-  assert.equal(previewSize(1280, 1096, null).width, 448)
-  const preference = 616
-  assert.equal(previewSize(820, 820, preference).width, 420)
-  assert.equal(previewSize(1280, 1096, preference).width, preference)
-  assert.equal(previewSize(1024, 840, 10).width, 280)
-  assert.equal(previewSize(1920, 1736, 2000).width, 680)
-})
-
 test('history marks the affected sections only and reverting a draft clears all differences', () => {
   const next = structuredClone(sample)
   assert.deepEqual(changes(next, sample), [])
-  assert.deepEqual(changes({ ...sample, loreIncludeOpening: false }, sample), ['프롬프트'])
-  assert.deepEqual(changes({ ...sample, preferLongerNames: true }, sample), ['프롬프트'])
+  assert.deepEqual(changes({ ...sample, loreIncludeOpening: false }, sample), ['로어북'])
+  assert.deepEqual(changes({ ...sample, preferLongerNames: true }, sample), ['로어북'])
   assert.deepEqual(changes({ ...sample, stateWidget: { name: 'Card', keywordProps: ['code'] } }, sample), [
-    '프롬프트',
+    '로어북',
   ])
   assert.deepEqual(changes({ ...sample, roomDefaults: { loreBudget: 6000, summaryGuide: '' } }, sample), [
     '프롬프트',
@@ -99,7 +90,7 @@ test('lore test respects Korean particles, normalized whitespace and Latin word 
   assert.deepEqual(keywordHits('news york cats', keywords), [])
 })
 
-test('all editor sections preview the unsaved work with a read-only user identity and no model call', async (t) => {
+test('the editor uses the whole workspace and keeps draft checks inside the relevant sections', async (t) => {
   const { createServer } = await import('vite')
   const vite = await createServer({
     configFile: false,
@@ -107,39 +98,51 @@ test('all editor sections preview the unsaved work with a read-only user identit
     optimizeDeps: { noDiscovery: true },
   })
   t.after(() => vite.close())
-  const { EditorPreview } = await vite.ssrLoadModule('/src/EditorPreview.tsx')
-  const { BotEditor } = await vite.ssrLoadModule('/src/BotEditor.tsx')
+  const { BotEditor } = await vite.ssrLoadModule('/src/editor/BotEditor.tsx')
+  const { LoreSection } = await vite.ssrLoadModule('/src/editor/sections/RuleSections.tsx')
+  const { KeywordResult } = await vite.ssrLoadModule('/src/editor/lore/KeywordResult.tsx')
+  const { ComponentsSection } = await vite.ssrLoadModule('/src/editor/sections/PresentationSections.tsx')
+  const { VersionChanges } = await vite.ssrLoadModule('/src/editor/sections/VersionHistory.tsx')
+  const { createEditorFields } = await vite.ssrLoadModule('/src/editor/EditorFields.tsx')
   const draft = { ...sample, title: '새 제목' }
-  const preview = (tab: Section, changes: Partial<Bot> = {}, sceneId = '') =>
+  const list = { selected: 'song', query: '', page: 0 }
+  const lore = renderToStaticMarkup(
+    createElement(LoreSection, {
+      draft,
+      list,
+      castLabels: new Map(),
+      userName: '연우',
+      textEditor: createEditorFields({ draft, tab: '로어북' }).textEditor,
+    }),
+  )
+  assert.match(lore, /id="editor-설정-내용"/)
+  assert.match(lore, /<summary>키워드 확인<\/summary>/)
+  assert.doesNotMatch(lore, /시험 문장|서하의 독주회/)
+  const entry = { ...sample.lore[0], always: false, keywords: ['{{user}}'] }
+  const check = (sentence: string) =>
     renderToStaticMarkup(
-      createElement(EditorPreview, {
-        draft: { ...draft, ...changes },
-        tab,
-        sceneId,
-        user: '연우',
-        selected: 'b',
-        revision: { id: 1, date: 1, value: sample, note: '처음' },
-      }),
+      createElement(KeywordResult, { draft: { ...draft, lore: [entry] }, entry, userName: '연우', sentence }),
     )
-  for (const section of sections) assert.match(preview(section), /role="separator"/)
-  assert.match(preview('기본 정보'), /새 제목/)
-  assert.match(preview('등장인물'), /연우의 친구/)
-  assert.match(preview('프롬프트'), /서하와 연우가 함께 연주한다/)
-  assert.match(preview('첫 장면'), /첫 메시지가 없으면/)
-  const scene = {
-    id: 'evening',
-    title: '저녁 연주회',
-    content: '{{user}}가 악보를 펼쳤다.',
-  }
-  const opening = preview('첫 장면', { openings: [scene] }, scene.id)
-  assert.match(opening, /저녁 연주회/)
-  assert.match(opening, /echo-rich-markup/)
-  assert.match(preview('내부 이미지'), /asset:악보/)
-  assert.match(preview('로어북'), /서하의 독주회/)
-  assert.match(preview('JSX'), /미리보기 호출/)
-  const incomplete = { ...draft.components[0], name: 'constructor' }
-  assert.match(preview('JSX', { components: [incomplete] }), /호출 이름을 입력하세요/)
-  assert.match(preview('이력'), /현재 초안과 다른 항목 1개/)
+  assert.match(check('연우가 왔다.'), /일치 · 연우.*서하의 독주회/)
+  assert.match(check('안녕'), /일치하는 키워드 없음/)
+  const jsx = renderToStaticMarkup(
+    createElement(ComponentsSection, {
+      draft,
+      list: { ...list, selected: 'card' },
+      textEditor: createEditorFields({ draft, tab: 'JSX' }).textEditor,
+    }),
+  )
+  assert.match(jsx, /id="editor-JSX-코드"/)
+  assert.match(jsx, /<summary>컴포넌트 시험<\/summary>/)
+  assert.doesNotMatch(jsx, /미리보기 호출|<iframe/)
+  const compared = renderToStaticMarkup(
+    createElement(VersionChanges, { draft: { ...draft, preferLongerNames: true }, saved: sample }),
+  )
+  assert.match(compared, /현재 초안과 비교 · 다른 항목 2개/)
+  assert.match(compared, /<b>로어북<\/b><strong>변경됨/)
+  assert.match(compared, /<b>작품 프롬프트<\/b><span/)
+  assert.match(compared, /<b>작품 이미지<\/b>/)
+  assert.match(compared, /<b>JSX 컴포넌트<\/b>/)
   const html = renderToStaticMarkup(
     createElement(BotEditor, {
       bot: draft,
@@ -148,6 +151,30 @@ test('all editor sections preview the unsaved work with a read-only user identit
     }),
   )
   assert.match(html, /등장인물 추가/)
-  assert.match(html, /등장인물 정보/)
-  assert.doesNotMatch(html, /<dialog/)
+  assert.match(html, /id="cast-profile"/)
+  assert.doesNotMatch(html, /<dialog|미리보기|editor-preview|role="separator"|등장인물 정보/)
+  const groups = [
+    ['작품 구성', ['기본 정보', '등장인물', '첫 장면']],
+    ['대화 규칙', ['작품 프롬프트', '로어북']],
+    ['연출', ['작품 이미지', 'JSX 컴포넌트']],
+    ['관리', ['변경 이력']],
+  ]
+  const rail = html.match(/<nav class="editor-nav".*?<\/nav>/s)![0]
+  const compact = html.match(/<select aria-label="편집 항목".*?<\/select>/s)![0]
+  assert.deepEqual(
+    Array.from(rail.matchAll(/<h3>(.*?)<\/h3>(.*?)<\/div>/gs), ([, title, content]) => [
+      title,
+      Array.from(content.matchAll(/<\/svg>([^<]+)/g), ([, label]) => label),
+    ]),
+    groups,
+  )
+  assert.deepEqual(
+    Array.from(compact.matchAll(/<optgroup label="(.*?)">(.*?)<\/optgroup>/gs), ([, title, options]) => [
+      title,
+      Array.from(options.matchAll(/<option [^>]*>(.*?)<\/option>/g), ([, label]) => label.split(' · ')[0]),
+    ]),
+    groups,
+  )
+  assert.match(rail, /<button[^>]*aria-pressed="true"><svg[^>]*lucide-users[^>]*>.*?<\/svg>등장인물<span>2/)
+  assert.match(compact, /<option value="등장인물" selected="">등장인물 · 2/)
 })

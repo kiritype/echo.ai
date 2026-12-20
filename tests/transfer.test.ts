@@ -12,14 +12,19 @@ import sharp from 'sharp'
 import yauzl from 'yauzl'
 import yazl from 'yazl'
 import { createApp } from '../server/app.ts'
-import { BOX_OVERHEAD, openBox, seal } from '../server/cryptoBox.ts'
-import { seeds } from '../server/seeds.ts'
-import type { Bot } from '../shared.ts'
-import { widgetKey } from '../widgetKey.ts'
-import { scopedWorkAssets } from '../workAssets.ts'
+import { BOX_OVERHEAD, openBox, seal } from '../server/security/cryptoBox.ts'
+import { seeds } from '../server/storage/seeds.ts'
+import type { Bot } from '../shared/types.ts'
+import { widgetKey } from '../shared/widgets/widgetKey.ts'
+import { scopedWorkAssets } from '../shared/works/workAssets.ts'
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
 const privateMarker = 'local-only-' + randomUUID()
+const imageRules = [
+  '손님의 표정이 바뀌면 대사 바로 위에 그림을 한 줄로 표시한다.',
+  '기본 01 | 미소 02',
+  '![](https://images.example.org/guest/{표정}.webp)',
+].join('\n')
 
 async function instance(t: TestContext, mediaKey?: Buffer) {
   const root = resolve(tmpdir())
@@ -139,11 +144,32 @@ test('imported room defaults and widget selection are preserved without overridi
   const target = await instance(t)
   const base = { ...story('', ''), images: [] }
   const stateWidget = { name: base.components[0].name, keywordProps: ['line'] }
+  const first = {
+    id: 'first',
+    title: '첫 방송',
+    enabled: true,
+    always: false,
+    keywords: ['방송'],
+    content: '심야 방송',
+  }
+  const lore = [
+    first,
+    {
+      ...first,
+      id: 'later',
+      characterId: base.characters[0].id,
+      scanTurns: 2,
+      includeOpening: true,
+      inverse: true,
+      group: '요일',
+      dependsOn: [first.id],
+    },
+  ]
   const roomDefaults = {
     loreBudget: 7500,
     summaryGuide: '변경된 역만 기록한다.',
   }
-  const bot = { ...base, stateWidget, roomDefaults, loreIncludeOpening: false, preferLongerNames: true }
+  const bot = { ...base, stateWidget, roomDefaults, lore, loreIncludeOpening: false, preferLongerNames: true }
   const zip = (bot: Bot) => pack({ format: 'echo.ai/work', version: 1, bot }, [])
   const imported = await target.imported('import', await zip(bot))
   assert.deepEqual(imported, { ...bot, id: imported.id })
@@ -173,7 +199,9 @@ test('work ZIP exports active expression files and roles but not room copies or 
   const expressionId = randomUUID()
   person.actorSource = { id, version: 2 }
   person.portable = true
+  person.includeName = false
   person.role = '작품 작가'
+  bot.lore = [{ ...bot.lore[0], characterId: person.id, scanTurns: 5, includeOpening: false }]
   bot.images = [
     { id: 'i1', characterId: person.id, expressionId, name: 'actor_1', url: '/art/zero.webp' },
     { id: 'i2', name: 'actor_retired', retired: true, url: '/uploads/unavailable.webp' },
@@ -195,8 +223,10 @@ test('work ZIP exports active expression files and roles but not room copies or 
   const copy = await app.imported('import', zip)
   assert.equal(copy.characters[1].role, '작품 작가')
   assert.equal(copy.characters[1].portable, true)
+  assert.equal(copy.characters[1].includeName, false)
   assert.equal(copy.images[0].name, 'actor_1')
   assert.equal(copy.images[0].characterId, person.id)
+  assert.deepEqual(copy.lore, bot.lore)
   assert.equal(copy.images.length, 1)
   assert.equal(app.db.bot(bot.id).images.length, 2)
 })
@@ -242,7 +272,7 @@ test('Echo ZIP remaps linked Markdown files once without binding the recipient�
   })
   const bot = story('', '')
   bot.images = []
-  bot.prompt = '![](/images/배경.png) ![](/images/개인.png)'
+  bot.prompt = '![](/images/배경.png) ![](/images/개인.png)\n\n' + imageRules
   const removed = { path: privateMarker + '.png', url: '/uploads/unavailable.webp' }
   bot.assets = [{ path: '배경.png', url }, removed]
   bot.characters[0].description = '![](/images/이슬/복장코드/상황코드.png)'
@@ -529,6 +559,7 @@ test('AtelierX ZIP and a selected folder restore the same active manuscript, wit
   const source = await instance(t)
   const target = await instance(t)
   const bot = story('/art/frequency.webp', '/art/zero.webp')
+  bot.prompt += '\n\n' + imageRules
   bot.characters[0].enabled = false
   bot.characters[0].description = privateMarker
   bot.lore.push({
@@ -542,7 +573,7 @@ test('AtelierX ZIP and a selected folder restore the same active manuscript, wit
   const archive = await source.download(bot, 'atelier')
   const entries = await unpack(archive)
   assert.ok(entries.has('_keywords.md'))
-  assert.ok(entries.has('메인.md'))
+  assert.equal(entries.get('메인.md')?.toString(), bot.prompt)
   assert.ok([...entries.keys()].every((path) => /\.(md|jsx)$/.test(path)))
   const title = '새 라디오'
   const fromZip = await target.imported('import?title=' + encodeURIComponent(title), archive)

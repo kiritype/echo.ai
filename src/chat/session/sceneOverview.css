@@ -1,0 +1,130 @@
+.scene-strip {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  min-width: 0;
+  height: 40px;
+  padding: 0 4px;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+}
+.scene-strip svg,
+.scene-overview svg {
+  flex: none;
+}
+.scene-strip svg:first-child,
+.scene-overview .scene-link {
+  color: var(--accent);
+}
+.scene-strip span {
+  flex: 1;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.scene-strip small,
+.scene-overview small,
+.scene-meta,
+.scene-overview .scene-empty {
+  font-size: 13px;
+  color: var(--muted);
+  font-weight: 500;
+}
+.scene-strip small {
+  max-width: 43%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.scene-overview {
+  min-width: 0;
+  color: var(--text);
+  line-height: 1.6;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+.scene-cover {
+  height: clamp(90px, 16vh, 142px);
+  overflow: hidden;
+  border-radius: 12px;
+  background: linear-gradient(125deg, var(--tint), var(--soft));
+  display: grid;
+  place-items: center;
+  color: var(--accent);
+}
+.scene-cover img {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  object-fit: cover;
+  object-position: center 35%;
+}
+.scene-place {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 17px;
+  margin: 12px 0 2px;
+}
+.scene-place strong,
+.scene-place small,
+.scene-meta,
+.scene-overview p {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.scene-place small {
+  max-width: 45%;
+}
+.scene-overview section {
+  margin-top: 14px;
+  border-top: 1px solid var(--line);
+  padding-top: 14px;
+}
+.scene-overview h3 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+  margin: 0;
+}
+.scene-overview p {
+  margin: 7px 0 0;
+  font-size: 14px;
+  -webkit-line-clamp: 4;
+}
+.scene-overview .scene-link {
+  width: 100%;
+  white-space: normal;
+  text-align: left;
+  justify-content: space-between;
+  min-height: 36px;
+  gap: 6px;
+  margin-top: 5px;
+  font-size: 13px;
+}
+.scene-overview .scene-link:hover:enabled {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+@media (pointer: coarse) {
+  .scene-overview .scene-link {
+    min-height: 44px;
+  }
+}
+@media (max-height: 520px) {
+  .scene-cover {
+    display: none;
+  }
+  .scene-place {
+    margin-top: 0;
+  }
+}
