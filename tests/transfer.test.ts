@@ -452,6 +452,83 @@ test('protected uploads and widgets decrypt only at their own path and only for 
   assert.equal((await fetch(origin + url)).status, 404)
 })
 
+test('AVIF bytes survive protected upload, gallery aliases and an Echo ZIP round trip', async (t) => {
+  const key = randomBytes(32)
+  const { dir, request, origin, api, download, imported } = await instance(t, key)
+  const original = await sharp({ create: { width: 8, height: 6, channels: 4, background: '#ae76008f' } })
+    .avif()
+    .toBuffer()
+  const { url } = await (await request('upload', original, 'image/avif')).json()
+  assert.match(url, /^\/uploads\/[a-f0-9-]{36}\.avif$/)
+  const alias = { path: '방송/첫장면.png', url }
+  await api('gallery', { revision: 1, folders: ['방송'], items: [{ id: randomUUID(), ...alias }] })
+  const bot = story(url, '/art/zero.webp')
+  bot.prompt += '\n![](/images/' + alias.path + ')'
+  bot.assets = [alias]
+  await api('bots', bot)
+  const zip = await download(bot, 'echo')
+  assert.deepEqual((await unpack(zip)).get(url.slice(1)), original)
+  const copy = await imported('import', zip)
+  assert.notEqual(copy.cover, url)
+  assert.match(copy.cover, /\.avif$/)
+  assert.equal(copy.characters[0].avatar, copy.cover)
+  assert.equal(copy.images[0].url, copy.cover)
+  assert.deepEqual(copy.assets, [{ ...alias, url: copy.cover }])
+  for (const path of [url, copy.cover]) {
+    const stored = await readFile(join(dir, path))
+    assert.deepEqual(openBox(key, stored, path.slice(1)), original)
+  }
+  for (const path of [url, '/images/' + alias.path, copy.cover]) {
+    const image = await fetch(origin + path)
+    assert.equal(image.headers.get('content-type'), 'image/avif')
+    assert.equal(image.headers.get('cache-control'), 'no-store')
+    assert.deepEqual(Buffer.from(await image.arrayBuffer()), original)
+  }
+})
+
+test('large AVIF uploads are scaled as before while Echo ZIP imports keep full resolution', async (t) => {
+  const { request, origin, imported } = await instance(t)
+  const original = await sharp({ create: { width: 2561, height: 10, channels: 3, background: '#ac0' } })
+    .avif()
+    .toBuffer()
+  const { url } = await (await request('upload', original, 'image/avif')).json()
+  assert.match(url, /\.webp$/)
+  const preview = await fetch(origin + url)
+  assert.equal((await sharp(await preview.arrayBuffer()).metadata()).width, 2560)
+  const path = 'uploads/large.avif'
+  const bot = story('/' + path, '/' + path)
+  const zip = await pack({ format: 'echo.ai/work', version: 1, bot }, [[path, original]])
+  const copy = await imported('import', zip)
+  assert.deepEqual(Buffer.from(await (await fetch(origin + copy.cover)).arrayBuffer()), original)
+})
+
+test('AVIF validation rejects broken pixels, sequence brands, appended bytes and mislabeled ZIP entries', async (t) => {
+  const { request, db, dir } = await instance(t)
+  const source = sharp({ create: { width: 8, height: 4, channels: 3, background: '#703040' } })
+  const original = await source.avif().toBuffer()
+  const broken = Buffer.from(original)
+  const mdat = broken.indexOf('mdat')
+  assert.ok(mdat > 0)
+  broken.fill(0, mdat + 4)
+  assert.equal((await sharp(broken).metadata()).format, 'heif')
+  const sequence = Buffer.from(original)
+  sequence.write('avis', 16)
+  const valid = 'uploads/poster.avif'
+  async function rejectZIP(name: string, data: Buffer) {
+    const bot = story('/' + valid, '/' + name)
+    const zip = await pack({ format: 'echo.ai/work', version: 1, bot }, [[valid, original], [name, data]])
+    assert.equal((await request('works/import', zip)).status, 400)
+    assert.deepEqual(await readdir(join(dir, 'uploads')), [])
+    assert.deepEqual(db.library().bots, [])
+  }
+  for (const data of [broken, sequence, Buffer.concat([original, Buffer.from('extra')])]) {
+    assert.equal((await request('upload', data, 'image/avif')).status, 400)
+    await rejectZIP('uploads/bad.avif', data)
+  }
+  await rejectZIP('uploads/wrong.avif', await source.webp().toBuffer())
+  await rejectZIP('uploads/wrong.webp', original)
+})
+
 test('a ZIP in progress is never staged in plaintext and is removed after failure', async (t) => {
   const { dir, origin } = await instance(t, randomBytes(32))
   const upload = httpRequest(origin + '/api/works/import', {

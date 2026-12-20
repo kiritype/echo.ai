@@ -18,6 +18,7 @@ import type { Store } from '../storage/store.ts'
 import { exportManuscript, importManuscript } from './atelier.ts'
 import { BOX_OVERHEAD, openBox, seal } from '../security/cryptoBox.ts'
 import { readMedia, saveUpload } from '../media/media.ts'
+import { checkStillAvif, decodePixels } from '../media/avif.ts'
 
 const MiB = 1024 * 1024
 const maxZip = 2048 * MiB
@@ -218,10 +219,15 @@ async function importZip(
     for (const url of refs) {
       signal.throwIfAborted()
       const data = await readEntry(zip, files.get(url.slice(1))!)
-      const info = await sharp(data, { limitInputPixels: 36000000 }).metadata()
-      if (info.format !== 'webp' || data.readUInt32LE(4) + 8 !== data.length)
+      const image = sharp(data, { limitInputPixels: 36000000 })
+      const info = await image.metadata()
+      const extension = url.endsWith('.avif') ? 'avif' : 'webp'
+      if (extension === 'avif') {
+        checkStillAvif(data, info)
+        await decodePixels(image)
+      } else if (info.format !== 'webp' || data.readUInt32LE(4) + 8 !== data.length)
         throw Error('유효한 WebP 이미지가 필요합니다.')
-      const name = await saveUpload(dataDir, data, key)
+      const name = await saveUpload(dataDir, data, key, extension)
       created.push(join(dataDir, name))
       remap.set(url, '/' + name)
     }

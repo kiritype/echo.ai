@@ -129,7 +129,7 @@ test('remote Markdown slots are per saved answer, never raw URLs, and respect ro
         shared,
         '<img src="https://media.invalid/raw.webp">',
         shared,
-        '![기차](https://media.invalid/two.png)',
+        '![기차](https://media.invalid/two.avif)',
       ].join('\n\n'),
     },
     { role: 'user', content: '계속' },
@@ -156,7 +156,7 @@ test('remote Markdown slots are per saved answer, never raw URLs, and respect ro
 
 test('static widgets expose readable state without running arbitrary component code or expressions', () => {
   const { room, bot } = sample()
-  bot.images.push({ id: 'plaza', name: 'bg_002', url: '/art/plaza.webp' })
+  bot.images.push({ id: 'plaza', name: 'bg_002', url: '/uploads/plaza.avif' })
   bot.components.push({
     id: 'state',
     name: 'Status',
@@ -167,7 +167,7 @@ test('static widgets expose readable state without running arbitrary component c
     role: 'assistant',
     content: [
       '<Signal place="공원" />',
-      '<Status data=\'{"위치":"광장","열쇠":0,"단서":["손수건"],"image":"/bg/002.webp"}\' />',
+      '<Status data=\'{"위치":"광장","열쇠":0,"단서":["손수건"],"image":"/bg/002.avif"}\' />',
       '<Status value={danger()} />',
     ].join('\n\n'),
   })
@@ -176,5 +176,5 @@ test('static widgets expose readable state without running arbitrary component c
   for (const value of ['공원', '상태창', '광장', '열쇠 · 0', '손수건', '표시할 수 없는 JSX'])
     assert.ok(result.includes(value), value)
   assert.doesNotMatch(result, /비공개 코드|danger/)
-  assert.deepEqual([...sources.values()], [{ path: '/art/plaza.webp' }])
+  assert.deepEqual([...sources.values()], [{ path: '/uploads/plaza.avif' }])
 })

@@ -6,6 +6,7 @@ import {
   displayAssets,
   galleryKey,
   localImagePath,
+  localImageUrl,
   type AssetBinding,
 } from '../../../shared/works/gallery.ts'
 import type { DisplayValue, renderWidget, WidgetState } from '../../widgets/component.ts'
@@ -26,9 +27,7 @@ export function resolveLocalImage(
   const path = localImagePath(src)
   if (path) {
     const key = galleryKey(path)
-    const file = assets?.find(
-      (a) => galleryKey(a.path) === key && /^\/(uploads|art)\/[\w-]+\.webp$/.test(a.url),
-    )
+    const file = assets?.find((a) => galleryKey(a.path) === key && localImageUrl.test(a.url))
     if (file) return { id: file.path, name: file.path, url: file.url }
   }
   if (!src.startsWith('asset:')) return
@@ -38,7 +37,7 @@ export function resolveLocalImage(
   } catch {
     return
   }
-  return images.find((item) => item.name === name && /^\/(uploads|art)\/[\w-]+\.webp$/.test(item.url))
+  return images.find((item) => item.name === name && localImageUrl.test(item.url))
 }
 
 function mountReplyImage(img: HTMLImageElement, path: string) {

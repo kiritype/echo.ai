@@ -161,7 +161,7 @@ test('tickets are one-use, expire and are required even for loopback reads, asse
   await api('library', undefined, 401, { cookie: old })
   await api('library', undefined, 403, { origin: 'https://example.org' })
   await api('library')
-  for (const path of ['/uploads/image.webp', '/api/jobs/events', '/api/widgets/' + '0'.repeat(64)]) {
+  for (const path of ['/uploads/image.webp', '/uploads/image.avif', '/api/jobs/events', '/api/widgets/' + '0'.repeat(64)]) {
     assert.equal((await fetch(origin + path)).status, 401)
   }
   assert.equal((await enter()).state, 'ready')
@@ -249,6 +249,7 @@ test('legacy data, backups, media and widgets round trip without leaving origina
     'before-uuid-1-initial-library.json',
     'initial-library.json',
     'uploads/test.webp',
+    'uploads/test.avif',
     'widgets/' + '0'.repeat(64) + '.js',
   ]
   for (const asset of assets) writeFileSync(join(root, asset), marker)

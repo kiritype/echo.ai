@@ -11,6 +11,9 @@ export type Gallery = {
 }
 
 export const galleryKey = (path: string) => path.normalize('NFC').toLowerCase()
+// Gallery aliases can keep the author's extension. Only these stored URLs resolve to image bytes.
+export const localImageUrl = /^\/(?:uploads\/[\w-]+\.(?:webp|avif)|art\/[\w-]+\.webp)$/
+export const isUploadUrl = (url: string) => url.startsWith('/uploads/') && localImageUrl.test(url)
 export const imageFile = /\.(?:png|webp|jpg|jpeg|avif|gif)$/i
 
 export function pathIssue(path: string) {

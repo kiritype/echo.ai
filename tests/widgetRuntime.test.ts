@@ -164,6 +164,8 @@ test('widget image references map to gallery keys, never arbitrary remote or loc
   const url = 'https://example.invalid/images/C001/001/001.webp'
   assert.equal(runtime.galleryKey(url), 'C001_001_001')
   assert.equal(runtime.galleryKey('/bg/012.webp'), 'bg_012')
+  assert.equal(runtime.galleryKey('/C001/001/001.avif'), 'C001_001_001')
+  assert.equal(runtime.galleryKey('/bg/012.avif'), 'bg_012')
   assert.equal(runtime.galleryKey('asset:배경-낮_1'), '배경-낮_1')
   for (const source of [
     undefined,
@@ -183,8 +185,62 @@ test('widget image references map to gallery keys, never arbitrary remote or loc
   const local = { id: 'a', name: 'C001_001_001', url: '/uploads/example.webp' }
   const key = 'asset:' + runtime.galleryKey(url)
   assert.equal(rich.resolveLocalImage(key, [local]), local)
+  const avif = { ...local, url: '/uploads/smile.avif' }
+  assert.equal(rich.resolveLocalImage(key, [avif]), avif)
+  const aliases = [{ path: '표정/미소.png', url: avif.url }]
+  assert.equal(rich.resolveLocalImage('/images/표정/미소.png', [], aliases)?.url, avif.url)
+  assert.equal(rich.resolveLocalImage(avif.url, [avif]), undefined)
+  assert.equal(rich.resolveLocalImage(key, [{ ...avif, url: '/art/smile.avif' }]), undefined)
   assert.equal(rich.resolveLocalImage(key, [{ ...local, url }]), undefined)
   assert.equal(rich.resolveLocalImage(key, []), undefined)
+})
+
+test('the widget bridge sends AVIF only to compatible frames, never fetching a supplied URL', async (t) => {
+  const local = { id: 'one', name: 'bg_012', url: '/uploads/scene.avif' }
+  let mime = 'image/avif'
+  const fetch = t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+    assert.equal(url, local.url)
+    assert.equal(init.redirect, 'error')
+    return new Response('frame', { headers: { 'Content-Type': mime } })
+  })
+  let closed = false
+  const browser = {
+    FileReader: class {
+      result = ''
+      onload = () => {}
+      readAsDataURL(file: Blob) {
+        this.result = 'data:' + file.type + ';base64,ZnJhbWU='
+        this.onload()
+      }
+    },
+    createImageBitmap: async () => ({ width: 40, height: 30, close: () => (closed = true) }),
+    document: {
+      createElement: () => ({
+        getContext: () => ({ drawImage() {} }),
+        toBlob: (done: (data: Blob) => void, type: string) => done(new Blob(['frame'], { type })),
+      }),
+    },
+  }
+  for (const key of Object.keys(browser)) {
+    const previous = Object.getOwnPropertyDescriptor(globalThis, key)
+    t.after(() => {
+      if (previous) Object.defineProperty(globalThis, key, previous)
+      else Reflect.deleteProperty(globalThis, key)
+    })
+  }
+  Object.assign(globalThis, browser)
+  const load = runtime.readWidgetImage
+  assert.equal(
+    await load([{ ...local, url: 'https://media.invalid/scene.avif' }], '/bg/012.avif', true),
+    undefined,
+  )
+  assert.equal(fetch.mock.callCount(), 0)
+  assert.equal(await load([local], '/bg/012.avif', true), 'data:image/avif;base64,ZnJhbWU=')
+  assert.equal(closed, false)
+  assert.equal(await load([local], '/bg/012.webp', false), 'data:image/webp;base64,ZnJhbWU=')
+  assert.equal(closed, true)
+  mime = 'image/svg+xml'
+  assert.equal(await load([local], '/bg/012.avif', true), undefined)
 })
 
 test('a prepared script is reused only for the same work, component name and exact code', async (t) => {

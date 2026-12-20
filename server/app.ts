@@ -1,7 +1,7 @@
 import express, { type Request, type Response, type ErrorRequestHandler } from 'express'
 import { z } from 'zod'
 import { mkdirSync } from 'node:fs'
-import { registerMedia, readMedia } from './media/media.ts'
+import { registerMedia, sendUpload } from './media/media.ts'
 import { registerReplyImages } from './media/replyImages.ts'
 import type { UsageEntry } from '../shared/securityTypes.ts'
 import { activeModel, runsLocally } from '../shared/models/modelRoutes.ts'
@@ -145,17 +145,9 @@ export function createApp(
   app.use('/api', express.json({ limit: '6mb' }))
   registerMedia(app, dataDir, options.mediaKey)
   registerReplyImages(app, db.db)
-  app.get(/^\/images\//i, async (req, res) => {
-    res.set('Cache-Control', 'no-store')
+  app.get(/^\/images\//i, (req, res) => {
     const path = localImagePath(req.path)
-    const file = path && galleryFile(db.db, path)
-    if (!file || !/^\/uploads\/[\w-]+\.webp$/.test(file)) return res.sendStatus(404)
-    try {
-      const bytes = await readMedia(dataDir, file.slice(1), options.mediaKey)
-      res.type('image/webp').send(bytes)
-    } catch {
-      res.sendStatus(404)
-    }
+    return sendUpload(res, dataDir, path && galleryFile(db.db, path), options.mediaKey)
   })
   app.get('/api/jobs', (req, res) => {
     res.json(req.query.feed === '1' ? jobs.feedSnapshot() : jobs.snapshot())

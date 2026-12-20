@@ -1,5 +1,6 @@
 import { ArrowRightLeft, ChevronDown, Plus, Trash2 } from 'lucide-react'
 import type { Bot, Memory, Room } from '../../../shared/types.ts'
+import { localImageUrl } from '../../../shared/works/gallery.ts'
 import { nextRelation, type relationPeople, reverseRelation } from './relationPeople.ts'
 
 type Relation = Memory['relations'][number]
@@ -7,7 +8,7 @@ type Relation = Memory['relations'][number]
 function Person({ name, avatar }: { name: string; avatar?: string }) {
   return (
     <span className="memory-person">
-      {avatar && /^\/(art|uploads)\/[\w-]+\.webp$/.test(avatar) ? (
+      {avatar && localImageUrl.test(avatar) ? (
         <img src={avatar} alt="" />
       ) : (
         <span aria-hidden="true">{Array.from(name)[0] || '?'}</span>

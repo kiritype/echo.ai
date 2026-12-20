@@ -44,11 +44,11 @@ function LocalImage({ src, onError, ...attrs }: React.ImgHTMLAttributes<HTMLImag
     function receive(event: MessageEvent) {
       if (event.source !== parent || event.data?.kind !== 'image' || event.data.id !== id) return
       const data = event.data.url
-      if (typeof data === 'string' && data.startsWith('data:image/webp;base64,')) setURL(data)
+      if (typeof data === 'string' && /^data:image\/(?:webp|avif);base64,/.test(data)) setURL(data)
       else failed.current?.({} as React.SyntheticEvent<HTMLImageElement>)
     }
     window.addEventListener('message', receive)
-    notify({ kind: 'image', id, src })
+    notify({ kind: 'image', id, src, avif: true })
     return () => window.removeEventListener('message', receive)
   }, [src])
   return url ? <img {...attrs} src={url} onError={onError} /> : null

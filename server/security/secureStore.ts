@@ -5,6 +5,7 @@ import { dirname, join } from 'node:path'
 import { Store } from '../storage/store.ts'
 import { upgradeBackupName } from '../storage/database.ts'
 import type { Settings } from '../../shared/types.ts'
+import { isUploadUrl } from '../../shared/works/gallery.ts'
 import { forStorage } from '../models/connections.ts'
 import { seal, openBox } from './cryptoBox.ts'
 import { atomicFile, safeFile, type Profile } from './protection.ts'
@@ -164,7 +165,7 @@ function assets(dir: string) {
     if (!existsSync(folder)) continue
     if (!lstatSync(folder).isDirectory()) throw Error('자료 폴더 연결을 확인하세요.')
     for (const name of readdirSync(folder)) {
-      if (sub === 'uploads' ? /^[\w-]+\.webp$/.test(name) : /^[\da-f]{64}\.js$/.test(name))
+      if (sub === 'uploads' ? isUploadUrl('/uploads/' + name) : /^[\da-f]{64}\.js$/.test(name))
         names.push(sub + '/' + name)
     }
   }

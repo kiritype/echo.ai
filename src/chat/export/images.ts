@@ -1,15 +1,15 @@
+import { localImageUrl } from '../../../shared/works/gallery.ts'
 import { localFetch } from '../../shared/api/api.ts'
 import { imageTypes } from '../../shared/api/files.ts'
 import type { BookImage, ImageSource, Transcript } from './book.ts'
 
-const local = /^\/(?:uploads|art)\/[\w-]+\.webp$/
 const reply = /^\/api\/reply-images\/[0-9a-f-]{36}\/(?:0|[1-9]\d{0,5})$/
 
 // Export only Echo's own image routes, with the same cookie and remote-image
 // permission checks as the conversation. Never fetch a message URL directly.
 export function imagePath({ path, external }: ImageSource, allowExternal: boolean) {
   if (!path) return
-  if (external ? allowExternal && reply.test(path) : local.test(path)) return path
+  if (external ? allowExternal && reply.test(path) : localImageUrl.test(path)) return path
 }
 
 class SessionExpired extends Error {}
