@@ -1,10 +1,9 @@
 import type { RefObject } from 'react'
 import { ImagePlus, Trash2 } from 'lucide-react'
+import { imageAccept } from '../../shared/api/files.ts'
 import { VaultImport } from '../../vault/VaultCopies.tsx'
 import { TextBox } from './SessionControls.tsx'
 import type { SessionEditor } from './sessionTypes.ts'
-
-export const imageTypes = ['image/png', 'image/jpeg', 'image/webp', 'image/gif', 'image/avif']
 
 type Props = SessionEditor & {
   file: RefObject<HTMLInputElement | null>
@@ -30,7 +29,7 @@ export function PersonaSettings({ prefs, edit, file, upload, conflict, blockedNa
         ref={file}
         type="file"
         hidden
-        accept={imageTypes.join(',')}
+        accept={imageAccept}
         onChange={(e) => {
           const image = e.target.files?.[0]
           if (image) upload(image)

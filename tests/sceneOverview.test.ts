@@ -88,6 +88,8 @@ test('scene panel keeps saved memory separate from local excerpts and does not e
   assert.match(html, /장기 기억 1개/)
   assert.match(html, /참고한 로어 2개 · 인물 연결 1개/)
   assert.doesNotMatch(html, /<iframe|<script|example.invalid/)
+  props.bot.cover = '/uploads/scene.avif'
+  assert.match(renderToStaticMarkup(createElement(SceneOverview, props)), /src="\/uploads\/scene\.avif"/)
   const strip = renderToStaticMarkup(createElement(SceneStrip, props))
   assert.match(strip, /현재 장면/)
   assert.match(strip, /1턴/)

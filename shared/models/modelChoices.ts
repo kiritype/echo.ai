@@ -1,5 +1,5 @@
 import { assign, activeModel, type ConnectedSettings, type Role } from './modelRoutes.ts'
-import type { ModelConnection, ModelRef, ModelConfig } from '../types.ts'
+import { defaultChatInput, type ModelConnection, type ModelRef, type ModelConfig } from '../types.ts'
 import { limits, modelInfo, rememberBudgets } from './modelCatalog.ts'
 
 export function sameModel(
@@ -24,7 +24,12 @@ export function modelRef(cfg: ModelConfig): ModelRef[] {
   return cfg.connectionId && cfg.model ? [{ connectionId: cfg.connectionId, model: cfg.model }] : []
 }
 
-export function selectModel(s: ConnectedSettings, role: Role, ref: ModelRef): ConnectedSettings {
+export function selectModel(
+  s: ConnectedSettings,
+  role: Role,
+  ref: ModelRef,
+  source: 'selection' | 'typing' = 'selection',
+): ConnectedSettings {
   const c = s.connections.find((c) => c.id === ref.connectionId)
   if (!c) throw new Error('삭제된 연결입니다. 모델을 다시 선택하세요.')
   const next = { ...assign(s[role], c), model: ref.model }
@@ -33,7 +38,9 @@ export function selectModel(s: ConnectedSettings, role: Role, ref: ModelRef): Co
     delete next.routerReasoning
     delete next.reasoningEffort
   }
-  return switchAssignment(s, { [role]: next, separate: role === 'memory' || s.separate })
+  // While typing an ID the previous value can be just a prefix. Only remember complete selections.
+  const change = { [role]: next, separate: role === 'memory' || s.separate }
+  return switchAssignment(s, change, source === 'typing' ? (s.modelBudgets ?? []) : undefined)
 }
 
 export function shareMemory(s: ConnectedSettings, shared: boolean) {
@@ -44,9 +51,9 @@ export function shareMemory(s: ConnectedSettings, shared: boolean) {
 export function switchAssignment(
   s: ConnectedSettings,
   change: Partial<Pick<ConnectedSettings, 'chat' | 'memory' | 'separate'>>,
+  stored = rememberBudgets(s),
 ): ConnectedSettings {
   const result = { ...s, ...change }
-  const stored = rememberBudgets(s)
   result.modelBudgets = stored
   for (const slot of ['chat', 'memory'] as const) {
     const chosen = activeModel(result, slot)
@@ -64,7 +71,8 @@ export function switchAssignment(
       result[slot] = { ...chosen, maxTokens: output }
     }
     const key = slot === 'chat' ? 'contextSize' : 'memorySize'
-    result[key] = Math.max(1024, Math.min(budget?.input ?? s[key], limits(info, output).maxInput ?? Infinity))
+    const input = budget?.input ?? (slot === 'chat' ? defaultChatInput : s.memorySize)
+    result[key] = Math.max(1024, Math.min(input, limits(info, output).maxInput ?? Infinity))
   }
   return result
 }

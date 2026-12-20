@@ -11,6 +11,7 @@ import {
   type TurnRecallMode,
 } from '../../shared/types.ts'
 import { SceneStrip } from './session/SceneOverview.tsx'
+import { readingStyle } from '../../shared/chat/reading.ts'
 import { runsLocally } from '../../shared/models/modelRoutes.ts'
 import { TurnMenu } from './messages/TurnMenu.tsx'
 import { TurnSearch } from './messages/TurnSearch.tsx'
@@ -414,7 +415,10 @@ export function Chat({
           />
         )}
         <div className="scroll" ref={log} onScroll={onScroll} inert={renaming}>
-          <div className="transcript" style={{ fontSize: prefs.fontSize, lineHeight: prefs.lineHeight }}>
+          <div
+            className="transcript"
+            style={{ fontSize: prefs.fontSize, lineHeight: prefs.lineHeight, ...readingStyle(prefs) }}
+          >
             {!docked && !full && <SceneStrip room={room} bot={combined} show={() => panel('scene')} />}
             <div className="opening">
               <span>첫 장면</span>

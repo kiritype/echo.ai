@@ -251,6 +251,23 @@ export function initializeDatabase(db: DatabaseSync) {
   db.exec(factStateSchema)
   db.exec('CREATE TABLE IF NOT EXISTS actor_library (id INTEGER PRIMARY KEY CHECK(id=1), body TEXT NOT NULL)')
   db.exec('CREATE TABLE IF NOT EXISTS image_gallery (id INTEGER PRIMARY KEY CHECK(id=1), body TEXT NOT NULL)')
+  db.exec(`CREATE TABLE IF NOT EXISTS image_packs (
+    pack_id INTEGER PRIMARY KEY, uuid TEXT NOT NULL UNIQUE,
+    bot_id TEXT NOT NULL UNIQUE REFERENCES bots(id) ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED
+  );
+  CREATE TABLE IF NOT EXISTS image_pack_files (
+    pack_id INTEGER NOT NULL REFERENCES image_packs(pack_id) ON DELETE CASCADE,
+    file_id INTEGER NOT NULL, hash TEXT NOT NULL, storage TEXT NOT NULL, mime TEXT NOT NULL,
+    bytes INTEGER NOT NULL, PRIMARY KEY(pack_id, file_id)
+  ) WITHOUT ROWID;
+  CREATE TABLE IF NOT EXISTS image_pack_entries (
+    id INTEGER PRIMARY KEY, pack_id INTEGER NOT NULL, file_id INTEGER NOT NULL,
+    lookup_key TEXT NOT NULL, source TEXT NOT NULL, name TEXT NOT NULL, role TEXT NOT NULL,
+    ordinal INTEGER NOT NULL, declared TEXT,
+    FOREIGN KEY(pack_id, file_id) REFERENCES image_pack_files(pack_id, file_id) ON DELETE CASCADE
+  );
+  CREATE INDEX IF NOT EXISTS image_pack_by_key ON image_pack_entries(pack_id, lookup_key, file_id);
+  CREATE INDEX IF NOT EXISTS image_pack_by_file ON image_pack_entries(pack_id, file_id)`)
   db.exec(`CREATE TABLE IF NOT EXISTS token_receipts (
     id INTEGER PRIMARY KEY, room_id TEXT NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
     body TEXT NOT NULL

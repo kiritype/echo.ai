@@ -59,6 +59,17 @@ test('remote raster images retain their bytes and use pinned TLS without credent
   assert.equal(first.agent.options.keepAlive, false)
 })
 
+test('remote AVIF rejects corrupt pixel data and invalid box lengths', async (t) => {
+  const { packets } = transport(t)
+  const data = await fixture().avif().toBuffer()
+  const corrupt = Buffer.from(data)
+  corrupt.fill(0, corrupt.indexOf('mdat') + 4)
+  for (const bytes of [corrupt, Buffer.concat([data, Buffer.from('extra')])]) {
+    packets.push({ headers: { 'content-type': 'image/avif' }, body: [bytes] })
+    await assert.rejects(load(), failure)
+  }
+})
+
 test('animated WebP frames and timing survive intact, but excessive frames and dimensions are rejected', async (t) => {
   const { packets } = transport(t)
   const animation = (pages: number) =>

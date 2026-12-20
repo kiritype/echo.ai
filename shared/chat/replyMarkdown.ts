@@ -1,11 +1,18 @@
 import { Marked, type Token } from 'marked'
-import { matchWidget } from '../widgets/widgetCall.ts'
+import { matchWidget, widgetSources } from '../widgets/widgetCall.ts'
+import { isImageKey } from '../works/imageKeys.ts'
 
 export function richBlocks(
   content: string,
   components: { name: string }[],
   onImage?: (href: string) => string,
 ) {
+  // Markdown must not introduce paragraphs or image slots inside an HTML document.
+  const output: { html?: string; jsx?: string }[] = []
+  if (/^\s*(?:<!doctype\s+html\b[^>]*>\s*)?<html\b/i.test(content) && /<\/html>\s*$/i.test(content)) {
+    output.push({ html: content })
+    return output
+  }
   const names = new Set(components.map((c) => c.name))
   // Recognize a registered invocation before Markdown consumes it and the
   // following lines as a raw HTML block. Let the lexer handle code fences.
@@ -21,6 +28,24 @@ export function richBlocks(
       },
     },
     extensions: [
+      {
+        name: 'packImage',
+        level: 'inline',
+        start: (src) => src.indexOf('<img="'),
+        tokenizer(src) {
+          if (this.lexer.state.inRawBlock) return
+          const match = /^<img="([^"\r\n]{3,200})">/.exec(src)
+          if (!match || !isImageKey(match[1])) return
+          const [raw, text] = match
+          return {
+            type: 'image',
+            raw,
+            text,
+            href: 'asset:pack/' + text,
+            tokens: [{ type: 'text', raw: text, text }],
+          }
+        },
+      },
       {
         name: 'galleryImage',
         level: 'inline',
@@ -46,13 +71,17 @@ export function richBlocks(
         tokenizer(src) {
           const match = matchWidget(src)
           if (match && names.has(match.name)) {
-            return { type: 'code', lang: 'jsx', raw: match.raw, text: match.jsx }
+            return {
+              type: 'code',
+              lang: 'jsx',
+              raw: match.raw,
+              text: match.jsx,
+            }
           }
         },
       },
     ],
   })
-  const output: { html?: string; jsx?: string }[] = []
   const pending: Token[] = []
   function flush() {
     if (pending.length) output.push({ html: markdown.parser(pending.splice(0)) })
@@ -66,18 +95,7 @@ export function richBlocks(
     ) {
       flush()
       if (lang === 'html') output.push({ html: token.text })
-      else {
-        let rest = token.text.trim()
-        const calls: { jsx: string }[] = []
-        while (rest) {
-          const match = matchWidget(rest)
-          if (!match || !names.has(match.name)) break
-          calls.push({ jsx: match.jsx })
-          rest = rest.slice(match.raw.length).trimStart()
-        }
-        if (rest || !calls.length) output.push({ jsx: token.text })
-        else output.push(...calls)
-      }
+      else for (const jsx of widgetSources(token.text, names)) output.push({ jsx })
     } else if (token.type === 'paragraph' && token.tokens && names.size) {
       // A line following prose without a blank separator stays in that
       // paragraph. Only split on actual line breaks, never inside code spans.

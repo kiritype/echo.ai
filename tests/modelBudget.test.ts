@@ -80,6 +80,43 @@ test('unified, independent and locally loaded context limits use the active rout
   )
 })
 
+test('an unseen chat model starts at 100,000 after switching away from a smaller context', (t) => {
+  const db = new Store(':memory:')
+  t.after(() => db.db.close())
+  const settings = connectedSettings(db.settings)
+  const connectionId = settings.chat.connectionId!
+  settings.modelCatalog = cacheModels(settings, {
+    [connectionId]: { options: [{ id: 'small', contextSize: 16384 }, { id: 'large', contextSize: 131072 }] },
+  })
+  const small = selectModel(settings, 'chat', { connectionId, model: 'small' })
+  assert.equal(small.contextSize, 13312)
+  db.saveSettings(small)
+  const reopened = connectedSettings(new Store(db.db).settings)
+  const large = selectModel(reopened, 'chat', { connectionId, model: 'large' })
+  assert.equal(large.contextSize, 100_000)
+  assert.equal(large.memorySize, 8192)
+  assert.equal(large.chat.maxTokens, 3072)
+  assert.equal(requestBudget(large, 'chat', 40_000).input, 91072)
+  assert.equal(requestBudget(large, 'chat', 3072, { connectionId, model: 'large', tokens: 6000 }).input, 6000)
+})
+
+test('typing a new model ID uses the default without saving budgets for partial IDs', (t) => {
+  const db = new Store(':memory:')
+  t.after(() => db.db.close())
+  const settings = connectedSettings(db.settings)
+  const connectionId = settings.chat.connectionId!
+  db.saveSettings({ ...settings, chat: { ...settings.chat, model: 'writer' }, contextSize: 6000 })
+  let draft = connectedSettings(db.settings)
+  for (const model of ['o', 'ot', 'other']) {
+    draft = selectModel(draft, 'chat', { connectionId, model }, 'typing')
+  }
+  db.saveSettings(draft)
+  const reopened = connectedSettings(new Store(db.db).settings)
+  assert.equal(reopened.contextSize, 100_000)
+  assert.deepEqual([...new Set(reopened.modelBudgets?.map((item) => item.model))].sort(), ['other', 'writer'])
+  assert.equal(selectModel(reopened, 'chat', { connectionId, model: 'writer' }, 'typing').contextSize, 6000)
+})
+
 test('per-connection budgets and sanitized catalog survive reopening, quick switches and unavailable lookups', (t) => {
   const db = new Store(':memory:')
   t.after(() => db.db.close())

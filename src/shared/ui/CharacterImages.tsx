@@ -2,6 +2,7 @@ import { useRef, useState } from 'react'
 import { Check, ImagePlus, Images, Link2Off, Plus, Search } from 'lucide-react'
 import type { Bot, Character } from '../../../shared/types.ts'
 import { retireExpression } from '../../../shared/characters/actors.ts'
+import { imageAccept } from '../api/files.ts'
 
 type Gallery = Bot['images']
 type Picture = Gallery[number]
@@ -182,7 +183,7 @@ function GalleryEditor({ person, label, images, change, upload, insert }: Props)
         hidden
         type="file"
         multiple
-        accept="image/png,image/jpeg,image/webp,image/avif,image/gif"
+        accept={imageAccept}
         onChange={(event) => {
           const files = Array.from(event.target.files ?? [])
           event.target.value = ''

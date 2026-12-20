@@ -1,10 +1,10 @@
 import { useRef } from 'react'
 import { FileUp, ImagePlus } from 'lucide-react'
-import { imageTypes } from '../api/files.ts'
+import { imageAccept } from '../api/files.ts'
 
 export function Picker({
   label,
-  accept = imageTypes.join(','),
+  accept = imageAccept,
   pick,
 }: {
   label: string

@@ -1,5 +1,7 @@
 import { createElement, type ReactNode } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
+import { statusFields } from '../../shared/widgets/statusFields.ts'
+import type { WidgetTuple } from '../../shared/widgets/widgetTuple.ts'
 import {
   invocation,
   literal,
@@ -11,7 +13,7 @@ import {
 } from '../../shared/widgets/widgetParser.ts'
 export { invocation, widgetInputs, type DisplayValue } from '../../shared/widgets/widgetParser.ts'
 
-type Component = { name: string; code: string }
+type Component = { name: string; code: string; tuple?: WidgetTuple }
 export type WidgetState = Map<string, Scalar>
 
 const tags = new Set(
@@ -32,15 +34,19 @@ export function renderWidget(source: string, components: Component[], state: Wid
     return { kind: 'interactive' as const, ...renderComponent(source, components, state) }
   } catch (error) {
     const { name, props } = widgetInputs(source)
-    requireSyntax(
-      components.some((item) => item.name === name),
-      '등록되지 않은 컴포넌트입니다. ' + name,
-    )
+    const component = components.find((item) => item.name === name)
+    requireSyntax(component, '등록되지 않은 컴포넌트입니다. ' + name)
+    const fields = component.tuple ? statusFields(props, component.tuple) : undefined
     return {
       kind: 'summary' as const,
       name,
       props,
-      reason: error instanceof Error ? error.message : '이 JSX 문법은 지원하지 않습니다.',
+      fields,
+      reason: component.tuple
+        ? '배열을 화면에 그리려면 검토한 React 컴포넌트를 준비하세요.'
+        : error instanceof Error
+          ? error.message
+          : '이 JSX 문법은 지원하지 않습니다.',
     }
   }
 }
@@ -51,6 +57,7 @@ export function renderComponent(source: string, components: Component[], state: 
   const { name, props } = invocation(source)
   const component = components.find((item) => item.name === name)
   requireSyntax(component, '등록되지 않은 컴포넌트입니다. ' + name)
+  requireSyntax(!component.tuple, '튜플은 검토된 React 컴포넌트에서 사용할 수 있습니다.')
   const root = parse(component.code)
   const values = new Map<string, Scalar>()
   const setters = new Map<string, string>()

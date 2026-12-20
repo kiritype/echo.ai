@@ -12,7 +12,8 @@ import {
   X,
 } from 'lucide-react'
 import type { Bot } from '../../../shared/types.ts'
-import { loreDependencyIssue } from '../../../shared/works/lore.ts'
+import { loreDependencyIssue, loreSource } from '../../../shared/works/lore.ts'
+import { evaluateLore } from '../../../shared/works/conditionalLore.ts'
 import { Picker } from '../../shared/ui/FilePicker.tsx'
 import { KeywordResult } from './KeywordResult.tsx'
 
@@ -35,6 +36,32 @@ type Props = {
 
 const normalize = (value: string) => value.normalize('NFKC').trim().toLowerCase()
 const name = (entry: Entry) => entry.title.trim() || '이름 없음'
+
+function ConditionalBody({ entry }: { entry: Entry }) {
+  const data = entry.conditional!
+  const source = loreSource(entry)
+  const result = evaluateLore(data)
+  return (
+    <div className="stack">
+      <strong>조건부 로어 · {data.parts.length}개 조각 · {data.order.length.toLocaleString('ko-KR')}개 구간</strong>
+      <small>
+        원문 {source.length.toLocaleString('ko-KR')}자 · 변수 {data.variables.length}개 ·
+        {result.reason
+          ? ' 키워드 확인에서 조건 오류를 확인하세요.'
+          : ' 기본 조건 적용 후 ' + result.content.length.toLocaleString('ko-KR') + '자'}
+        {result.last && ' · 시스템 지침 끝에 삽입'}
+      </small>
+      <details className="lore-advanced">
+        <summary>조각을 합친 원문 확인</summary>
+        <textarea aria-label="조건부 로어 원문" rows={7} readOnly value={source} />
+      </details>
+      <small>
+        조각과 순서표는 로어북 JSON이나 Echo 작품 ZIP에 함께 저장됩니다. 방마다 채팅방 설정의 입출력에서
+        변수를 바꿀 수 있습니다.
+      </small>
+    </div>
+  )
+}
 
 function KeywordField({ entry, update }: { entry: Entry; update: (keys: string[]) => void }) {
   // Keep the unfinished keyword in the draft as well, so saving or switching tabs can't drop it.
@@ -379,7 +406,7 @@ export function LoreEditor({
       entry.group ?? '',
       labels.get(entry.characterId ?? '') ?? '',
       ...entry.keywords,
-      entry.content,
+      loreSource(entry),
     ].some((s) => normalize(s).includes(term))
       ? [{ entry, index }]
       : [],
@@ -544,7 +571,7 @@ export function LoreEditor({
           const orderingNow = ordering === entry.id
           const status = !entry.enabled
             ? '사용 안 함'
-            : !entry.content.trim()
+            : !entry.conditional && !entry.content.trim()
               ? '내용 없음'
               : entry.always
                 ? '항상 포함'
@@ -607,7 +634,11 @@ export function LoreEditor({
                         </small>
                       )}
                     </span>
-                    <small>{entry.content.trimStart().slice(0, 160) || '설정 내용을 입력하세요.'}</small>
+                    <small>
+                      {entry.conditional
+                        ? '조건부 로어 · ' + entry.conditional.parts.length + '개 조각'
+                        : entry.content.trimStart().slice(0, 160) || '설정 내용을 입력하세요.'}
+                    </small>
                   </span>
                   <ChevronDown size={16} />
                 </button>
@@ -653,7 +684,9 @@ export function LoreEditor({
                         onChange={(e) => update({ title: e.target.value })}
                       />
                     </label>
-                    {textEditor('설정 내용', entry.content, (content) => update({ content }), 7)}
+                    {entry.conditional
+                      ? <ConditionalBody entry={entry} />
+                      : textEditor('설정 내용', entry.content, (content) => update({ content }), 7)}
                   </div>
                   <div className="stack">
                     <div className="row">

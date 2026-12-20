@@ -1,4 +1,5 @@
 import type { Bot } from '../types.ts'
+import { loreSource } from './lore.ts'
 
 // A gallery URL is a local alias, never a filesystem path.
 export type AssetBinding = { path: string; url: string }
@@ -11,6 +12,9 @@ export type Gallery = {
 }
 
 export const galleryKey = (path: string) => path.normalize('NFC').toLowerCase()
+// Gallery aliases can keep the author's extension. Only these stored URLs resolve to image bytes.
+export const localImageUrl = /^\/(?:uploads\/[\w-]+\.(?:webp|avif)|art\/[\w-]+\.webp)$/
+export const isUploadUrl = (url: string) => url.startsWith('/uploads/') && localImageUrl.test(url)
 export const imageFile = /\.(?:png|webp|jpg|jpeg|avif|gif)$/i
 
 export function pathIssue(path: string) {
@@ -43,7 +47,7 @@ export function workAssetText(bot: Bot) {
     bot.prompt,
     bot.greeting,
     ...(bot.openings ?? []).map((o) => o.content),
-    ...bot.lore.map((l) => l.content),
+    ...bot.lore.map(loreSource),
   ].join('\n')
 }
 

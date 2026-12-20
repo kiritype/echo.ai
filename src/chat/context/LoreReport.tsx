@@ -22,6 +22,10 @@ const exclusions: Record<LoreExclusion, [string, string]> = {
   dependency: ['의존성 미충족', '필요한 로어북 항목이 모두 포함되지 않았습니다.'],
   duplicate: ['중복 내용', '같은 인물에 이미 포함한 내용입니다.'],
   empty: ['빈 내용', '모델에 전달할 내용이 비어 있습니다.'],
+  condition: ['조건식 확인', '조건부 로어의 문법이나 지원하지 않는 명령을 확인하세요. 원문은 보내지 않았습니다.'],
+  variable: ['조건 변수 확인', '입출력 설정의 변수 값과 상태창의 날짜 및 필드 연결을 확인하세요.'],
+  position: ['삽입 위치 확인', '조건부 로어는 기본 위치와 시스템 지침 끝(@@depth 0)을 지원합니다.'],
+  bothBudgets: ['로어북 및 입력 한도', '남은 로어북 글자 수와 모델 입력 토큰 한도를 모두 초과합니다.'],
 }
 
 type Entry = LoreReport['included'][number] | LoreReport['excluded'][number]

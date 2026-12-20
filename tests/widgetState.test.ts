@@ -46,6 +46,40 @@ const reply = (content: string): Turn => ({ role: 'assistant', content })
 const first = reply('<Board line="@노선_1" />')
 const next = reply('도착했다.\n<Board line="하늘 역 (@노선_13)"\n zone={\'@푸른  정원\'} note="@기타" />')
 
+test('turn four finds ordinary lore in the latest registered status after the first input expires', () => {
+  const current: Bot = {
+    ...story,
+    components: [{ ...story.components[0], name: 'StatusBoard' }, story.components[1]],
+    stateWidget: undefined,
+    lore: ['달빛역', '야간', '은하', 'mode', '하늘'].map((key, i) => ({
+      ...story.lore[i],
+      keywords: [key],
+      scanTurns: 3,
+      includeOpening: false,
+    })),
+  }
+  const turns = [
+    user('은하'),
+    reply('<StatusBoard place="은하" />'),
+    user('이동'),
+    reply('출발했다.'),
+    user('계속'),
+    reply(`<StatusBoard data='{"mode":"야간","route":["달빛역"]}' />\n<Notice label="하늘" />`),
+    user('다음'),
+  ]
+  const ctx = buildContext(current, memory, turns, options)
+  assert.deepEqual(
+    ctx.loreReport.included.map(({ id, trigger }) => [id, trigger]),
+    [
+      ['0', 'state'],
+      ['1', 'state'],
+    ],
+  )
+  assert.deepEqual(ctx.activatedCharacters, [])
+  assert.deepEqual(ctx.messages, turns)
+  assert.doesNotMatch(JSON.stringify(ctx.loreReport), /달빛역|야간/)
+})
+
 test('opening search can be disabled for lore while keeping the greeting and character search', () => {
   const turns = [reply('역에서 하늘이 마중 나온다.'), user('다음')]
   const current = { ...story, loreIncludeOpening: false }
@@ -95,10 +129,11 @@ test('shared image lists preserve individual directions and exclude unselected c
   assert.doesNotMatch(ctx.system, /인사/)
 })
 
-test('only configured string props recall code entries without changing narrative or memory', () => {
+test('only configured props recall codes and ordinary lore without changing narrative or memory', () => {
   const turns = [user('시작'), first, user('이동'), next, user('다음')]
   const ctx = buildContext(story, memory, turns, options)
-  assert.deepEqual(ctx.activatedLore, ['2', '3'])
+  assert.deepEqual(ctx.activatedLore, ['2', '3', '0'])
+  assert.ok(ctx.loreReport.included.every((entry) => entry.trigger === 'state'))
   assert.deepEqual(ctx.activatedFacts, [])
   assert.deepEqual(ctx.activatedCharacters, [])
   assert.deepEqual(ctx.messages, turns)
@@ -126,9 +161,60 @@ test('a branch reads only its most recent valid assistant call, even beyond the 
   assert.deepEqual(ctx.messages, [draft])
   assert.deepEqual(inspect(earlier).activatedLore, ['1'])
   assert.deepEqual(inspect([...earlier, reply('<Board line="대기" />')]).activatedLore, [])
-  assert.deepEqual(inspect([...earlier, reply('<Board line={["@기타"]} />')]).activatedLore, [])
+  assert.deepEqual(inspect([...earlier, reply('<Board line={["@기타"]} />')]).activatedLore, ['4'])
   assert.deepEqual(inspect([...earlier, reply('<Board zone="@푸른 정원사" />')]).activatedLore, [])
   assert.deepEqual(inspect([user('@노선_13')]).activatedLore, ['2'])
+})
+
+test('selected fields also read data properties and supported repairs without leaking other props', () => {
+  for (const source of [
+    `<Board data='{"line":"@노선_13","note":"역"}' />`,
+    `<Board data='{"line":"@노선_13","note":"역"} />`,
+    `<Board data={{line:"@노선_13",note:"역"}} />`,
+    `~~~jsx\n<Board line="@노선_13" note="역" />;\n~~~`,
+  ]) {
+    const ctx = buildContext(
+      story,
+      memory,
+      [user('가'), first, user('나'), reply(source), user('다')],
+      options,
+    )
+    assert.deepEqual(ctx.activatedLore, ['2'], source)
+  }
+})
+
+test('malformed status JSON cannot turn field names into keywords', () => {
+  for (const keywordProps of [[], ['data', 'zone']]) {
+    const current = { ...story, stateWidget: { name: 'Board', keywordProps } }
+    const call = reply(`<Board data='{"역":"@기타",}' zone="@노선_1" />`)
+    const ctx = buildContext(current, memory, [user('가'), call, user('나')], options)
+    assert.deepEqual(ctx.activatedLore, ['1'])
+  }
+})
+
+test('a status respects the lore window, opening, inverse rule and latest valid assistant state', () => {
+  const current = {
+    ...story,
+    stateWidget: { name: 'Board', keywordProps: [] },
+    lore: [
+      { ...story.lore[0], scanTurns: 2 },
+      { ...story.lore[0], id: 'inverse', inverse: true, scanTurns: 2 },
+      { ...story.lore[1], scanTurns: 2 },
+      { ...story.lore[0], id: 'no-opening', scanTurns: 2, includeOpening: false },
+    ],
+  }
+  const board = reply('<Board data={{place:"역", code:"@노선_1"}} />')
+  const inspect = (turns: Turn[]) => buildContext(current, memory, turns, options).activatedLore
+  assert.deepEqual(inspect([board, user('가')]), ['1', '0'])
+  const saved = [user('출발'), board]
+  assert.deepEqual(inspect([...saved, user('가')]), ['1', '0', 'no-opening'])
+  assert.deepEqual(inspect([...saved, user('가'), reply('흐림'), user('나')]), ['inverse'])
+  assert.deepEqual(inspect([...saved, user('가'), reply('<Board place="다리" />'), user('역')]), [
+    '0',
+    'no-opening',
+  ])
+  assert.deepEqual(inspect([user('가'), reply('<Board place={run()} />'), user(board.content)]), ['inverse'])
+  assert.deepEqual(inspect([user('가'), reply('<Board data={{역:5}} />'), user('나')]), ['inverse'])
 })
 
 test('closed JSX fences support multiple registered calls and respect the latest one', () => {

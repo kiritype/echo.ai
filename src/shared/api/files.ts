@@ -1,14 +1,23 @@
 import { localFetch } from './api.ts'
 
 export const imageTypes = ['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/avif']
+export const imageAccept = [...imageTypes, '.avif'].join(',')
+
+export function uploadType(file: File) {
+  if (imageTypes.includes(file.type)) return file.type
+  // Some file pickers have no MIME mapping for AVIF. The server still verifies the bytes.
+  if ((!file.type || file.type === 'application/octet-stream') && /\.avif$/i.test(file.name))
+    return 'image/avif'
+}
 
 export async function upload(file: File) {
-  if (!imageTypes.includes(file.type) || !file.size || file.size > 10 * 1024 * 1024) {
+  const type = uploadType(file)
+  if (!type || !file.size || file.size > 10 * 1024 * 1024) {
     throw new Error('10MB 이하의 JPG, PNG, WebP, GIF 또는 AVIF 이미지를 선택하세요.')
   }
   const response = await localFetch('/api/upload', {
     method: 'POST',
-    headers: { 'Content-Type': file.type },
+    headers: { 'Content-Type': type },
     body: file,
   })
   const data = await response.json()

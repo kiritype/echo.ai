@@ -7,6 +7,7 @@
 | 앱이 열리지 않거나 모델 목록이 비어 있음 | [연결 오류](troubleshooting.md#연결-오류) |
 | 첫 대사 뒤에 답변이 없거나 기억 갱신에 실패함 | [응답 오류](troubleshooting.md#응답-오류) |
 | 작품이 사라졌거나 백업으로 돌아가야 함 | [데이터 복구](troubleshooting.md#데이터-복구) |
+| 설명서를 봐도 해결되지 않음 | [문의와 오류 제보](troubleshooting.md#문의와-오류-제보) |
 
 ## 연결 오류
 
@@ -104,4 +105,9 @@ Echo의 오류 번호와 [Google AI Studio의 키 목록](https://aistudio.googl
 
 [변경 기록](changelog.md)에서 최근 달라진 동작도 확인하세요.
 
-> 문제가 계속되면 **⋯ → 오류 제보 및 제안**에서 앱 버전, 재현 순서, 오류 문구를 알려 주세요. 공개 글과 캡처에서 일회용 링크, API 키, 개인 대화, 작품 원문과 사용자 폴더 경로를 지워 주세요.
+## 문의와 오류 제보
+
+- 사용법이 궁금하면 AtelierX와 함께 쓰는 [Discord 커뮤니티](https://discord.gg/WVBzAu3FET)의 **help** 채널에서 **Echo.ai** 태그를 선택해 질문하세요.
+- 오류나 개선 제안은 앱의 **⋯ → 오류 제보 및 제안** 또는 [GitHub Issues](https://github.com/kiritype/echo.ai/issues/new/choose)에서 접수할 수 있습니다. 오류를 제보할 때는 앱 버전, 재현 순서, 오류 문구를 함께 적어 주세요.
+
+> 공개 글과 캡처에서 API 키, 비밀번호, 일회용 링크, QR 코드와 인증 번호, 개인 대화, 작품 원문, 사용자 폴더 경로를 지워 주세요.

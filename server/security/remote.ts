@@ -6,6 +6,8 @@ import express, { type Request, type Response, type ErrorRequestHandler } from '
 import type { RemoteAction, RemoteAuthRequest, RemoteStatus } from '../../shared/remote.ts'
 import type { createRemoteAuth } from './remoteAuth.ts'
 import type { SecurityStatus } from '../../shared/securityTypes.ts'
+import { isUploadUrl } from '../../shared/works/gallery.ts'
+import { isImagePackUrl } from '../../shared/works/imageKeys.ts'
 import { resolve } from 'node:path'
 import { serveProduction } from '../http/static.ts'
 import { runServe, type ServeDriver, type ServeEndpoint } from './tailscale.ts'
@@ -36,15 +38,18 @@ const roomEdit =
   /^\/api\/rooms\/[0-9a-f-]{36}\/(?:prefs|cast|guests|memory|summarize|turn-recall|edit|delete-pair)$/
 const workRead = /^\/api\/bots\/[0-9a-f-]{36}\/(?:history|export)$/
 const workWrite = /^\/api\/bots\/[0-9a-f-]{36}\/(?:favorite|delete|rooms|export-check)$/
-const media = /^\/(?:uploads\/[\w-]+\.webp|api\/widgets\/[a-f0-9]{64}|api\/reply-images\/[0-9a-f-]{36}\/\d+)$/
+const media = /^\/api\/(?:widgets\/[a-f0-9]{64}|reply-images\/[0-9a-f-]{36}\/\d+)$/
 
 // Keep launch, credential, OAuth and security routes out of the paired API.
 function mobileRoute(method: string, path: string) {
+  if (method === 'HEAD') return isImagePackUrl(path)
   if (method === 'GET')
     return (
       roomRead.test(path) ||
       workRead.test(path) ||
       media.test(path) ||
+      isUploadUrl(path) ||
+      isImagePackUrl(path) ||
       path.startsWith('/images/') ||
       [
         '/api/library',

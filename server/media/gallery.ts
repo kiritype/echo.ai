@@ -89,7 +89,7 @@ export function saveGallery(db: DatabaseSync, root: string, input: unknown): Gal
     }
   }
   // Removing an entry only unlists it. Previous messages and copies keep
-  // their original local WebP and never resolve paths against this live index.
+  // their original local image and never resolve paths against this live index.
   next.revision++
   db.prepare('INSERT OR REPLACE INTO image_gallery(id,body) VALUES(1,?)').run(JSON.stringify(next))
   return readGallery(db)
