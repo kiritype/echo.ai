@@ -1,4 +1,5 @@
 import { combinedBot } from '../../../shared/characters/cast.ts'
+import { widgetPackKey } from '../../../shared/works/imageKeys.ts'
 import { richBlocks } from '../../../shared/chat/replyMarkdown.ts'
 import type { Bot, Room } from '../../../shared/types.ts'
 import { resolveLocalImage, widgetImage } from '../../shared/ui/RichText.tsx'
@@ -16,17 +17,18 @@ function widgetParts(source: string, bot: Bot, markup: typeof readMarkup) {
   const call = widgetInputs(source)
   if (!bot.components.some((c) => c.name === call.name)) throw Error()
   const { name, props } = call
+  let fields = props
   if (name === 'Asset') {
-    const file = widgetImage(props, bot.images)
+    const file = widgetImage(props, bot.images, bot.imagePack)
     const person = file && bot.characters.find((c) => c.id === file.characterId)
     result.push({ file, alt: person?.name || '표정 이미지' })
-    if (file) for (const key of ['c', 'o', 'e']) props.delete(key)
+    if (file) for (const key of ['c', 'o', 'e', 'src']) props.delete(key)
   } else {
     const view = renderWidget(source, bot.components, new Map())
     if (view.kind === 'interactive') {
       const visible = markup(view.html).flatMap((p) => ('text' in p ? [p.text] : []))
       if (visible.length) return visible
-    }
+    } else if (view.fields) fields = view.fields
     result.push(name === 'Status' || name === bot.stateWidget?.name ? '상태창' : name)
   }
 
@@ -40,16 +42,22 @@ function widgetParts(source: string, bot: Bot, markup: typeof readMarkup) {
     }
     // React widgets can point to local gallery entries using a coded path.
     // Arbitrary strings and nested markup stay text, never remote requests.
-    const image = widgetKey(value)
+    const packed =
+      bot.imagePack &&
+      typeof value === 'string' &&
+      (/^(?:src|image|asset|img|photo|avatar|picture)$/i.test(key) || /^(?:asset:|<img=")/.test(value))
+        ? widgetPackKey(value)
+        : undefined
+    const image = packed ? 'pack/' + packed : widgetKey(value)
     if (image) {
-      const file = resolveLocalImage('asset:' + image, bot.images)
+      const file = resolveLocalImage('asset:' + image, bot.images, undefined, bot.imagePack)
       result.push({ file, alt: '작품 이미지' })
       return
     }
     const text = value === true ? '예' : value === false ? '아니요' : String(value ?? '')
     result.push(key + ' · ' + (text || '값 없음'))
   }
-  for (const [key, value] of props) field(key, value)
+  for (const [key, value] of fields) field(key, value)
   return result
 }
 
@@ -108,7 +116,7 @@ export function transcript(room: Room, work: Bot, markup = readMarkup): Transcri
         return
       }
       // No fallback to current gallery bindings for old /images/... aliases.
-      const file = resolveLocalImage(src, bot.images, assets)
+      const file = resolveLocalImage(src, bot.images, assets, bot.imagePack)
       if (!file && /^https?:\/\//i.test(src)) {
         add('unsupported-' + src, alt || '외부 이미지', {
           external: true,

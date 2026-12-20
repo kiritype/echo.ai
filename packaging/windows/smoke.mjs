@@ -11,6 +11,8 @@ import { DatabaseSync } from 'node:sqlite'
 import { pipeline } from 'node:stream/promises'
 import { setTimeout as delay } from 'node:timers/promises'
 import { openPromise } from 'yauzl'
+import { defaultPrompts } from '../../shared/types.ts'
+import { platformPromptV010 } from '../../tests/platformPromptFixture.ts'
 
 const name = 'Echo-AI-windows-x64.zip'
 const archive = resolve(import.meta.dirname, '../../release', name)
@@ -118,7 +120,7 @@ const sampleKey = randomBytes(32).toString('hex')
 let upload
 const imagePath = '이슬/1/95.png'
 const galleryRoute = 'images/' + imagePath
-const responseText = '테스트 응답\n![](/' + galleryRoute + ')'
+const responseText = `테스트 응답\n![](/${galleryRoute})\n\n<StatusBoard data='{"place":"매화역"}' />`
 
 async function check(phase) {
   const launcher = start()
@@ -207,6 +209,9 @@ async function check(phase) {
       assert.equal(await command('update-status'), 'idle')
     }
     const { bots, rooms, settings } = await api('library')
+    assert.equal(settings.contextSize, 100_000)
+    assert.equal(settings.platformPrompt, defaultPrompts.platformPrompt)
+    assert.doesNotMatch(settings.platformPrompt, /상대의 반응부터|명시하거나 위임하지 않은|사용자 차례가 오면/)
     const costDisplay = { currency: 'KRW', exchangeRate: 1412.54, extraPercent: 3.42 }
     if (phase !== 'first') assert.deepEqual(settings.costDisplay, costDisplay)
     assert.equal(settings.labs.namesakes, phase !== 'first')
@@ -222,6 +227,32 @@ async function check(phase) {
       await api('gallery', { revision: 1, folders: ['이슬', '이슬/1'], items: [item] })
       assert.equal((await get(galleryRoute)).headers.get('content-type'), 'image/webp')
       const { id } = await api('example', {})
+      const [example] = (await api('library')).bots
+      await api('bots', {
+        ...example,
+        components: [
+          ...example.components,
+          {
+            id: 'board',
+            name: 'StatusBoard',
+            description: '상태창',
+            code: 'function StatusBoard({data}) { return <div>{data.place}</div> }',
+          },
+        ],
+        lore: [
+          ...example.lore,
+          {
+            id: 'station',
+            title: '승강장',
+            keywords: ['매화역'],
+            content: '승강장은 지하 2층에 있다.',
+            always: false,
+            enabled: true,
+            scanTurns: 3,
+            includeOpening: false,
+          },
+        ],
+      })
       const room = await api('bots/' + id + '/rooms', {})
       const library = await api('actors')
       const expression = { id: randomUUID(), outfit: '', emotion: '웃음', description: '', url }
@@ -346,10 +377,15 @@ async function check(phase) {
         const sample = await api('bots/' + id + '/rooms', {})
         const path = 'rooms/' + sample.id
         assert.equal(sample.prefs.historyTurns, 10)
+        const draft = { content: '회중시계' }
+        assert.match((await api(path + '/context', draft)).system, /\[사칭 방지\]/)
         await api(path + '/prefs', {
           title: sample.title,
-          prefs: { ...sample.prefs, memoryInterval: 0 },
+          prefs: { ...sample.prefs, memoryInterval: 0, noImpersonation: false },
         })
+        const unguarded = await api(path + '/context', draft)
+        assert.ok(unguarded.system.startsWith(settings.platformPrompt))
+        assert.doesNotMatch(unguarded.system, /\[사칭 방지\]/)
         for (let i = 0; i < 12; i++) {
           const result = await get('api/' + path + '/send', {
             count: sample.count + i * 2,
@@ -360,6 +396,7 @@ async function check(phase) {
         }
         assert.equal(requests, 14)
         const [receipt] = await api(path + '/receipts')
+        assert.equal(receipt.inputLimit, 100_000)
         assert.equal(receipt.historyIncluded, 10)
         assert.equal(receipt.recallReport.included[0].source, 'chunk')
         assert.deepEqual(receipt.recallReport.included.map((hit) => hit.turn), [1])
@@ -417,11 +454,19 @@ async function check(phase) {
         replies[requests] = '열쇠를 옮겼다.'
         replies[requests + 1] = JSON.stringify({ summary: '이동 완료', facts: [location('옷장')], relations: [] })
         const history = 'rooms/' + room.id
+        const content = '열쇠를 옮겨 줘.'
+        const next = await api(history + '/context', { content })
+        assert.match(next.system, /승강장은 지하 2층에 있다/)
+        assert.equal(next.loreReport.included.find((entry) => entry.id === 'station')?.trigger, 'state')
         const sent = await get('api/' + history + '/send', {
-          count: original.count, content: '열쇠를 옮겨 줘.', retry: false,
+          count: original.count, content, retry: false,
         })
         assert.ok(JSON.parse((await sent.text()).trim().split('\n').at(-1)).done)
         const moved = await api(history)
+        const answer = (await api(history + '/receipts')).find((entry) => entry.messageId === moved.messageIds.at(-1))
+        assert.deepEqual(answer.loreReport, next.loreReport)
+        assert.doesNotMatch(JSON.stringify(answer.loreReport), /매화역|지하 2층/)
+        console.log('Bundled 100,000-token chat input, status-only lore and receipt verified')
         assert.equal(moved.memory.facts[0].validUntil, 2)
         assert.equal(moved.memory.facts[1].validFrom, 2)
         const current = await api(history + '/context', { content: '열쇠 위치' })
@@ -440,6 +485,8 @@ async function check(phase) {
         mock.closeAllConnections()
         if (mock.listening) await mock[Symbol.asyncDispose]()
       }
+      // On the next launch, exercise the same upgrade path as an unedited v0.1.0 profile.
+      await api('settings', { ...(await api('library')).settings, platformPrompt: platformPromptV010 })
     } else {
       assert.equal(bots.length, 1)
       assert.equal(rooms.length, 1)
@@ -472,6 +519,8 @@ async function check(phase) {
       assert.equal(actors.items[0].expressions[0].url, '/' + upload)
       assert.ok(!bots[0].characters.some((c) => c.portable))
       const context = await api('rooms/' + room.id + '/context', { content: '방에 들어간다.' })
+      assert.equal(context.inputLimit, 100_000)
+      assert.equal(context.loreReport.included.find((entry) => entry.id === 'station')?.trigger, 'state')
       assert.match(context.system, /견습 기사/)
       assert.equal(room.messages.at(-1).content, responseText)
       const gallery = await api('gallery')

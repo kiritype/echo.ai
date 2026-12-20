@@ -17,6 +17,7 @@ import { characterLabels } from '../shared/characters/characterNames.ts'
 import { labEnabled, roomLabs } from '../labs/registry.ts'
 import { cacheModels, costUsd } from '../shared/models/modelCatalog.ts'
 import { seedIds, seeds } from '../server/storage/seeds.ts'
+import { phoneCall, phoneWork } from './tupleFixture.ts'
 import { summarizeReceipts, type TokenReceipt } from '../shared/chat/tokenReceipt.ts'
 import type {
   Context,
@@ -88,9 +89,19 @@ test('a fresh database without a local library stays empty, even if a file appea
   const { write, open } = await localLibrary(t)
   const saved = open()
   assert.deepEqual(saved.bots, [])
-  assert.equal(saved.settings.contextSize, 6000)
+  assert.equal(saved.settings.contextSize, 100_000)
   await write(JSON.stringify([{ ...seeds[0], prompt: '가'.repeat(8000) }]))
   assert.deepEqual(open(), saved)
+})
+
+test('first launch stores conditional main instructions before room choices are available', async (t) => {
+  const { write, open } = await localLibrary(t)
+  const prompt = '{{#when::{{getvar::season}}::is::winter}}눈{{/when}}'
+  await write(JSON.stringify([{ ...seeds[0], prompt, autoImageKeys: false }]))
+  const first = open()
+  assert.equal(first.bots[0].prompt, prompt)
+  assert.equal(first.bots[0].autoImageKeys, false)
+  assert.deepEqual(open(), first)
 })
 
 test('seed stories keep distinct UUIDs and use their original aliases for cover art', () => {
@@ -148,21 +159,21 @@ test('invalid initial libraries fail atomically and an explicit empty array is r
   assert.deepEqual(open().bots, [])
 })
 
-test('an imported library sizes chat once for its largest mandatory prompt and respects later edits', async (t) => {
+test('an imported library keeps the default chat limit and respects later edits', async (t) => {
   const { write, open } = await localLibrary(t)
   const large = { ...seeds[0], prompt: '가'.repeat(7000) }
   await write(JSON.stringify([seeds[1], large]))
   const saved = open()
-  assert.equal(saved.settings.contextSize, 16384)
+  assert.equal(saved.settings.contextSize, 100_000)
   assert.equal(saved.settings.memorySize, 8192)
-  assert.equal(open().settings.contextSize, 16384)
+  assert.equal(open().settings.contextSize, 100_000)
   open((db) => db.saveSettings({ ...db.settings, contextSize: 3072 }))
   assert.equal(open().settings.contextSize, 3072)
 })
 
 test('new chat budgets skip optional profiles, include mandatory ones and respect the maximum', async (t) => {
   for (const [always, expected] of [
-    [false, 6000],
+    [false, 100_000],
     [true, 131072],
   ] as const) {
     const { write, open } = await localLibrary(t)
@@ -245,6 +256,83 @@ async function setup(t: TestContext, stories = seeds, options?: Parameters<typeo
   }
   return { base, api, request, initial, path, send, replies, calls, routes, reports, resetApprovals }
 }
+
+test('tuple state survives reload, rewinds for regeneration and stays separate on a branch', async (t) => {
+  const { api, initial, path, send, replies, calls } = await setup(t, [phoneWork])
+  await api(path + '/prefs', {
+    title: initial.title,
+    prefs: { ...initial.prefs, memoryInterval: 0, historyTurns: 0 },
+  })
+  const saved = (await api<Library>('library')).bots.find((bot) => bot.id === phoneWork.id)
+  assert.deepEqual(saved?.components[0].tuple, phoneWork.components[0].tuple)
+  const first = phoneCall()
+  const second = phoneCall('해변')
+  const replacement = phoneCall('정원')
+  replies.push(first, second, replacement)
+  assert.ok((await send(initial.count, '출발')).at(-1)?.done)
+  const reload = await api(path)
+  assert.equal(reload.messages.at(-1)?.content, first)
+  assert.ok((await send(reload.count, '계속')).at(-1)?.done)
+  const sent = calls[1].messages.map((m) => m.content).join('\n')
+  assert.equal(sent.split('[[3,2],[8,0]]').length, 2)
+  assert.equal(sent.split('<Phone d=').length, 2)
+  assert.match(sent, /강당/)
+  assert.doesNotMatch(sent, /미확인|답장한다/)
+  const room = await api(path)
+  const branch = await api(path + '/branch', { count: room.count })
+  const preview = (where: string, retry = false) =>
+    api<Context>(where + '/context', { content: retry ? '' : '다음', retry })
+  assert.deepEqual((await preview(path)).activatedLore, ['entry1'])
+  const before = await preview(path, true)
+  assert.deepEqual(before.activatedLore, ['entry0'])
+  assert.doesNotMatch(before.system, /해변/)
+  assert.ok((await send(room.count, '', true)).at(-1)?.done)
+  assert.equal((await api(path)).messages.at(-1)?.content, replacement)
+  assert.deepEqual((await preview(path)).activatedLore, ['entry2'])
+  assert.deepEqual((await preview('rooms/' + branch.id)).activatedLore, ['entry1'])
+  assert.equal((await api('rooms/' + branch.id)).messages.at(-1)?.content, second)
+})
+
+test('empty preview reserves the same keyword window as the next input without sending a blank message', async (t) => {
+  const sample = {
+    ...seeds[0],
+    characters: [
+      ...seeds[0].characters,
+      { id: 'guest', name: '정원', description: '여행자', avatar: '', always: false, scanTurns: 1 },
+    ],
+    components: [
+      { id: 'status', name: 'Status', code: 'function Status(){return <div/>}', description: '현재 장소' },
+    ],
+    lore: ['달빛역', '우체국', '정원', '별빛'].map((word, i) => ({
+      id: String(i),
+      title: word,
+      keywords: [word],
+      content: word,
+      always: false,
+      enabled: true,
+      scanTurns: [3, undefined, 1, 2][i],
+    })),
+  }
+  const { api, path, initial, send, replies } = await setup(t, [sample])
+  await api(path + '/prefs', { title: initial.title, prefs: { ...initial.prefs, memoryInterval: 0 } })
+  replies.push('도착.\n<Status place="달빛역" />', '비가 온다.', '정원에 별빛이 비친다.')
+  for (const [i, content] of ['출발', '우체국', '다음'].entries()) {
+    assert.ok((await send(initial.count + i * 2, content)).at(-1)?.done)
+  }
+  const preview = (content: string, retry = false) => api<Context>(path + '/context', { content, retry })
+  const empty = await preview('')
+  const filled = await preview('계속')
+  assert.equal(empty.turnNumber, 4)
+  assert.deepEqual(filled.activatedLore, ['3'])
+  assert.deepEqual(empty.loreReport, filled.loreReport)
+  assert.deepEqual(empty.activatedCharacters, filled.activatedCharacters)
+  assert.ok(!empty.activatedCharacters.includes('guest'))
+  assert.equal(empty.inputParts.input, 0)
+  assert.deepEqual(empty.messages, filled.messages.slice(0, -1))
+  const retry = await preview('', true)
+  assert.equal(retry.turnNumber, 3)
+  assert.deepEqual(retry.activatedLore, ['1', '0'])
+})
 
 test('hybrid recall is room scoped, validates replies and cancels stale inference before sending', async (t) => {
   const seen: { ask: string; docs: { turn: number; text: string }[] }[] = []
@@ -1661,15 +1749,22 @@ test('a missing last exchange requires confirmation before a send or retry start
   }
 })
 
-test('a first chat with a long imported prompt has room for the opening and a user message', async (t) => {
-  const prompt = '가'.repeat(7000)
-  const { api, path } = await setup(t, [{ ...seeds[0], prompt }])
+test('a first chat has a 100,000-token input limit in the preview and receipt', async (t) => {
+  const prompt = '가'.repeat(40_000)
+  const { api, path, initial, send, replies, calls } = await setup(t, [{ ...seeds[0], prompt }])
   const draft = '나'.repeat(4096)
   const preview = await api<Context>(path + '/context', { content: draft })
   assert.ok(preview.system.includes(prompt))
   assert.match(preview.system, /\[첫 대사\]/)
   assert.deepEqual(preview.messages, [{ role: 'user', content: draft }])
-  assert.ok(preview.estimatedTokens <= 16384)
+  assert.equal(preview.inputLimit, 100_000)
+  assert.ok(preview.estimatedTokens <= preview.inputLimit)
+  replies.push('시작합니다.', '{"summary":"시작","facts":[],"relations":[]}')
+  assert.ok((await send(initial.count, draft)).at(-1)?.done)
+  assert.deepEqual(calls[0].messages, [{ role: 'system', content: preview.system }, ...preview.messages])
+  const receipts = await api<TokenReceipt[]>(path + '/receipts')
+  assert.equal(receipts.find((r) => r.kind === 'chat')?.inputLimit, 100_000)
+  assert.equal(receipts.find((r) => r.kind === 'memory')?.inputLimit, 8192)
 })
 
 test('bot saves require a UUID, accept shared source IDs and preserve the original source on edit', async (t) => {
@@ -2605,4 +2700,41 @@ test('disabling a character hides linked context without losing stored relations
   const restored = await preview()
   assert.ok(restored.activatedCharacters.includes(guest.id))
   assert.match(restored.system, /해양학자.*연구소에서 만났다.*asset:실험실/s)
+})
+
+test('conditional lore sends one evaluated item, persists room choices and avoids raw macros on retry or branch', async (t) => {
+  const source = '@@depth 0\n{{#when::{{getvar::route}}::is::1}}북쪽전용{{:else}}남쪽전용{{/when}}'
+  const lore = [{
+    id: 'route', title: '경로', content: '', enabled: true, always: true, keywords: [],
+    conditional: {
+      parts: [source],
+      order: [[0, 0, source.length] as [number, number, number]],
+      variables: [{ name: 'route', kind: 'toggle' as const, value: '0' }],
+    },
+  }]
+  const { api, path, initial, send, calls, replies } = await setup(t, [{ ...seeds[0], greeting: '', lore }])
+  const { settings } = await api<Library>('library')
+  await api('settings', { ...settings, interval: 0 })
+  const patch = (route: string) => api(path + '/prefs', {
+    prefs: { ...initial.prefs, loreVariables: { route } }, title: initial.title,
+  })
+  await patch('1')
+  assert.equal((await api(path)).prefs.loreVariables?.route, '1')
+  const preview = await api<Context>(path + '/context', { content: '출발' })
+  assert.deepEqual(preview.activatedLore, ['route'])
+  replies.push('걸었다', '쉬었다', '멈췄다')
+  await send(initial.count, '출발')
+  const copy = await api(path + '/branch', { count: initial.count + 2 })
+  await patch('0')
+  await send(initial.count + 2, '', true)
+  await send(copy.count, '계속', false, 'rooms/' + copy.id)
+  assert.equal(calls.length, 3)
+  for (const [i, call] of calls.entries()) {
+    const body = call.messages.map((m) => m.content).join('\n')
+    assert.deepEqual(body.match(/북쪽전용|남쪽전용/g), [i === 1 ? '남쪽전용' : '북쪽전용'])
+    assert.doesNotMatch(body, /@@depth|\{\{(?:#when|:else|getvar|\/when)/)
+  }
+  const receipts = await api<TokenReceipt[]>(path + '/receipts')
+  assert.deepEqual(receipts[1].loreReport, preview.loreReport)
+  assert.doesNotMatch(JSON.stringify(receipts), /북쪽전용|남쪽전용|getvar|loreVariables/)
 })

@@ -15,10 +15,13 @@
   margin-top: 1em;
 }
 .echo-rich p {
-  margin: 0 0 1.2em;
+  margin: 0 0 var(--reading-paragraph, 1.2em);
 }
 .echo-rich-dialogue {
-  color: var(--accent);
+  color: var(--reading-dialogue, var(--accent));
+}
+.echo-rich-thought {
+  color: var(--reading-thought, light-dark(#14617f, #83d1f2));
 }
 .echo-rich :is(ul, ol) {
   padding-left: 1.5em;
@@ -111,6 +114,13 @@
 .echo-rich :is(td, th) {
   padding: 0.4em 0.7em;
   border: 1px solid var(--line);
+}
+.echo-rich-html {
+  display: block;
+  width: 100%;
+  height: 1px;
+  border: 0;
+  color-scheme: inherit;
 }
 .echo-rich-widget,
 .echo-rich-error {

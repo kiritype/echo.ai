@@ -3,6 +3,7 @@ import { Copy, Crown, ImagePlus, Images, RefreshCw, Trash2, Users } from 'lucide
 import type { Bot, Character } from '../../../shared/types.ts'
 import { removeActor } from '../../../shared/characters/actors.ts'
 import { releaseCharacterLore } from '../../../shared/works/lore.ts'
+import { imageAccept } from '../../shared/api/files.ts'
 import { ActorPicker } from '../../vault/characters/ActorPicker.tsx'
 import { CharacterActivation } from './CharacterActivation.tsx'
 import { CharacterImages } from '../../shared/ui/CharacterImages.tsx'
@@ -203,7 +204,7 @@ export function CharacterEditor({
                     type="file"
                     hidden
                     aria-label="아바타 파일"
-                    accept="image/jpeg,image/png,image/webp,image/gif,image/avif"
+                    accept={imageAccept}
                     onChange={(e) => {
                       const file = e.target.files?.[0]
                       e.target.value = ''

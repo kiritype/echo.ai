@@ -30,6 +30,19 @@ export function PromptSection({
         <pre className="editor-history-text">{settings.platformPrompt || '지침 없음'}</pre>
       </details>
       {textEditor('메인 프롬프트', draft.prompt, (prompt) => edit({ prompt }), 15)}
+      <label className="row">
+        <input
+          type="checkbox"
+          checked={draft.autoImageKeys !== false}
+          onChange={(e) => edit({ autoImageKeys: e.target.checked })}
+        />
+        공용 이미지 키 자동 안내
+      </label>
+      <div className="hint">
+        작품에 별도 출력 규칙과 코드표가 있다면 여기에 모두 적고 자동 안내를 끄세요.
+        개별 사용 지침과 인물 표정은 유지됩니다.
+        {draft.imagePack && ' 연결된 이미지 묶음은 필요한 키만 불러옵니다. 예시 · <img="A.default">'}
+      </div>
       <details className="panel editor-settings">
         <summary>새 채팅 기본값</summary>
         <div className="stack">
@@ -142,13 +155,19 @@ export function LoreSection({
                   })
                 }
               >
-                <option value="">연동하지 않음</option>
+                <option value="">로어북에서 상태창 자동 인식</option>
                 {components.map((c) => (
                   <option key={c.id} value={c.name}>
                     {c.name}
                   </option>
                 ))}
               </select>
+              {!stateWidget && (
+                <span className="hint">
+                  Status, StatusBoard 등으로 등록된 최근 상태창의 문자열에서 키워드를 찾습니다. 이름이 다르면
+                  위에서 선택하세요.
+                </span>
+              )}
             </label>
           )}
           {stateWidget && (
@@ -174,8 +193,8 @@ export function LoreSection({
                 </span>
               )}
               <span className="hint">
-                쉼표로 구분하세요. 모든 방에서 최근 답변의 상태창을 참고하고, 지정한 속성의 @키워드로 로어북을
-                찾습니다.
+                비우면 모든 문자열을 검색합니다. 특정 속성만 검색하려면 이름을 쉼표로 구분하세요. 지정한
+                속성의 @코드는 검색 범위를 지나도 최신 상태창에서 찾습니다.
               </span>
             </label>
           )}

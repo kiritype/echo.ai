@@ -17,8 +17,8 @@ import { OutputSettings, outputLimits } from './OutputSettings.tsx'
 import { MemorySettings } from './MemorySettings.tsx'
 import type { PinnedTurnActions } from '../messages/PinnedTurns.tsx'
 import { CopySize, nameConflict } from '../../vault/VaultCopies.tsx'
-import { localFetch } from '../../shared/api/api.ts'
-import { PersonaSettings, imageTypes } from './PersonaSettings.tsx'
+import { upload as uploadImage } from '../../shared/api/files.ts'
+import { PersonaSettings } from './PersonaSettings.tsx'
 import { NoteSettings } from './NoteSettings.tsx'
 import { GeneralSettings } from './GeneralSettings.tsx'
 import type { Panel } from './sessionTypes.ts'
@@ -118,21 +118,10 @@ export function SessionPanel({
   }
 
   async function upload(image: File) {
-    if (!imageTypes.includes(image.type) || !image.size || image.size > 10 * 1024 * 1024) {
-      setError('10MB 이하의 JPG, PNG, WebP, GIF 또는 AVIF 이미지를 선택하세요.')
-      return
-    }
     setBusy('이미지 처리 중…')
     setError('')
     try {
-      const response = await localFetch('/api/upload', {
-        method: 'POST',
-        headers: { 'Content-Type': image.type },
-        body: image,
-      })
-      const data = await response.json()
-      if (!response.ok || !data.url) throw new Error(data.error || '이미지를 저장할 수 없습니다.')
-      edit({ avatar: data.url })
+      edit({ avatar: await uploadImage(image) })
     } catch (err) {
       setError(err instanceof Error ? err.message : '이미지를 불러오지 못했습니다.')
     } finally {
@@ -303,7 +292,14 @@ export function SessionPanel({
           />
         )}
         {active === 'cast' && cast}
-        {active === 'output' && <OutputSettings {...editor} budget={budget} />}
+        {active === 'output' && (
+          <OutputSettings
+            {...editor}
+            budget={budget}
+            lore={bot.lore}
+            prompt={bot.imagePack || bot.autoImageKeys !== undefined ? bot.prompt : undefined}
+          />
+        )}
         {active === 'persona' && (
           <PersonaSettings
             prefs={prefs}

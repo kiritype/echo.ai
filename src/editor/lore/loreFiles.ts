@@ -1,5 +1,6 @@
 import type { Bot } from '../../../shared/types.ts'
 import { loreDependencyIssue } from '../../../shared/works/lore.ts'
+import { conditionalLoreSchema } from '../../../shared/works/conditionalLore.ts'
 
 type Entry = Bot['lore'][number]
 
@@ -44,6 +45,9 @@ export function parseLore(text: string): Bot['lore'] {
     if (typeof entry.content !== 'string' || entry.content.length > 100000) {
       throw new Error(prefix + 'content에 100,000자 이내의 텍스트를 넣어 주세요.')
     }
+    const conditional = conditionalLoreSchema.optional().safeParse(entry.conditional)
+    if (!conditional.success || (conditional.data && (external || entry.content)))
+      throw new Error(prefix + '조건부 로어는 Echo 형식에서 content를 비우고 조각, 순서표와 변수를 지정하세요.')
     const always = 'always' in entry ? entry.always : external && 'constant' in entry ? entry.constant : false
     const enabled =
       'enabled' in entry
@@ -86,6 +90,7 @@ export function parseLore(text: string): Bot['lore'] {
       title: title.trim(),
       keywords,
       content: entry.content,
+      ...(conditional.data && { conditional: conditional.data }),
       always,
       // A raw work export can contain IDs that belong to a different cast.
       enabled: !external && entry.characterId ? false : enabled,

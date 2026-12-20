@@ -32,11 +32,16 @@ test('exports accept only image routes with matching provenance and respect exte
     '/api/library',
     '/uploads/../art/x.webp',
     '/uploads/a.webp?query',
+    '/uploads/a.avif?query',
+    '/uploads/../a.avif',
+    '/art/x.avif',
     '/art/b.svg',
   ]) {
     for (const external of [true, false]) assert.equal(imagePath({ path, external }, true), undefined)
   }
   assert.equal(imagePath({ path: remote, external: false }, true), undefined)
+  assert.equal(imagePath({ path: '/uploads/iris.avif' }, false), '/uploads/iris.avif')
+  assert.equal(imagePath({ path: '/uploads/iris.avif', external: true }, true), undefined)
   assert.equal(imagePath({ path: '/art/ivy.webp', external: true }, true), undefined)
   assert.equal(imagePath({ path: remote, external: true }, true), remote)
   const calls: string[] = []

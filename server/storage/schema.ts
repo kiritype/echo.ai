@@ -4,6 +4,8 @@ import { routerBudgetIssue, routerSettings } from '../../shared/models/openRoute
 import { effortLevels } from '../../shared/models/reasoning.ts'
 import { galleryKey, imageFile, pathIssue } from '../../shared/works/gallery.ts'
 import { loreDependencyIssue } from '../../shared/works/lore.ts'
+import { conditionalLoreSchema, roomVariablesSchema } from '../../shared/works/conditionalLore.ts'
+import { widgetTupleSchema } from '../../shared/widgets/widgetTuple.ts'
 import { relationPair, sameEndpoint } from '../../shared/characters/characterNames.ts'
 import { defaultPrompts } from '../../shared/types.ts'
 import { labIds, roomLabIds } from '../../labs/registry.ts'
@@ -44,6 +46,8 @@ const importedBotSchema = z
     id: idSchema,
     sourceId: idSchema.optional(),
     assets: bindings.optional(),
+    imagePack: uuidSchema.optional(),
+    autoImageKeys: z.boolean().optional(),
     title: titleSchema,
     description: text,
     prompt: text,
@@ -103,6 +107,7 @@ const importedBotSchema = z
           inverse: z.boolean().optional(),
           group: titleSchema.optional(),
           dependsOn: z.array(idSchema).optional(),
+          conditional: conditionalLoreSchema.optional(),
         }),
       )
       .refine(uniqueIds, duplicateId)
@@ -134,6 +139,7 @@ const importedBotSchema = z
           name: componentName,
           code: text.refine((code) => !!code.trim(), '컴포넌트 코드를 입력하세요.'),
           description: text,
+          tuple: widgetTupleSchema.optional(),
         }),
       )
       .refine(uniqueIds, duplicateId)
@@ -145,6 +151,8 @@ const importedBotSchema = z
     }
     const ids = new Set(characters.map((c) => c.id))
     lore.forEach((entry, index) => {
+      if (entry.conditional && entry.content !== '')
+        ctx.addIssue({ code: 'custom', message: '조건부 로어는 조각에만 본문을 저장하세요.', path: ['lore', index, 'content'] })
       if (entry.characterId && !ids.has(entry.characterId)) {
         ctx.addIssue({
           code: 'custom',
@@ -318,6 +326,8 @@ export const castChangeSchema = z.object({
   baseUpdated: z.int(),
 })
 
+const readingColor = z.string().regex(/^#[0-9a-fA-F]{6}$/).optional()
+
 export const prefsSchema = z.object({
   ...profile,
   labs: z.partialRecord(z.enum(roomLabIds), z.boolean().nullable()).optional(),
@@ -353,6 +363,7 @@ export const prefsSchema = z.object({
   maxTokens,
   temperature,
   loreBudget: roomDefaults.shape.loreBudget,
+  loreVariables: roomVariablesSchema.optional(),
   historyTurns: z.int().min(0).max(100),
   chunkTurns: z.int().min(0).max(100).optional(),
   sensitivity: z.int().min(0).max(100).optional(),
@@ -372,6 +383,9 @@ export const prefsSchema = z.object({
   relationPromptOverride: z.string().max(30000).nullable().default(null),
   fontSize: z.int().min(12).max(24),
   lineHeight: z.number().min(1.4).max(2.6).multipleOf(0.05),
+  fontFamily: z.enum(['pretendard', 'system', 'serif']).optional(),
+  paragraphSpacing: z.number().min(0.4).max(2).multipleOf(0.2).optional(),
+  textColors: z.object({ text: readingColor, dialogue: readingColor, thought: readingColor }).optional(),
   dialogue: z.boolean(),
   externalImages: z.boolean().optional(),
 }) satisfies z.ZodType<Prefs>

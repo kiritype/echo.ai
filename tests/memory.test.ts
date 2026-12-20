@@ -115,6 +115,11 @@ test('scene guidance precedes the story, keeps short inputs intact and stays out
     assert.match(context.system, /사용자가 요청한 분량.*우선/)
     assert.match(context.system, /한마디.*지문과 대사.*5~8문단/)
     assert.match(context.system, /12~18문단/)
+    assert.doesNotMatch(
+      platformPrompt,
+      /사용자가 이미 한 말과 행동|상대의 반응부터|명시하거나 위임하지 않은|사용자 차례가 오면|사용자의 선택권|사용자가 반응할 만한/,
+    )
+    assert.match(context.system, /작품 밖 질문\(OOC\)/)
     assert.doesNotMatch(platformPrompt, /\{\{(?:#|getglobalvar::|random::)|<Thoughts>/i)
     assert.match(context.system, /작품의 호출 형식.*우선/)
     assert.doesNotMatch(context.system, /<Status \/>/)
@@ -441,7 +446,7 @@ test('gallery shorthand follows Markdown image resolution and leaves JSX and cod
   const { createServer } = await import('vite')
   const vite = await createServer({
     configFile: false,
-    server: { middlewareMode: true, hmr: false, ws: false },
+    server: { middlewareMode: true, hmr: false, ws: false, watch: null },
     optimizeDeps: { noDiscovery: true },
   })
   t.after(() => vite.close())
@@ -548,7 +553,7 @@ test('summary guide and requested length apply to the current extraction only an
   )
 })
 
-test('JSX props do not activate lore or become relationship evidence', () => {
+test('user JSX props do not activate lore or become relationship evidence', () => {
   const turns: Turn[] = [
     { role: 'user', content: '안녕\n\n```jsx\n<Status label="등대" />\n```\n\n<Status label="금고" />' },
   ]
@@ -558,7 +563,7 @@ test('JSX props do not activate lore or become relationship evidence', () => {
   assert.deepEqual(ctx.activatedLore, ['l1'])
 })
 
-test('multiline widget props stay out of recall and extraction for all supported JSX fences', () => {
+test('multiline status props activate only lore for all supported JSX fences', () => {
   for (const [opening, closing] of [
     ['~~~jsx', '~~~'],
     ['``` jsx', '```'],
@@ -571,7 +576,7 @@ test('multiline widget props stay out of recall and extraction for all supported
     const systemInput = JSON.parse(extractionPrompt(bot, memory, turns, '유진').messages[0].content)
     assert.deepEqual(systemInput.turns[0].content.split(/\s+/), ['시작', '끝'])
     const context = buildContext(bot, memory, turns, options)
-    assert.deepEqual(context.activatedLore, ['l1'])
+    assert.deepEqual(context.activatedLore, ['l1', 'l2', 'l4'])
     assert.deepEqual(context.activatedFacts, ['f1'])
   }
 })
@@ -776,9 +781,11 @@ test('a starting relationship graph recalls active, recently named and user link
     assert.doesNotMatch(legacy.system, /가족/)
   }
 })
-test('recovered display-only JSON cannot introduce new memory or trigger a lore keyword', () => {
+test('a recovered status triggers lore without introducing new memory', () => {
   const turns = [assistant(`시작\n<Status data='{"text":"등대 금고 light"} />\n끝`)]
   const data = JSON.parse(extractionPrompt(bot, memory, turns, '유진').messages[0].content)
   assert.equal(data.turns[0].content, '시작\n끝')
-  assert.deepEqual(buildContext(bot, memory, turns, options).activatedLore, ['l1'])
+  const ctx = buildContext(bot, memory, turns, options)
+  assert.deepEqual(ctx.activatedLore, ['l1', 'l2', 'l4'])
+  assert.deepEqual(ctx.activatedFacts, ['f1'])
 })

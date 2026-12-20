@@ -1,6 +1,17 @@
 import type { Bot } from '../types.ts'
+import type { ConditionalLore } from './conditionalLore.ts'
 
 type Lore = Bot['lore'][number]
+
+export function assembleLore({ parts, order }: ConditionalLore) {
+  return order.map(([id, start, size]) => parts[id].slice(start, start + size)).join('')
+}
+
+// For authoring, asset collection and plaintext exports only. Model input
+// must instead evaluate each logical item using the room's current choices.
+export function loreSource(entry: Lore) {
+  return entry.conditional ? assembleLore(entry.conditional) : entry.content
+}
 
 // The room may disable a character without changing the stored work.
 export function enabledLore(lore: Lore[], characters: Bot['characters']) {
@@ -46,6 +57,17 @@ function dependencies(lore: Lore[]) {
 }
 
 export function loreDependencyIssue(lore: Lore[]) {
+  // Repeated names share one room control, so their definitions must agree.
+  const definitions = new Map<string, string>()
+  for (const entry of lore) {
+    for (const v of entry.conditional?.variables ?? []) {
+      const definition = JSON.stringify(v)
+      if (definitions.has(v.name) && definitions.get(v.name) !== definition)
+        return '같은 이름의 조건 변수에는 같은 설정을 사용하세요.'
+      definitions.set(v.name, definition)
+    }
+  }
+  if (definitions.size > 256) return '작품의 조건 변수는 256개까지 지원합니다.'
   const { remaining, release } = dependencies(lore)
   for (const item of lore) {
     if (!item.dependsOn?.length) continue

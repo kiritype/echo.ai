@@ -1,6 +1,8 @@
 import { createContext, useContext, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { Bot } from '../../shared/types.ts'
 import { widgetKey } from '../../shared/widgets/widgetKey.ts'
+import { localImageUrl } from '../../shared/works/gallery.ts'
+import { imagePackUrl, widgetPackKey } from '../../shared/works/imageKeys.ts'
 import { localFetch, request } from '../shared/api/api.ts'
 import type { DisplayValue } from './component.ts'
 
@@ -42,22 +44,53 @@ export function frameSource(script: string, input: string) {
 
 export function galleryKey(source: unknown) {
   if (typeof source !== 'string') return
-  const image = source.match(/\/(C\d{3})\/(\d{3})\/(\d{3})\.webp$/)
+  const image = source.match(/\/(C\d{3})\/(\d{3})\/(\d{3})\.(?:webp|avif)$/)
   if (image) return image.slice(1).join('_')
-  const bg = source.match(/\/bg\/(\d{3})\.webp$/)
+  const bg = source.match(/\/bg\/(\d{3})\.(?:webp|avif)$/)
   if (bg) return 'bg_' + bg[1]
   if (/^asset:[\w가-힣-]{1,100}$/.test(source)) return source.slice(6)
 }
 
-async function readImage(images: Bot['images'], source: unknown) {
+// Older prepared scripts accept only WebP data URLs. Convert just their display copy.
+async function legacyImage(source: Blob) {
+  const canvas = document.createElement('canvas')
+  const bitmap = await createImageBitmap(source)
+  try {
+    const scale = Math.min(1, 2560 / Math.max(bitmap.width, bitmap.height))
+    canvas.width = Math.max(1, Math.round(bitmap.width * scale))
+    canvas.height = Math.max(1, Math.round(bitmap.height * scale))
+    const context = canvas.getContext('2d')
+    if (!context) return
+    context.drawImage(bitmap, 0, 0, canvas.width, canvas.height)
+    const webp = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/webp', 0.91))
+    if (webp?.type === 'image/webp') return webp
+  } finally {
+    bitmap.close()
+    canvas.width = canvas.height = 0
+  }
+}
+
+export async function readWidgetImage(
+  images: Bot['images'],
+  source: unknown,
+  acceptsAvif: boolean,
+  pack?: string,
+) {
+  const packed = pack && imagePackUrl(pack, widgetPackKey(source) ?? '')
   const name = galleryKey(source)
-  if (!name) return
-  const url = images.find((i) => i.name === name)?.url
-  if (!url || !/^\/(?:uploads|art)\/[\w-]+\.webp$/.test(url)) return
+  const url = packed || (name && images.find((i) => i.name === name)?.url)
+  if (!url || (!packed && !localImageUrl.test(url))) return
   const response = await localFetch(url, { redirect: 'error' })
   if (!response.ok) return
-  const blob = await response.blob()
-  if (blob.type !== 'image/webp') return
+  const original = await response.blob()
+  if (
+    packed
+      ? !['image/avif', 'image/webp', 'image/png'].includes(original.type)
+      : original.type !== (url.endsWith('.avif') ? 'image/avif' : 'image/webp')
+  )
+    return
+  const blob = !acceptsAvif && original.type !== 'image/webp' ? await legacyImage(original) : original
+  if (!blob) return
   return new Promise<string>((resolve, reject) => {
     const reader = new FileReader()
     reader.onload = () => resolve(String(reader.result))
@@ -71,11 +104,13 @@ export function ReactWidget({
   name,
   inputs,
   images,
+  pack,
 }: {
   script: string
   name: string
   inputs: Map<string, DisplayValue>
   images: Bot['images']
+  pack?: string
 }) {
   const frame = useRef<HTMLIFrameElement>(null)
   const chat = useContext(WidgetChat)
@@ -97,7 +132,7 @@ export function ReactWidget({
           break
         case 'image':
           if (typeof data.id !== 'string') return
-          readImage(images, data.src)
+          readWidgetImage(images, data.src, data.avif === true, pack)
             .catch(() => undefined)
             .then((url) => {
               if (el.isConnected && el.contentWindow === event.source)
@@ -115,7 +150,7 @@ export function ReactWidget({
     }
     window.addEventListener('message', receive)
     return () => window.removeEventListener('message', receive)
-  }, [chat, doc, images])
+  }, [chat, doc, images, pack])
   return (
     <div className="react-widget">
       <iframe

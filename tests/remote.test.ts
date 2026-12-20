@@ -5,9 +5,10 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { createServer, request, type Server } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { text } from 'node:stream/consumers'
+import { buffer, text } from 'node:stream/consumers'
 import { setTimeout as delay } from 'node:timers/promises'
 import test, { type TestContext } from 'node:test'
+import sharp from 'sharp'
 import { createSecureApp } from '../server/security/security.ts'
 import { remoteAuthFile, totp } from '../server/security/remoteAuth.ts'
 import type { ServeDriver } from '../server/security/tailscale.ts'
@@ -411,8 +412,38 @@ test('Serve requires the PC owner and a fresh code, isolates desktop credentials
   assert.equal((await pc('security/status')).state, 'ready')
 })
 
+test('uploaded AVIF images are available only to paired phones', async (t) => {
+  const { root, mobile, start, pair } = await setup(t)
+  const image = await sharp({ create: { width: 4, height: 3, channels: 3, background: '#99abcd' } })
+    .avif()
+    .toBuffer()
+  await writeFile(join(root, 'uploads', 'scene.avif'), image)
+  const code = await start()
+  const denied = await mobile('/uploads/scene.avif')
+  denied.resume()
+  assert.equal(denied.statusCode, 401)
+  await pair(code)
+  const allowed = await mobile('/uploads/scene.avif')
+  assert.equal(allowed.statusCode, 200)
+  assert.equal(allowed.headers['content-type'], 'image/avif')
+  assert.deepEqual(await buffer(allowed), image)
+})
+
+test('only a paired phone can request a valid image pack key', async (t) => {
+  const { phone, start, pair } = await setup(t)
+  const base = 'image-packs/' + randomUUID() + '/'
+  const path = base + encodeURIComponent('예시.기본')
+  const code = await start()
+  await phone(path, undefined, 401)
+  await pair(code)
+  // A valid but absent key reaches the pack lookup, a path or write is blocked at the gateway.
+  await phone(path, undefined, 404)
+  await phone(base + '..%2Fimage.png', undefined, 403)
+  await phone(path, {}, 403)
+})
+
 test('a paired phone edits room settings and cast without changing the work, global settings or credentials', async (t) => {
-  const { pc, phone, start, pair } = await setup(t)
+  const { pc, phone, start, pair, restart } = await setup(t)
   const initial = await pc('library')
   const model = 'local-chat'
   const connectionId = 'local-1'
@@ -457,6 +488,10 @@ test('a paired phone edits room settings and cast without changing the work, glo
       memoryInterval: 0,
       maxTokens: 1500,
       fontSize: 18,
+      fontFamily: 'serif',
+      lineHeight: 2.05,
+      paragraphSpacing: 1.6,
+      textColors: { text: '#224455', dialogue: '#DFB18D', thought: '#83d1f2' },
       apiKey: 'ignored',
     },
   }
@@ -474,10 +509,26 @@ test('a paired phone edits room settings and cast without changing the work, glo
   await phone(path + '/prefs', change, 403, {
     origin: 'https://wrong.invalid',
   })
+  for (const patch of [
+    { fontFamily: 'unknown' },
+    { paragraphSpacing: 0.2 },
+    { paragraphSpacing: 1.5 },
+    { paragraphSpacing: 2.2 },
+    { textColors: { text: '#abc' } },
+    { textColors: { dialogue: 'var(--text)' } },
+    { textColors: { thought: '#12345678' } },
+  ]) {
+    await phone(path + '/prefs', { ...change, prefs: { ...change.prefs, ...patch } }, 400)
+  }
   const saved = await phone(path + '/prefs', change)
   assert.equal(saved.title, change.title)
   assert.equal(saved.prefs.note, change.prefs.note)
   assert.equal(saved.prefs.fontSize, 18)
+  assert.equal(saved.prefs.fontFamily, 'serif')
+  assert.equal(saved.prefs.lineHeight, 2.05)
+  assert.equal(saved.prefs.paragraphSpacing, 1.6)
+  assert.deepEqual(saved.prefs.textColors, change.prefs.textColors)
+  assert.deepEqual((await pc(path)).prefs, saved.prefs)
   assert.deepEqual(saved.prefs.inputLimit, change.prefs.inputLimit)
   assert.equal(saved.prefs.apiKey, undefined)
   await phone(path + '/prefs', change, 400)
@@ -517,6 +568,21 @@ test('a paired phone edits room settings and cast without changing the work, glo
   assert.deepEqual(after.settings, before.settings)
   assert.deepEqual(after.bots, before.bots)
   assert.deepEqual(await pc('rooms/' + second.id), second)
+  const launch = await restart()
+  await launch()
+  const restored = await pc(path)
+  assert.deepEqual(restored.prefs.textColors, change.prefs.textColors)
+  assert.equal(restored.prefs.fontFamily, 'serif')
+  assert.equal(restored.prefs.paragraphSpacing, 1.6)
+  await pair(await start())
+  assert.deepEqual((await phone(path)).prefs, restored.prefs)
+  const reset = await phone(path + '/prefs', {
+    ...change,
+    baseUpdated: restored.updated,
+    prefs: { ...restored.prefs, textColors: {} },
+  })
+  assert.deepEqual(reset.prefs.textColors, {})
+  assert.deepEqual((await pc(path)).prefs, reset.prefs)
 })
 
 test('PC and phone share cost display preferences across restarts and reject invalid edits', async (t) => {
