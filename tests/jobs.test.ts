@@ -8,11 +8,11 @@ import { tmpdir } from 'node:os'
 import { randomUUID } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
 import test, { type TestContext } from 'node:test'
-import type { Job } from '../jobs.ts'
-import type { Room, Settings } from '../shared.ts'
+import { jobModels, type Job } from '../shared/jobs.ts'
+import type { Room, Settings } from '../shared/types.ts'
 import { createApp } from '../server/app.ts'
-import { JobManager } from '../server/jobs.ts'
-import { seeds } from '../server/seeds.ts'
+import { JobManager } from '../server/chat/jobs.ts'
+import { seeds } from '../server/storage/seeds.ts'
 
 async function listen(server: Server) {
   server.listen(0, '127.0.0.1')
@@ -100,6 +100,27 @@ async function fixture(t: TestContext) {
   return { db, req, read, create, room, path, send, jobs, stage, reply, calls, settings, responses }
 }
 
+test('job model labels distinguish configured, waiting, and actually requested stages', () => {
+  const old: Job = {
+    id: 'old',
+    roomId: 'sample',
+    kind: 'send',
+    stage: 'done',
+    queued: false,
+    saved: true,
+    baseCount: 0,
+    started: 1,
+    chatModel: 'writer',
+    memoryModel: 'recorder',
+  }
+  assert.match(jobModels(old), /요청 여부 미기록/)
+  assert.equal(jobModels({ ...old, requested: ['answer'] }), '대화 writer')
+  assert.equal(jobModels({ ...old, requested: ['answer', 'memory'] }), '대화 writer · 기억 recorder')
+  assert.equal(jobModels({ ...old, kind: 'summary', requested: ['memory'] }), '기억 recorder')
+  assert.match(jobModels({ ...old, stage: 'memory', queued: true, requested: ['answer'] }), /recorder \(대기\)/)
+  assert.equal(jobModels({ ...old, stage: 'stopped', saved: false, requested: [] }), '모델 요청 없음')
+})
+
 test('a stale editor cannot replace newer room records or enqueue a summary', async (t) => {
   const { req, room, path, calls, jobs } = await fixture(t)
   for (const operation of ['edit', 'prefs', 'memory', 'summarize']) {
@@ -171,6 +192,7 @@ test('leaving a stream and reconnecting during both stages commits one answer an
   const [job] = await jobs()
   assert.equal(job.text, '중간')
   assert.equal(job.stage, 'answer')
+  assert.deepEqual(job.requested, ['answer'])
   const events = await req('jobs/events')
   const viewer = events.body!.getReader()
   assert.match(new TextDecoder().decode((await viewer.read()).value), /중간/)
@@ -196,6 +218,7 @@ test('leaving a stream and reconnecting during both stages commits one answer an
   await reply(1, recorded)
   await stage('done')
   const end = await read(path)
+  assert.equal((await read<{ router: { completed: number } }>('jobs?feed=1')).router.completed, 0)
   assert.deepEqual(
     calls.map((c) => c.model),
     ['writer', 'recorder'],
@@ -207,6 +230,7 @@ test('leaving a stream and reconnecting during both stages commits one answer an
   assert.equal(end.memory.relations[0].label, '동료')
   assert.equal(end.memory.facts.length, 1)
   assert.equal((await jobs())[0].text, undefined)
+  assert.deepEqual((await jobs())[0].requested, ['answer', 'memory'])
   assert.doesNotMatch(
     JSON.stringify(db.db.prepare('SELECT body FROM room_jobs').all()),
     /가입력|중간 답변|apiKey|첫 기록/,
@@ -222,6 +246,7 @@ test('stopping an old request cannot interrupt another. A cancelled queued room 
   assert.equal((await req(path + '/stop', { jobId: pending.id })).status, 400)
   await read('rooms/' + other.id + '/stop', { jobId: pending.id })
   await stage('stopped', other.id)
+  assert.deepEqual((await jobs()).find((x) => x.id === pending.id)?.requested, [])
   await reply(0, ' OK')
   await stage('memory')
   assert.equal((await jobs()).find((x) => x.id === job.id)?.saved, true)
@@ -239,6 +264,7 @@ test('manual memory work survives disconnect; interrupted retry keeps the origin
   await send()
   await reply(0, ' 원문')
   await stage('done')
+  assert.deepEqual((await jobs())[0].requested, ['answer'])
   const original = await read(path)
   const retry = await read<Job>(path + '/send', {
     retry: true,
@@ -260,6 +286,7 @@ test('manual memory work survives disconnect; interrupted retry keeps the origin
   assert.equal(updated.count, room.count + 2)
   assert.equal(updated.processed, updated.count)
   assert.equal(updated.last, '중간 원문')
+  assert.deepEqual((await jobs())[0].requested, ['memory'])
   assert.equal((await req(path + '/summarize', { jobId: id, background: true })).status, 400)
   await read(path + '/delete', {})
   assert.equal((await jobs()).length, 0)

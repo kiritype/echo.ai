@@ -5,11 +5,11 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import test from 'node:test'
-import type { Bot, Memory, MemorySnapshot, Turn } from '../shared.ts'
-import { relationTimeline } from '../server/relations.ts'
-import { seeds } from '../server/seeds.ts'
-import { Store } from '../server/store.ts'
-import { widgetKey } from '../widgetKey.ts'
+import type { Bot, Memory, MemorySnapshot, Turn } from '../shared/types.ts'
+import { relationTimeline } from '../server/memory/relations.ts'
+import { seeds } from '../server/storage/seeds.ts'
+import { Store } from '../server/storage/store.ts'
+import { widgetKey } from '../shared/widgets/widgetKey.ts'
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 const story: Bot = { ...seeds[0], id: randomUUID(), sourceId: 'radio-original', greeting: '방송 시작' }
@@ -54,7 +54,14 @@ test('room rows survive edits, and branch copies use distinct IDs consistently a
   const room = store.start(story)
   const fact = { id: randomUUID(), content: '새벽 방송', keywords: ['새벽', '방송'], pinned: true }
   const forgotten = { ...fact, id: randomUUID(), content: '지난 기록' }
-  const edge = { id: randomUUID(), from: '이루나', to: '여행자', label: '청취자', detail: '처음 만남' }
+  const edge = {
+    id: randomUUID(),
+    from: '이루나',
+    fromId: 'lead',
+    to: '여행자',
+    label: '청취자',
+    detail: '처음 만남',
+  }
   const earlier: Memory = { summary: '첫 방송', facts: [fact, forgotten], relations: [edge] }
   store.saveMemory(room, { processed: 1, memory: earlier }, '첫 기록')
   store.replaceAfter(room.id, 1, messages.slice(1))
@@ -257,6 +264,8 @@ test('legacy database migration rewrites owners and snapshots per room and survi
     )
     assert.equal(turns.length, 3)
     assert.equal(room.memory.summary, room.title)
+    assert.equal(room.memory.relations[0].fromId, 'lead')
+    assert.equal(room.memory.relations[0].toId, undefined)
     assert.deepEqual(
       versions.map((v) => v.note),
       ['최근', '변경 전', '첫 기록'],

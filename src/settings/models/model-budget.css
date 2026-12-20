@@ -1,0 +1,120 @@
+.model-budget {
+  display: grid;
+  gap: 9px;
+  background: var(--bg);
+  border-radius: 12px;
+  padding: 12px;
+  margin-top: 12px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.input-budget {
+  --sp-coral: var(--accent);
+  --sp-ink: var(--accent);
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.input-budget .sp-slider {
+  min-width: 0;
+  margin: 0;
+}
+.input-budget .sp-slider > span,
+.input-budget .input-bounds {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px;
+  font-variant-numeric: tabular-nums;
+}
+.input-budget .sp-slider input[type='range'] {
+  padding: 0;
+  margin: 6px 0;
+  cursor: pointer;
+}
+.input-budget .sp-slider input:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+.input-budget .input-advice {
+  display: block;
+  line-height: 1.55;
+  text-wrap: pretty;
+  overflow-wrap: anywhere;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--accent) 7%, var(--surface));
+}
+.model-budget dl,
+.model-budget dd {
+  margin: 0;
+}
+.model-budget dl {
+  display: grid;
+  gap: 6px;
+}
+.model-budget dl div {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px;
+}
+.model-budget dt,
+.model-budget small:not(.error) {
+  color: var(--muted);
+}
+.model-budget dd,
+.model-budget b {
+  font-weight: 650;
+  color: var(--text);
+}
+.model-caps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.model-caps button {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  padding: 5px 8px;
+  min-height: 32px;
+  font-size: 12px;
+  border-radius: 8px;
+}
+.model-caps button[aria-pressed='true'],
+.model-caps button:hover {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+.pick-rate {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+}
+.pick-current-budget {
+  margin-top: 10px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 13px;
+  color: var(--muted);
+}
+.pick-current-budget strong {
+  color: var(--text);
+}
+.pick-current-budget button {
+  margin-left: auto;
+  color: var(--accent);
+  font-weight: 600;
+}
+.sp-stack .room-output-limit {
+  width: 100%;
+  min-width: 0;
+}
+@media (pointer: coarse) {
+  .model-caps button {
+    min-height: 44px;
+  }
+}

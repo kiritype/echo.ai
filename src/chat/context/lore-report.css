@@ -1,0 +1,132 @@
+.lore-report {
+  min-width: 0;
+  max-width: 100%;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  word-break: keep-all;
+  color: var(--text);
+}
+.lore-report summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 9px;
+  list-style: none;
+  min-height: 44px;
+  padding: 9px 12px;
+  cursor: pointer;
+  border-radius: 10px;
+}
+.lore-report summary::-webkit-details-marker {
+  display: none;
+}
+.lore-report summary:hover {
+  background: var(--bg);
+}
+.lore-report summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.lore-report summary > svg {
+  color: var(--muted);
+}
+.lore-report[open] > summary > svg,
+.lore-report details[open] > summary > svg {
+  transform: rotate(180deg);
+  color: var(--accent);
+}
+.lore-report-label {
+  flex: 1;
+  min-width: 0;
+  font-weight: 620;
+}
+.lore-report-label strong {
+  font-size: 15px;
+}
+.lore-report-label > bdi {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.lore-report-entry[open] .lore-report-label > bdi {
+  white-space: normal;
+}
+.lore-report-caption,
+.lore-report-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 3px 10px;
+  font-size: 12px;
+  color: var(--muted);
+  font-weight: 500;
+}
+.lore-report-meta:not(:empty) {
+  margin-top: 3px;
+}
+.lore-report-linked {
+  color: var(--accent);
+  font-weight: 620;
+}
+.lore-report-caption {
+  padding: 8px 12px;
+  background: var(--bg);
+  justify-content: space-between;
+}
+.lore-report :is(ol, ul) {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.lore-report-list,
+.lore-report li + li,
+.lore-report-excluded {
+  border-top: 1px solid var(--line);
+}
+.lore-report-list {
+  max-height: min(44vh, 420px);
+  overflow-y: auto;
+}
+.lore-report-order {
+  flex: none;
+  min-width: 24px;
+  padding: 3px 5px;
+  text-align: center;
+  border-radius: 7px;
+  font-size: 12px;
+  color: var(--accent);
+  background: var(--tint);
+}
+.lore-report-info {
+  margin: 0 12px 10px;
+  padding: 10px 12px;
+  border-radius: 9px;
+  background: var(--bg);
+}
+.lore-report-info p + p {
+  margin-top: 4px;
+}
+.lore-report-excluded > summary {
+  color: var(--muted);
+  font-weight: 620;
+}
+.recall-entry {
+  padding: 9px 12px;
+}
+.recall-entry bdi {
+  color: var(--accent);
+  font-size: 12px;
+}
+.recall-selection {
+  display: grid;
+  gap: 4px;
+  line-height: 1.55;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}

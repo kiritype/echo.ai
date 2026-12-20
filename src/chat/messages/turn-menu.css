@@ -1,0 +1,86 @@
+dialog.turn-menu {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  padding: 6px;
+  width: min(260px, calc(100vw - 16px));
+  max-height: calc(100dvh - 16px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  box-shadow: 0 12px 35px #23161626;
+}
+.turn-menu::backdrop {
+  background: transparent;
+  backdrop-filter: none;
+}
+.turn-menu button {
+  width: 100%;
+  min-height: 37px;
+  flex: none;
+  text-align: left;
+  justify-content: start;
+  padding: 8px 10px;
+  gap: 11px;
+  font-weight: 550;
+  font-size: 13px;
+  border-radius: 8px;
+  white-space: normal;
+}
+.turn-menu button:hover:not(:disabled),
+.turn-menu button:focus-visible {
+  background: var(--soft);
+}
+.turn-menu button svg {
+  height: 16px;
+  width: 16px;
+  flex: none;
+}
+.turn-menu button:first-child:has(small) {
+  color: var(--accent);
+  background: var(--tint);
+}
+.turn-menu small {
+  display: block;
+  font-size: 12px;
+  font-weight: 450;
+  line-height: 1.45;
+  margin-top: 3px;
+  color: var(--muted);
+}
+.turn-menu hr {
+  width: calc(100% - 8px);
+  border: 0;
+  border-top: 1px solid var(--line);
+  margin: 4px;
+}
+.turn-menu .delete-pair-action {
+  color: var(--accent);
+}
+.turn-actions .turn-flag {
+  display: inline-flex;
+  min-height: 28px;
+  align-items: center;
+  padding: 3px 7px;
+  color: var(--accent);
+  background: var(--tint);
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  gap: 4px;
+}
+.turn.user .turn-flag {
+  background: var(--surface);
+}
+.turn-actions .turn-flag.excluded {
+  color: var(--muted);
+  background: var(--soft);
+}
+@media (pointer: coarse) {
+  .turn-menu button {
+    min-height: 44px;
+  }
+}

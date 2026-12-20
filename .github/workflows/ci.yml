@@ -18,10 +18,14 @@ concurrency:
 
 env:
   WRANGLER_SEND_METRICS: 'false'
+  # CPU bindings ship with npm. Do not fetch the optional Linux CUDA runtime.
+  ONNXRUNTIME_NODE_INSTALL: 'skip'
 
 jobs:
   policy:
     name: Echo policy
+    # A deleted tag has no release commit to test.
+    if: github.event_name != 'push' || !github.event.deleted
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -40,6 +44,12 @@ jobs:
         run: |
           git show "$BASE_SHA:scripts/git-policy.mjs" > "$RUNNER_TEMP/git-policy.mjs"
           node "$RUNNER_TEMP/git-policy.mjs"
+      - name: Verify the promotion keeps the source branch's files
+        if: github.event_name == 'pull_request' && (github.base_ref == 'staging' || github.base_ref == 'main')
+        env:
+          SOURCE_SHA: ${{ github.event.pull_request.head.sha }}
+        # HEAD is GitHub's test merge. Earlier promotions can have different commit IDs.
+        run: git diff --exit-code --stat "$SOURCE_SHA" HEAD --
       - name: Check branch commits
         if: github.event_name != 'pull_request' && github.ref_type == 'branch'
         run: npm run check:git
@@ -81,6 +91,7 @@ jobs:
           architecture: x64
           cache: npm
       - run: npm ci
+      - run: npm run embeddings:prepare
       - run: npm test
       - run: npm run package:windows
       - run: npm run smoke:windows
@@ -117,4 +128,7 @@ jobs:
           test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha)" = "$GITHUB_SHA"
           gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag \
             --title "Echo AI $TAG" --generate-notes \
+            --notes 'Windows x64용 `Echo-AI-windows-x64.zip`을 모두 풀고 `Echo.exe`를 실행하세요. 시계 옆 Echo AI 트레이 아이콘에서 **브라우저 열기**를 선택하세요.
+
+          [첫 대화 가이드](https://echoai.cftm.net/) · [변경 기록](https://echoai.cftm.net/changelog) · [업데이트 전 백업](https://echoai.cftm.net/#저장-위치와-백업)' \
             Echo-AI-windows-x64.zip Echo-AI-windows-x64.zip.sha256

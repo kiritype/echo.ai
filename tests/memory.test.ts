@@ -1,9 +1,11 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import type { Bot, Memory, Turn } from '../shared.ts'
-import { defaultPrompts } from '../shared.ts'
-import { buildContext, extractionPrompt, mergeExtraction, participants } from '../server/memory.ts'
-import { botSchema } from '../server/schema.ts'
+import type { Bot, Memory, Turn } from '../shared/types.ts'
+import { defaultPrompts } from '../shared/types.ts'
+import { buildContext } from '../server/memory/memory.ts'
+import { extractionPrompt, mergeExtraction } from '../server/memory/extraction.ts'
+import { participantDirectory, participants } from '../server/memory/prompt.ts'
+import { botSchema } from '../server/storage/schema.ts'
 
 const bot: Bot = {
   id: '42dcee63-d744-45fd-8e72-1437f1fb687d',
@@ -40,13 +42,45 @@ const memory: Memory = {
     { id: 'f2', content: '빨간 불빛.', keywords: ['LIGHT'], pinned: false },
     { id: 'f3', content: '먼 기억.', keywords: ['cat'], pinned: false },
   ],
-  relations: [{ id: 'r1', from: '노아', to: '연', label: '동료', detail: '함께 일한다.' }],
+  relations: [
+    { id: 'r1', from: '노아', fromId: '1', to: '연', toId: '2', label: '동료', detail: '함께 일한다.' },
+  ],
 }
 const options = { userName: '유진', persona: '여행가', contextSize: 4096 }
 // Deliberately smaller than the app's 1,024-token minimum to exercise context trimming.
 const tightBudget = { ...options, platformPrompt: '장면을 이어 가세요.', contextSize: 600 }
 const user = (content: string): Turn => ({ role: 'user', content })
 const assistant = (content: string): Turn => ({ role: 'assistant', content })
+
+test('input estimates account only for text sent, even for matching but excluded lore and actors', () => {
+  const scene = { ...bot, characters: [bot.characters[0]] }
+  const turns = [assistant('안개'), user('등대')]
+  const base = { ...options, platformPrompt: '공통 지침' }
+  const full = buildContext(scene, memory, turns, base)
+  const { inputParts } = full
+  assert.equal(inputParts.system, 5)
+  assert.ok(inputParts.work > 0 && inputParts.characters > 0 && inputParts.lore > 0)
+  assert.equal(inputParts.input, 2)
+  assert.ok(inputParts.history > 0)
+  assert.equal(
+    Object.values(inputParts).reduce((a, b) => a + b, 0),
+    full.estimatedTokens,
+  )
+
+  const quiet = buildContext(
+    { ...scene, characters: [{ ...scene.characters[0], enabled: false }] },
+    memory,
+    turns,
+    { ...base, platformPrompt: '', loreBudget: 0 },
+  )
+  assert.equal(quiet.inputParts.lore, 0)
+  assert.equal(quiet.inputParts.characters, 0)
+  assert.equal(quiet.inputParts.system, 0)
+  assert.equal(
+    Object.values(quiet.inputParts).reduce((a, b) => a + b, 0),
+    quiet.estimatedTokens,
+  )
+})
 
 test('injects cast, persona, summary, directional relationships, local image names and JSX contracts', () => {
   const turns = [assistant(bot.greeting), user('등대에서 만나자.')]
@@ -145,6 +179,166 @@ test('session history limit keeps the latest user input and uses the original tr
   assert.doesNotMatch(none.system, /\[첫 대사\]|안녕, 유진/)
   const first = buildContext(bot, memory, [turns[0], turns[1]], { ...options, historyTurns: 0 })
   assert.match(first.system, /안녕, 유진/)
+})
+
+test('turns follow the retained user inputs before trimming, including empty previews and retries', () => {
+  for (const opening of [[], [assistant('첫 장면')]]) {
+    const first = [user('처음'), assistant('대답')]
+    const middle = [user('중간'), assistant('대답')]
+    const last = [user('마지막'), assistant('예전 3턴')]
+    const preview = (messages: Turn[]) =>
+      buildContext(bot, memory, [...opening, ...messages], {
+        ...options,
+        historyTurns: 0,
+      })
+    assert.equal(preview([]).turnNumber, 1)
+    assert.match(preview([first[0]]).system, /1턴 · 첫 응답입니다/)
+    assert.equal(preview([...first, ...middle, ...last]).turnNumber, 4)
+    const afterDeletion = preview([...first, ...last])
+    assert.equal(afterDeletion.turnNumber, 3)
+    assert.equal(afterDeletion.historyAvailable, 2)
+    assert.equal(afterDeletion.historyIncluded, 0)
+    assert.equal(afterDeletion.historyShortfall, 0)
+    assert.match(afterDeletion.system, /3턴 .*첫 응답 전용 안내를 다시 쓰지 마세요/)
+    assert.equal(preview([...first, last[0]]).turnNumber, 2)
+    assert.equal(preview([...first, user('분기')]).turnNumber, 2)
+  }
+})
+
+test('the last complete pair outranks matched profiles and the shortfall includes both message overheads', () => {
+  const blank = { summary: '', facts: [], relations: [] }
+  const base = { ...bot, characters: [bot.characters[0]], lore: [], images: [], components: [] }
+  const cast = { ...base, characters: [...base.characters, { ...bot.characters[1], always: false }] }
+  const turns = [user('이전'), assistant('옛 답'), user('직전'), assistant('답'.repeat(100)), user('연은?')]
+  const minimum = buildContext(base, blank, turns, { ...options, historyTurns: 1 }).estimatedTokens
+  const fits = buildContext(cast, blank, turns, { ...options, contextSize: minimum })
+  assert.deepEqual(fits.activatedCharacters, ['1'])
+  assert.deepEqual(fits.messages, turns.slice(-3))
+  assert.equal(fits.turnNumber, 3)
+  assert.equal(fits.historyIncluded, 1)
+  assert.equal(fits.historyAvailable, 2)
+  assert.equal(fits.historyShortfall, 0)
+  const tight = buildContext(cast, blank, turns, { ...options, contextSize: minimum - 1 })
+  assert.equal(tight.historyShortfall, 1)
+  assert.equal(tight.historyIncluded, 0)
+  assert.deepEqual(tight.messages, turns.slice(-1))
+  assert.deepEqual(tight.activatedCharacters, ['1', '2'])
+  assert.equal(tight.turnNumber, 3)
+})
+
+test('retry guidance costs room tokens and never acts as a cast, lore or fact trigger', () => {
+  const story = { ...bot, characters: bot.characters.map((c) => ({ ...c, always: false })) }
+  const turns = [user('처음'), assistant('응'), user('이어 줘')]
+  const normal = buildContext(story, memory, turns, options)
+  const guided = buildContext(story, memory, turns, { ...options, retryGuidance: '연 금고 LIGHT {{char}}' })
+  assert.deepEqual(guided.activatedCharacters, [])
+  assert.deepEqual(guided.activatedLore, ['l1'])
+  assert.deepEqual(guided.activatedFacts, ['f1'])
+  assert.deepEqual(guided.messages, turns)
+  assert.match(guided.system, /이번 답변에만.*\n"연 금고 LIGHT {{char}}"/)
+  assert.ok(guided.inputParts.room > normal.inputParts.room)
+  assert.equal(
+    Object.values(guided.inputParts).reduce((n, value) => n + value, 0),
+    guided.estimatedTokens,
+  )
+  assert.deepEqual(buildContext(story, memory, turns, { ...options, retryGuidance: '  ' }), normal)
+})
+
+test('turns and retries reuse the same long system prefix without freezing the latest scene', () => {
+  const lead = { ...bot.characters[0], description: '등대지기'.repeat(600) + ' 🌊' }
+  const story = { ...bot, prompt: '{{char}}의 항구', characters: [lead, bot.characters[1]] }
+  const setup = {
+    ...options,
+    platformPrompt: '장면을 이어 간다.',
+    roomPrompt: '{{user}}의 대사는 쓰지 않는다.',
+  }
+  const turns = [assistant(bot.greeting), user('도착'), assistant('어서 와'), user('출발')]
+  const updated = { ...memory, summary: '안개가 걷혔다.' }
+  const first = buildContext(story, memory, turns.slice(0, 2), setup)
+  const next = buildContext(story, updated, turns, setup)
+  const retry = buildContext(story, updated, turns, { ...setup, retryGuidance: '한 문단으로.' })
+  const fixed = [
+    setup.platformPrompt,
+    '노아의 항구',
+    '유진의 대사는 쓰지 않는다.',
+    '[사용자] 유진 여행가',
+    '[등장인물] 노아 ' + lead.description,
+    '[등장인물] 연 선장',
+  ].join('\n\n')
+  for (const context of [first, next, retry]) {
+    assert.equal(context.system.slice(0, context.cachePrefixLength), fixed)
+    assert.ok(
+      context.system.startsWith(
+        fixed + '\n\n[첫 대사] "안녕, 유진."\n\n[이번 답변] ' + context.turnNumber + '턴',
+      ),
+    )
+    assert.equal(context.system.match(/\[이번 답변\]/g)?.length, 1)
+    assert.equal(context.system.match(/\[첫 대사\]/g)?.length, 1)
+  }
+  assert.ok(first.system.includes(memory.summary))
+  assert.doesNotMatch(next.system, /맑은 아침|재생성 추가 지침/)
+  assert.match(
+    retry.system,
+    /2턴.*\n\n\[재생성 추가 지침\].*\n"한 문단으로\."\n\n\[이전 줄거리\] "안개가 걷혔다\."/u,
+  )
+  assert.deepEqual(next.messages, turns.slice(1))
+  assert.deepEqual(retry.messages, next.messages)
+})
+
+test('a conditional guest keeps the persona prefix and cast order at exact retry budget boundaries', () => {
+  const guest = {
+    ...bot.characters[0],
+    id: 'guest',
+    name: '하늘',
+    description: '수리공',
+    role: '{{self}}의 배역',
+    portable: true,
+    always: false,
+  }
+  const story = {
+    ...bot,
+    characters: [bot.characters[0], guest, bot.characters[1]],
+    lore: [],
+    images: [],
+    components: [],
+  }
+  const blank = { summary: '', facts: [], relations: [] }
+  const build = (input: string, contextSize = 4096) =>
+    buildContext(story, blank, [user(input)], { ...options, contextSize, retryGuidance: '간결하게.' })
+  const full = build('하늘')
+  const quiet = build('안녕')
+  const guard = '외부 인물의 기본 설정과 예시'
+  const prefix = full.system.split(guard)[0]
+  assert.ok(prefix.endsWith('[사용자] 유진 여행가\n\n'))
+  assert.ok(quiet.system.startsWith(prefix + '[등장인물] 노아'))
+  assert.doesNotMatch(quiet.system, /외부 인물|수리공/)
+  assert.match(full.system, /외부 인물.*등대지기.*하늘의 배역.*수리공.*선장.*이번 답변.*간결하게/s)
+  assert.deepEqual(build('하늘', full.estimatedTokens), full)
+  const trimmed = build('하늘', full.estimatedTokens - 1)
+  assert.deepEqual(trimmed.activatedCharacters, ['1', '2'])
+  for (const context of [quiet, full, trimmed])
+    assert.equal(context.system.slice(0, context.cachePrefixLength), prefix.trimEnd())
+  assert.doesNotMatch(trimmed.system, /수리공|하늘의 배역/)
+  assert.match(trimmed.system, /등대지기.*선장.*첫 응답입니다.*간결하게/s)
+  assert.equal(
+    Object.values(trimmed.inputParts).reduce((sum, n) => sum + n, 0),
+    trimmed.estimatedTokens,
+  )
+  assert.deepEqual(build('하늘', trimmed.estimatedTokens), trimmed)
+  assert.throws(() => build('하늘', trimmed.estimatedTokens - 1), /컨텍스트/)
+})
+
+test('the explicit cache boundary ends before a conditional profile even on turns without a match', () => {
+  const guest = { ...bot.characters[0], id: 'guest', name: '다람', always: false, description: '조건부 인물' }
+  const story = { ...bot, characters: [bot.characters[0], guest, bot.characters[1]] }
+  const first = buildContext(story, memory, [user('다람')], options)
+  const next = buildContext(story, memory, [user('다음')], options)
+  const common = first.system.slice(0, first.cachePrefixLength)
+  assert.equal(common, next.system.slice(0, next.cachePrefixLength))
+  assert.match(common, /등대지기/)
+  assert.doesNotMatch(common, /조건부 인물|선장/)
+  assert.match(first.system, /조건부 인물.*선장/s)
+  assert.doesNotMatch(next.system, /조건부 인물/)
 })
 
 test('session limits count rendered lore characters and unpinned facts only, newest wins ties', () => {
@@ -251,7 +445,7 @@ test('gallery shorthand follows Markdown image resolution and leaves JSX and cod
     optimizeDeps: { noDiscovery: true },
   })
   t.after(() => vite.close())
-  const { richBlocks, resolveLocalImage } = await vite.ssrLoadModule('/src/RichText.tsx')
+  const { richBlocks, resolveLocalImage } = await vite.ssrLoadModule('/src/shared/ui/RichText.tsx')
   const blocks = (source: string) => richBlocks(source, bot.components)
   const shorthand = '{{img::부두_밤}}'
   assert.deepEqual(blocks('새벽 ' + shorthand), blocks('새벽 ![부두_밤](asset:부두_밤)'))
@@ -304,6 +498,18 @@ test('extraction receives oldest unseen messages that fit, with no code, lore, o
   assert.match(result.messages[0].content, /맑은 아침/)
   assert.doesNotMatch(result.messages[0].content, /private-|새벽에는|시점에서|가가가/)
   assert.throws(() => extractionPrompt(bot, memory, turns.slice(-1), '유진', 1600), /컨텍스트/)
+})
+
+test('recording does not advance past an input without its saved answer under a tight budget', () => {
+  const first = [user('첫 요청'), assistant('첫 응답')]
+  const second = [user('다음 질문'), assistant('긴 대답'.repeat(650))]
+  const result = extractionPrompt(bot, memory, [...first, ...second], '유진', 1600)
+  assert.deepEqual(JSON.parse(result.messages[0].content).turns, first)
+  assert.equal(result.consumed, 2)
+  assert.throws(() => extractionPrompt(bot, memory, second, '유진', 1600), /대화 한 쌍/)
+  assert.equal(extractionPrompt(bot, memory, second, '유진', 8192).consumed, 2)
+  const legacy = [assistant('기존 미반영 답변'), ...first]
+  assert.equal(extractionPrompt(bot, memory, legacy, '유진', 1600).consumed, 3)
 })
 
 test('default recording instructions leave space for a short exchange and prior evidence at minimum input', () => {
@@ -388,7 +594,8 @@ test('only a bot with no cast uses its title as a relationship endpoint', () => 
     assert.deepEqual(JSON.parse(request.messages[0].content).participants, people)
     assert.deepEqual(people, example.characters.length ? ['유진', '노아', '연'] : ['유진', '안개 항구'])
     const raw = JSON.stringify({ relations: [{ from: '유진', to: example.title, label: '동료' }] })
-    assert.equal(mergeExtraction(memory, raw, people).relations.length, example.characters.length ? 1 : 2)
+    const next = mergeExtraction(memory, raw, participantDirectory(example, '유진'))
+    assert.equal(next.relations.length, example.characters.length ? 1 : 2)
   }
 })
 
@@ -405,7 +612,11 @@ test('structured extraction preserves absent records, facts, pins and IDs and on
       { from: '노아', to: '유령', label: '추측' },
     ],
   }
-  const next = mergeExtraction(memory, '```json\n' + JSON.stringify(proposal) + '\n```', ['노아', '연'])
+  const next = mergeExtraction(
+    memory,
+    '```json\n' + JSON.stringify(proposal) + '\n```',
+    participantDirectory(bot, ''),
+  )
   assert.equal(next.summary, memory.summary)
   assert.deepEqual(next.facts.slice(0, 3), memory.facts)
   assert.equal(next.facts.length, 4)
@@ -515,7 +726,7 @@ test('disabled profiles and their relationships stay out of both models without 
   assert.deepEqual(payload.participants, ['유진', '연'])
   assert.deepEqual(payload.previousRelations, [])
   const raw = '{"relations":[{"from":"연","to":"노아","label":"친구"}]}'
-  assert.deepEqual(mergeExtraction(memory, raw, participants(story, '유진')), memory)
+  assert.deepEqual(mergeExtraction(memory, raw, participantDirectory(story, '유진')), memory)
   assert.match(buildContext(bot, memory, turns, options).system, /함께 일한다/)
   const muted = { ...bot, characters: cast.map((c) => ({ ...c, enabled: false })) }
   assert.deepEqual(participants(muted, '유진'), ['유진'])
@@ -539,9 +750,9 @@ test('a starting relationship graph recalls active, recently named and user link
     ...memory,
     relations: [
       { ...memory.relations[0], label: '경쟁자' },
-      { id: 'r2', from: '연', to: '미루', label: '동업자', detail: '' },
-      { id: 'r3', from: '유진', to: '연', label: '이웃', detail: '' },
-      { id: 'r4', from: '미루', to: '하늘', label: '가족', detail: '' },
+      { id: 'r2', from: '연', fromId: '2', to: '미루', toId: '3', label: '동업자', detail: '' },
+      { id: 'r3', from: '유진', to: '연', toId: '2', label: '이웃', detail: '' },
+      { id: 'r4', from: '미루', fromId: '3', to: '하늘', toId: '4', label: '가족', detail: '' },
     ],
   }
   const quiet = buildContext(story, current, [user('하늘은?')], options)

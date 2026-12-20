@@ -1,0 +1,65 @@
+import { actorProfile, type ActorCard, type Expression } from '../../../shared/characters/actors.ts'
+import { newActivation } from '../../../shared/types.ts'
+import { galleryKey, resolveAssets, type Gallery } from '../../../shared/works/gallery.ts'
+
+export type Edit = (patch: Partial<ActorCard>) => void
+export const markdownLimit = 70000
+
+export function newCard(folderId: string | null): ActorCard {
+  return {
+    id: crypto.randomUUID(),
+    version: 1,
+    folderId,
+    name: '',
+    avatar: '',
+    description: '',
+    appearance: '',
+    personality: '',
+    speech: '',
+    examples: '',
+    ...newActivation(),
+    expressions: [],
+  }
+}
+
+export function duplicate(card: ActorCard): ActorCard {
+  return {
+    ...card,
+    id: crypto.randomUUID(),
+    version: 1,
+    expressions: card.expressions.map((e) => ({ ...e, id: crypto.randomUUID() })),
+  }
+}
+
+export function expressionLabel(e: Expression) {
+  return [e.emotion.trim(), e.outfit.trim()].filter(Boolean).join(' · ')
+}
+
+export function profileAssets(card: ActorCard, gallery: Gallery) {
+  const { assets, missing } = resolveAssets(actorProfile(card), gallery.items, card.assets)
+  const prior = new Set(card.assets?.map((a) => galleryKey(a.path)))
+  const current = new Map(assets.length ? gallery.items.map((i) => [galleryKey(i.path), i.url] as const) : [])
+  const changed = assets.filter((a) => current.get(galleryKey(a.path)) !== a.url)
+  const replacements = changed.filter((a) => current.has(galleryKey(a.path)))
+  const added = assets.filter((a) => !prior.has(galleryKey(a.path)))
+  return { assets, missing, changed, replacements, added, current }
+}
+
+export type Links = ReturnType<typeof profileAssets>
+
+export function validateDraft(card: ActorCard | undefined, links: Links | undefined) {
+  const keywords = card?.keywords.map((k) => k.trim()).filter(Boolean) ?? []
+  const missing = card?.expressions.findIndex((e) => !expressionLabel(e)) ?? -1
+  const issue = !card?.name.trim()
+    ? '캐릭터 이름을 입력하세요.'
+    : card.description.length > markdownLimit
+      ? '마크다운을 70,000자 이내로 줄여 주세요.'
+      : !links
+        ? '이미지 목록을 확인해 주세요.'
+        : keywords.length > 50 || keywords.some((k) => k.length > 100)
+          ? '키워드는 각 100자, 최대 50개까지 입력하세요.'
+          : missing >= 0
+            ? `${missing + 1}번째 이미지에 표정이나 의상을 입력하세요.`
+            : ''
+  return { keywords, issue }
+}

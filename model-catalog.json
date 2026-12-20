@@ -1,0 +1,38 @@
+{
+  "asOf": "2026-12-15",
+  "unit": "USD per million text tokens, standard streaming",
+  "sources": [
+    "https://aistudio.google.com/docs/models/gemini-4-carbon",
+    "https://aistudio.google.com/docs/pricing",
+    "https://docs.cloud.google.com/gemini/platform/models/gemini/4-carbon",
+    "https://cloud.google.com/model-garden/pricing"
+  ],
+  "google": {
+    "gemini-3.5-flash": { "maxInput": 1048576, "maxOutput": 65536 },
+    "gemini-2.5-flash": { "maxInput": 1048576, "maxOutput": 65536 },
+    "gemini-2.5-flash-lite": {
+      "maxInput": 1048576,
+      "maxOutput": 65536,
+      "rates": { "input": 0.1, "output": 0.4, "cacheRead": 0.01 }
+    },
+    "gemini-4-carbon": {
+      "contextWindow": 1048576,
+      "maxOutput": 65536,
+      "rates": { "input": 4, "output": 20, "cacheRead": 0.2 }
+    }
+  },
+  "vertex": {
+    "gemini-4-carbon": {
+      "contextWindow": 1048576,
+      "maxOutput": 65536,
+      "rates": { "input": 4, "output": 20, "cacheRead": 0.2 }
+    }
+  },
+  "vertexRegional": {
+    "gemini-4-carbon": {
+      "contextWindow": 1048576,
+      "maxOutput": 65536,
+      "rates": { "input": 4.4, "output": 22, "cacheRead": 0.22 }
+    }
+  }
+}

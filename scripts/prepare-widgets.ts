@@ -4,13 +4,13 @@ import { DatabaseSync } from 'node:sqlite'
 import { mkdirSync } from 'node:fs'
 import { createInterface } from 'node:readline/promises'
 import { Writable } from 'node:stream'
-import { atomicFile, lease, readProfile, unprotect } from '../server/protection.ts'
-import { openMemory } from '../server/secureStore.ts'
-import { seal } from '../server/cryptoBox.ts'
+import { atomicFile, lease, readProfile, unprotect } from '../server/security/protection.ts'
+import { openMemory } from '../server/security/secureStore.ts'
+import { seal } from '../server/security/cryptoBox.ts'
 import { join, resolve } from 'node:path'
 import { buildSync, transformSync } from 'esbuild'
-import { widgetKey } from '../widgetKey.ts'
-import { uuidSchema, botSchema } from '../server/schema.ts'
+import { widgetKey } from '../shared/widgets/widgetKey.ts'
+import { uuidSchema, botSchema } from '../server/storage/schema.ts'
 
 const [id, ...names] = process.argv.slice(2)
 if (!id || !names.length) throw Error('npm run widgets:prepare -- 작품ID 검토한함수명 [함수명 …]')
@@ -48,7 +48,7 @@ try {
   if (!row) throw Error('작품 ID를 확인하세요.')
   const bot = botSchema.parse(JSON.parse(String(row.body)))
   const runtime = buildSync({
-    entryPoints: ['src/widgetRuntime.tsx'],
+    entryPoints: ['src/widgets/widgetRuntime.tsx'],
     bundle: true,
     write: false,
     format: 'iife',

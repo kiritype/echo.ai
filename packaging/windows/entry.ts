@@ -1,8 +1,8 @@
 import { createServer } from 'node:http'
 import { isAbsolute, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
-import { createSecureApp } from '../../server/security.ts'
-import { serveProduction } from '../../server/static.ts'
+import { createSecureApp } from '../../server/security/security.ts'
+import { serveProduction } from '../../server/http/static.ts'
 import { createUpdater } from './updates.ts'
 
 declare const ECHO_VERSION: string
@@ -11,7 +11,7 @@ declare const ECHO_VERSION: string
 const folder = process.env.ECHO_DATA_DIR
 if (!folder || !isAbsolute(folder)) throw Error('Echo.exe를 실행하세요.')
 const updater = createUpdater(ECHO_VERSION, resolve(folder, '..', 'updates'))
-const runtime = createSecureApp(folder)
+const runtime = createSecureApp(folder, Date.now, updater.program)
 serveProduction(runtime.app, resolve('manual'))
 
 const server = createServer(runtime.app)
@@ -33,6 +33,7 @@ let closing = false
 function close() {
   if (closing) return
   closing = true
+  runtime.stopRemote()
   commands.close()
   const cleanup = updater.close()
   server.close(async () => {
@@ -56,7 +57,9 @@ commands.on('line', (line) => {
   if (line === 'ticket') return console.log(runtime.createTicket())
   if (line.startsWith('update-')) return console.log(updater.command(line))
   if (line !== 'stop' && line !== 'status') return
-  if (runtime.busy()) console.log('busy')
+  // Browser-initiated downloads can outlive the tab. Let the tray confirm before stopping.
+  if (updater.downloading) console.log(runtime.busy() ? 'busy-downloading' : 'downloading')
+  else if (runtime.busy()) console.log('busy')
   else if (line === 'status') console.log('idle')
   else {
     console.log('stopping')

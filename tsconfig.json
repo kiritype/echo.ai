@@ -4,6 +4,7 @@
     "lib": ["ES2023", "DOM", "DOM.Iterable"],
     "module": "ESNext",
     "moduleResolution": "Bundler",
+    "resolveJsonModule": true,
     "allowImportingTsExtensions": true,
     "skipLibCheck": true,
     "strict": true,
@@ -12,5 +13,5 @@
     "jsx": "react-jsx",
     "types": ["node", "vite/client"]
   },
-  "include": ["src", "server", "tests", "scripts", "manual/demo.ts", "packaging/windows/entry.ts", "*.ts"]
+  "include": ["src", "shared", "server", "labs", "tests", "scripts", "manual/demo.ts", "packaging/windows/entry.ts"]
 }

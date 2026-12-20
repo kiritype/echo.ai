@@ -6,23 +6,65 @@
 
 기존 이슈를 먼저 검색한 뒤 같은 증상이 있으면 재현 환경과 버전을 덧붙여 주세요. 새 이슈는 [오류 제보 또는 기능 제안](https://github.com/kiritype/echo.ai/issues/new/choose) 양식을 사용합니다. 공개 이슈에는 API 키, 실행 링크, DB, 개인 작품과 대화 내용을 올리지 마세요.
 
-작업 PR에서 `Refs #123`처럼 이슈를 연결합니다. 배포 후보에서 재현 순서를 다시 확인한 뒤 해결이 확인된 이슈를 `main` 승격 PR의 `Closes #123`으로 연결하세요. 릴리스 후 해당 이슈에 실제 배포 버전과 링크를 남깁니다.
+개선할 동작 하나를 이슈 하나로 정리하고 **완료를 확인할 방법**을 적으세요. 작업을 시작할 때 이슈에 맡은 범위를 남기면 다른 사람과 작업이 겹치는 것을 줄일 수 있습니다.
+
+| 단계 | 이슈 연결과 확인 |
+| --- | --- |
+| 작업 브랜치 → `dev` PR | 개별 커밋과 테스트를 올리고 PR 본문에 `Refs #123`을 적습니다. |
+| `dev` → `staging` PR | 포함한 이슈를 `Refs #123`처럼 나열합니다. 병합 후 해당 커밋의 Windows ZIP에서 각 이슈의 완료 조건을 확인합니다. |
+| `staging` → `main` PR | 검증한 커밋 SHA와 결과를 적고, 해결한 이슈마다 한 줄씩 `Closes #123`을 씁니다. 병합하면 해당 이슈가 닫힙니다. |
+| 정식 릴리스 | 해당 이슈에 실제 배포 버전과 릴리스 링크를 남깁니다. |
 
 ## 개발 환경
 
-Node.js 24.16.0 이상(최신 24.x 권장), npm, Git을 준비하고 저장소 루트에서 실행합니다. 별도 데이터 폴더가 필요하면 첫 실행 전에 아래 예시처럼 `ECHO_DATA_DIR`을 지정하세요.
+Node.js 24.16.0 이상(최신 24.x 권장), npm, Git을 준비하세요. 처음에는 저장소를 복제하고 의존성을 설치합니다.
 
 ```sh
+git clone https://github.com/kiritype/echo.ai.git
+cd echo.ai
 npm ci
-npm run dev
+npm run embeddings:prepare
 ```
 
-터미널에 표시된 일회용 시작 링크로 앱을 여세요. 새 링크가 필요하면 같은 터미널에서 `Enter`를 누르세요. 테스트는 별도 임시 DB와 모의 모델을 사용합니다. PowerShell에서 앱을 별도 데이터 폴더로 실행하는 예시입니다.
+`npm run embeddings:prepare`는 의미 검색용 multilingual-e5-small INT8과 토크나이저(약 135MB)를 받고 SHA-256으로 검증합니다. 같은 버전의 `model_int8.onnx`, `tokenizer.json`, `tokenizer_config.json`이 있다면 `npm run embeddings:prepare -- "파일이 있는 폴더"`로 준비하세요. 키워드 검색만 쓸 때는 이 단계를 생략할 수 있습니다.
+
+### 소스에서 직접 실행하기
+
+기본 저장 위치는 저장소의 `data/`입니다. Windows 배포본의 자료와 자동으로 동기화되지 않습니다. 개발할 때는 별도 폴더를 지정하세요. 다음은 PowerShell에서 개발 서버를 실행하는 예시입니다.
 
 ```powershell
 $env:ECHO_DATA_DIR = "$PWD\tmp\dev-data"
 npm run dev
 ```
+
+빌드한 화면을 확인하려면 개발 서버를 종료한 뒤 같은 터미널에서 실행하세요.
+
+```sh
+npm run build
+npm start
+```
+
+터미널에 표시되는 **일회용 시작 링크**를 브라우저에서 여세요. 링크는 5분 동안 한 번만 유효합니다. 새 링크는 같은 터미널에서 `Enter`를 눌러 받습니다. 서버는 `Ctrl+C`로 종료합니다. 코드를 바꾸지 않았다면 다음 실행부터는 `npm start`만 실행하세요.
+
+실험 기능을 개발할 때는 [실험실 기능 추가하기](docs/labs.md)에서 등록 방법과 전역·방별 적용 범위, 호환성 검증을 확인하세요.
+
+## 소스 위치
+
+| 작업 | 시작할 위치 |
+| --- | --- |
+| 앱 시작, 화면 전환, 상단 메뉴 | [main.tsx](src/main.tsx), [앱 구성](src/app/App.tsx), [탐색](src/app/Navigation.tsx) |
+| 대화 목록과 새 채팅 | [src/library](src/library) |
+| 메시지, 채팅방 설정, 기억·관계, 컨텍스트 | [src/chat](src/chat)의 `messages`, `session`, `memory`, `context` |
+| 작품 편집 | [src/editor](src/editor)의 `sections`, `characters`, `lore`, `assets`, `preview` |
+| 캐릭터, 이미지, 페르소나, 유저노트 원본 | [src/vault](src/vault)의 `characters`, `gallery`, `personas`, `notes` |
+| 전체 설정과 JSX 위젯 | [src/settings](src/settings), [src/widgets](src/widgets) |
+| 여러 화면에서 쓰는 UI, 요청 처리, 훅 | [src/shared](src/shared) |
+| 서버와 브라우저가 함께 쓰는 타입과 규칙 | [shared](shared) |
+| 서버 시작과 API 등록 | [server/index.ts](server/index.ts), [server/app.ts](server/app.ts) |
+| 대화 생성, 기억 검색, 모델 연결 | [server/chat](server/chat), [server/memory](server/memory), [server/embeddings](server/embeddings), [server/models](server/models) |
+| 저장, 보안, 작품과 미디어 | [server/storage](server/storage), [server/security](server/security), [server/works](server/works), [server/media](server/media) |
+
+화면 전용 CSS는 해당 기능 폴더에 두고 [스타일 진입점](src/app/styles.ts)에서 한 번씩 불러옵니다. 전역 선택자가 있으므로 불러오는 순서를 바꾸면 다른 화면에도 영향을 줄 수 있습니다.
 
 ## 브랜치와 PR
 
@@ -32,16 +74,16 @@ npm run dev
 | `staging` | 같은 저장소의 `dev` | 배포 후보와 Windows 실행 파일 검증 |
 | `main` | 같은 저장소의 `staging` | 안정 버전과 웹 매뉴얼 운영 |
 
-1. 최신 `dev`에서 `git switch -c feat/character-search`처럼 작업 브랜치를 만드세요. 포크에서 보낸 PR도 `dev`를 대상으로 합니다.
-2. 이름은 아래 커밋 유형 중 하나 뒤에 `/`와 영문 소문자·숫자·하이픈으로 쓴 설명을 붙입니다. 예를 들어 `fix/room-123`, `docs/windows-start`를 사용할 수 있습니다.
+1. 최신 `origin/dev`에서 이슈별 작업 브랜치를 만드세요. 포크에서 보낸 PR도 `dev`를 대상으로 합니다.
+2. 이름은 아래 커밋 유형 중 하나 뒤에 `/`와 영문 소문자·숫자·하이픈으로 쓴 설명을 붙입니다. 이슈 번호를 넣으면 관련 변경을 찾기 쉽습니다. 예를 들어 `fix/room-123`, `docs/windows-start`를 사용할 수 있습니다.
 3. PR 본문에 변경 이유, 사용자가 체감할 동작, 검증 결과를 적으세요. 화면을 바꿨다면 예시 데이터로 찍은 캡처를 첨부하고 관련 [매뉴얼](manual/README.md)도 수정하세요.
-4. 세 CI 검사와 리뷰 대화 해결을 마친 뒤 **Create a merge commit**으로 병합합니다. `dev` 대상 PR은 최신 `dev`를 반영하세요. 장기 브랜치 간에는 커밋 이력을 유지해 순서대로 승격합니다.
+4. **Echo policy**, **Echo Linux**, **Echo Windows** 검사와 리뷰 대화 해결을 마친 뒤 **Create a merge commit**으로 병합합니다. 이렇게 하면 작업 브랜치의 개별 커밋이 `dev`에 그대로 남습니다. 승격 PR에서는 병합 결과의 파일이 출발 브랜치와 같은지도 검사합니다.
 
 세 브랜치 모두 보호 규칙이 적용되어 직접 푸시, 강제 푸시와 삭제가 차단됩니다. 개인 프로젝트이므로 필수 승인 인원은 0명입니다. 관리자는 [릴리스 가이드](docs/release.md)에서 규칙 확인 방법을 볼 수 있습니다.
 
 ### 커밋하고 푸시하기
 
-한 커밋에는 함께 동작하는 변경과 테스트를 묶어 주세요. `git diff --cached`로 공개할 파일과 내용을 확인하고, 작업 브랜치만 명시해서 푸시하세요. 아래 예시에서 첫 두 명령은 작업 시작 전에 실행합니다.
+한 커밋에는 함께 동작하는 변경과 테스트를 묶어 주세요. 독립적으로 검토하거나 되돌릴 수 있는 변경은 커밋을 나눕니다. 아래는 이슈 #123을 작업하고 `dev` PR을 여는 예시입니다. 첫 두 명령은 작업 시작 전에 실행하세요.
 
 ```sh
 git fetch origin dev
@@ -52,6 +94,8 @@ git diff --cached
 git commit -m "fix(chat): 방을 다시 열 때 등장인물 선택 상태 복원"
 git push -u origin HEAD:refs/heads/fix/room-123
 ```
+
+GitHub [브랜치 비교](https://github.com/kiritype/echo.ai/compare)에서 **base**는 `dev`, **compare**는 본인이 푸시한 브랜치로 선택합니다. [이슈 관리](#이슈-관리) 표에 따라 PR 본문을 작성하세요.
 
 로컬 `commit-msg` 훅은 커밋 제목을 확인합니다. 작업 브랜치에 푸시한 뒤 `dev` 대상 PR을 열면 CI가 브랜치 이름, PR 제목과 커밋 제목을 검사합니다. PR이 열린 상태에서 `dev`가 앞서면 최신 `origin/dev`를 작업 브랜치에 병합하고 같은 브랜치로 다시 푸시하세요. 배포 태그는 [정식 릴리스 절차](docs/release.md#github-releases)에서만 따로 올립니다.
 
@@ -86,6 +130,6 @@ npm run manual:check
 git diff --check
 ```
 
-Windows 패키지를 변경했다면 `npm run package:windows`와 `npm run smoke:windows`도 실행하세요. 기여하는 코드는 프로젝트의 [MIT 라이선스](LICENSE)로 제공할 수 있어야 합니다. 외부 자료는 출처와 이용 조건을 확인하고 필요한 고지를 함께 제출해 주세요.
+테스트는 별도 임시 DB와 모의 모델을 사용합니다. Windows 패키지를 변경했다면 `npm run package:windows`와 `npm run smoke:windows`도 실행하세요. 기여하는 코드는 프로젝트의 [MIT 라이선스](LICENSE)로 제공할 수 있어야 합니다. 외부 자료는 출처와 이용 조건을 확인하고 필요한 고지를 함께 제출해 주세요.
 
 개인 작품, 채팅 기록, DB, API 키, 인증 파일, 일회용 시작 링크와 세션 쿠키는 커밋이나 이슈에 포함하지 마세요. 로그와 화면 캡처도 먼저 확인하세요. Windows ZIP과 매뉴얼 빌드 결과는 CI에서 생성합니다.

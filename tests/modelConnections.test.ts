@@ -4,12 +4,18 @@ import { once } from 'node:events'
 import { createServer } from 'node:http'
 import test, { type TestContext } from 'node:test'
 import express from 'express'
-import { Store } from '../server/store.ts'
-import { keyMask, type ModelConnection } from '../shared.ts'
-import { activeModel, assign, connectedSettings, consentScope, runsLocally } from '../modelRoutes.ts'
-import { assertModelConsent, checkBusyConnections, resolveConfig } from '../server/connections.ts'
-import { registerOpenRouter } from '../server/openRouter.ts'
-import { DEFAULT_URLS, generate, inspectModels } from '../server/providers.ts'
+import { Store } from '../server/storage/store.ts'
+import { keyMask, type ModelConnection } from '../shared/types.ts'
+import {
+  activeModel,
+  assign,
+  connectedSettings,
+  consentScope,
+  runsLocally,
+} from '../shared/models/modelRoutes.ts'
+import { assertModelConsent, checkBusyConnections, resolveConfig } from '../server/models/connections.ts'
+import { registerOpenRouter } from '../server/models/openRouter.ts'
+import { DEFAULT_URLS, generate, inspectModels } from '../server/models/providers.ts'
 
 const router: ModelConnection = {
   provider: 'openrouter',
@@ -119,6 +125,16 @@ test('both mixed routes and shared roles require consent only for the active ext
     connections: [...draft.connections, router],
   }
   const approved = { ...both, externalConsent: consentScope(both) }
+  const earlierConsent = JSON.stringify(
+    ['chat', 'memory'].map((role) => [
+      role, remote.connectionId, remote.provider, remote.baseUrl.trim(), remote.model.trim(),
+    ]),
+  )
+  assert.throws(() => assertModelConsent({ ...both, externalConsent: earlierConsent }, 'chat'), /외부 전송/)
+  for (const previous of ['recall-v1', 'recall-v2']) {
+    const externalConsent = approved.externalConsent.replace('recall-v3', previous)
+    assert.throws(() => assertModelConsent({ ...both, externalConsent }, 'chat'), /외부 전송/)
+  }
   assertModelConsent(approved, 'memory')
   assert.throws(() => assertModelConsent({ ...approved, separate: true }, 'chat'), /외부 전송/)
   for (const change of [

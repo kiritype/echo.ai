@@ -1,0 +1,97 @@
+.pinned-turns.stack {
+  gap: 12px;
+  line-height: 1.55;
+  font-variant-numeric: tabular-nums;
+}
+.pin-estimate {
+  display: grid;
+  gap: 3px;
+}
+.pin-error,
+.pin-heading,
+.pin-actions,
+.pin-pair summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.pin-error,
+.pin-heading {
+  flex-wrap: wrap;
+}
+.pin-error button {
+  text-decoration: underline;
+}
+.pin-pair {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px;
+  padding: 9px 14px 13px;
+}
+.pin-heading {
+  gap: 2px 8px;
+}
+.pin-actions {
+  gap: 14px;
+}
+.pin-actions button {
+  color: var(--accent);
+  font-size: 13px;
+  font-weight: 600;
+  min-height: 34px;
+  gap: 4px;
+}
+.pin-actions button:hover {
+  text-decoration: underline;
+}
+.pin-pair details {
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+.pin-pair summary {
+  cursor: pointer;
+  justify-content: space-between;
+  color: var(--muted);
+}
+.pin-pair summary::-webkit-details-marker {
+  display: none;
+}
+.pin-teaser {
+  min-width: 0;
+}
+.pin-teaser span {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.pin-teaser span:first-child {
+  color: var(--text);
+}
+.pin-pair details[open] .pin-teaser,
+.pin-pair details:not([open]) .pin-collapse {
+  display: none;
+}
+.pin-pair details[open] svg {
+  transform: rotate(180deg);
+}
+.pin-pair p {
+  margin-top: 10px;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.pin-pair b {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+}
+@media (max-width: 510px) {
+  .pin-pair {
+    grid-template-columns: minmax(0, 1fr);
+    padding: 12px;
+  }
+  .pin-actions {
+    grid-row: 3;
+    justify-content: flex-end;
+  }
+}

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
 import test from 'node:test'
-import { protectWindows, unprotectWindows } from '../server/windowsProtection.ts'
+import { protectWindows, unprotectWindows } from '../server/security/windowsProtection.ts'
 
 test(
   'Windows protects binary keys for the current account and rejects tampered data',

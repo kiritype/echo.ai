@@ -13,11 +13,11 @@ import {
   referencedPaths,
   resolveAssets,
   type Gallery,
-} from '../gallery.ts'
+} from '../shared/works/gallery.ts'
 import { createApp } from '../server/app.ts'
-import { seeds } from '../server/seeds.ts'
-import { Store } from '../server/store.ts'
-import type { Room } from '../shared.ts'
+import { seeds } from '../server/storage/seeds.ts'
+import { Store } from '../server/storage/store.ts'
+import type { Room } from '../shared/types.ts'
 
 test('ordinary Markdown links, loopback URL copies, escaping and foreign hosts', () => {
   const path = "이슬/1/미소 & 웃음 (2)'s.png"

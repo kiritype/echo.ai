@@ -1,0 +1,39 @@
+.search-chat-suggestions {
+  contain: layout paint style;
+  isolation: isolate;
+  max-width: 100%;
+  overflow: auto;
+  margin-top: 10px;
+  line-height: normal;
+  word-spacing: normal;
+}
+.search-chat-sources {
+  margin-top: 6px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.55;
+}
+.search-chat-sources summary {
+  width: fit-content;
+  padding: 6px 4px;
+  font-weight: 650;
+  cursor: pointer;
+}
+.search-chat-sources ol {
+  margin: 0;
+  padding: 6px 14px 6px 34px;
+  border-radius: 10px;
+  background: var(--soft);
+}
+.search-chat-sources a {
+  display: block;
+  padding: 7px 2px;
+  color: var(--text);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  overflow-wrap: anywhere;
+  unicode-bidi: isolate;
+}
+.search-chat-sources :is(summary, a):hover {
+  color: var(--accent);
+}
