@@ -1,5 +1,6 @@
 import { Marked, type Token } from 'marked'
 import { matchWidget, widgetSources } from '../widgets/widgetCall.ts'
+import { isImageKey } from '../works/imageKeys.ts'
 
 export function richBlocks(
   content: string,
@@ -27,6 +28,24 @@ export function richBlocks(
       },
     },
     extensions: [
+      {
+        name: 'packImage',
+        level: 'inline',
+        start: (src) => src.indexOf('<img="'),
+        tokenizer(src) {
+          if (this.lexer.state.inRawBlock) return
+          const match = /^<img="([^"\r\n]{3,200})">/.exec(src)
+          if (!match || !isImageKey(match[1])) return
+          const [raw, text] = match
+          return {
+            type: 'image',
+            raw,
+            text,
+            href: 'asset:pack/' + text,
+            tokens: [{ type: 'text', raw: text, text }],
+          }
+        },
+      },
       {
         name: 'galleryImage',
         level: 'inline',

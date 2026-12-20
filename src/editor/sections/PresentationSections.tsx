@@ -7,6 +7,8 @@ import type { EditorFields } from '../EditorFields.tsx'
 import { jsxName } from '../editorState.ts'
 import { Collection, type CollectionControls } from './Collection.tsx'
 import { ComponentPreview } from '../../shared/ui/RichText.tsx'
+import { tupleExample } from '../../../shared/widgets/widgetTuple.ts'
+import { TupleEditor } from './TupleEditor.tsx'
 
 function uniqueName(base: string, items: { name: string }[]) {
   let name = base
@@ -145,7 +147,7 @@ function ComponentCheck({ draft, component }: { draft: Bot; component: Bot['comp
       {open && (
         <div className="stack">
           {jsxName.test(component.name) ? (
-            <ComponentPreview component={component} bot={draft} />
+            <ComponentPreview component={component} bot={draft} example={exampleCall(component)} />
           ) : (
             <small>영문 대문자로 시작하는 호출 이름을 입력하세요.</small>
           )}
@@ -153,6 +155,10 @@ function ComponentCheck({ draft, component }: { draft: Bot; component: Bot['comp
       )}
     </details>
   )
+}
+
+function exampleCall({ name, tuple }: Bot['components'][number]) {
+  return tuple ? tupleExample(name, tuple) : undefined
 }
 
 export function ComponentsSection({
@@ -224,15 +230,23 @@ export function ComponentsSection({
               onChange={(e) => update({ description: e.target.value })}
             />
           </label>
+          <TupleEditor
+            key={component.id + '-tuple'}
+            name={component.name}
+            tuple={component.tuple}
+            change={(tuple) => update({ tuple })}
+          />
           {textEditor('JSX 코드', component.code, (code) => update({ code }), 8, true)}
           <ComponentCheck key={component.id} draft={draft} component={component} />
           <div className="row editor-between">
-            <code>{`<${component.name} />`}</code>
+            <code>{exampleCall(component) ?? `<${component.name} />`}</code>
             <button
               type="button"
               className="secondary"
               disabled={!jsxName.test(component.name)}
-              onClick={() => insert('```jsx\n<' + component.name + ' />\n```')}
+              onClick={() =>
+                insert('```jsx\n' + (exampleCall(component) ?? `<${component.name} />`) + '\n```')
+              }
             >
               {sceneTitle || '기본 장면'}에 삽입
             </button>

@@ -137,7 +137,7 @@ export function createApp(
   })
   if (!options.store)
     app.get('/api/security/status', (_req, res) => res.json({ state: 'ready', demo: true, mode: 'session' }))
-  registerTransfers(app, db, dataDir, options.mediaKey)
+  const importing = registerTransfers(app, db, dataDir, options.mediaKey)
   app.post(
     ['/api/bots', '/api/actors', '/api/gallery', '/api/rooms/:id/guests'],
     express.json({ limit: '32mb' }),
@@ -597,5 +597,5 @@ export function createApp(
     engine.clear()
     approval.clear()
   }
-  return { app, db, jobs, resetApprovals }
+  return { app, db, jobs, resetApprovals, importing }
 }

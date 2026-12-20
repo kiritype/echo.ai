@@ -1,4 +1,5 @@
 import type { Bot } from '../types.ts'
+import { loreSource } from './lore.ts'
 
 // A gallery URL is a local alias, never a filesystem path.
 export type AssetBinding = { path: string; url: string }
@@ -46,7 +47,7 @@ export function workAssetText(bot: Bot) {
     bot.prompt,
     bot.greeting,
     ...(bot.openings ?? []).map((o) => o.content),
-    ...bot.lore.map((l) => l.content),
+    ...bot.lore.map(loreSource),
   ].join('\n')
 }
 

@@ -292,7 +292,14 @@ export function SessionPanel({
           />
         )}
         {active === 'cast' && cast}
-        {active === 'output' && <OutputSettings {...editor} budget={budget} />}
+        {active === 'output' && (
+          <OutputSettings
+            {...editor}
+            budget={budget}
+            lore={bot.lore}
+            prompt={bot.imagePack || bot.autoImageKeys !== undefined ? bot.prompt : undefined}
+          />
+        )}
         {active === 'persona' && (
           <PersonaSettings
             prefs={prefs}

@@ -1,4 +1,5 @@
 import { localImageUrl } from '../../../shared/works/gallery.ts'
+import { imageKeyIssue, isImagePackUrl } from '../../../shared/works/imageKeys.ts'
 import { localFetch } from '../../shared/api/api.ts'
 import { imageTypes } from '../../shared/api/files.ts'
 import type { BookImage, ImageSource, Transcript } from './book.ts'
@@ -9,16 +10,21 @@ const reply = /^\/api\/reply-images\/[0-9a-f-]{36}\/(?:0|[1-9]\d{0,5})$/
 // permission checks as the conversation. Never fetch a message URL directly.
 export function imagePath({ path, external }: ImageSource, allowExternal: boolean) {
   if (!path) return
-  if (external ? allowExternal && reply.test(path) : localImageUrl.test(path)) return path
+  if (external ? allowExternal && reply.test(path) : localImageUrl.test(path) || isImagePackUrl(path))
+    return path
 }
 
 class SessionExpired extends Error {}
+class PackError extends Error {}
 
 async function loadImage(path: string, signal: AbortSignal): Promise<BookImage> {
   const response = await localFetch(path, { signal, redirect: 'error', mode: 'same-origin' })
   if (response.status === 401 || response.status === 423)
     throw new SessionExpired('연결이 만료됐습니다. 다시 로그인하고 내보내세요.')
-  if (!response.ok) throw Error()
+  if (!response.ok) {
+    if (isImagePackUrl(path)) throw new PackError(imageKeyIssue(response.status))
+    throw Error()
+  }
   const blob = await response.blob()
   signal.throwIfAborted()
   if (!imageTypes.includes(blob.type) || !blob.size) throw Error()
@@ -80,7 +86,10 @@ export async function collectImages(
         } catch (err) {
           signal.throwIfAborted()
           if (err instanceof SessionExpired) throw err
-          failures.set(key, { reason: '이미지를 불러올 수 없음', retry: true })
+          failures.set(key, {
+            reason: err instanceof PackError ? err.message : '이미지를 불러올 수 없음',
+            retry: true,
+          })
         }
       }
       progress(++complete, pending.length)

@@ -62,6 +62,24 @@ test('only saved messages are included, without inventing a greeting before a us
   assert.doesNotMatch(JSON.stringify(book), /숨겨 둔 지침/)
 })
 
+test('dot notation and widget image properties share one local source in history exports', () => {
+  const { room, bot } = sample()
+  bot.imagePack = crypto.randomUUID()
+  bot.components = [{ id: 'scene', name: 'Asset', description: '', code: 'throw Error()' }]
+  room.prefs.externalImages = false
+  room.messages = [
+    { role: 'assistant', content: '<img="A.B.C">' },
+    { role: 'user', content: '이동' },
+    { role: 'assistant', content: '<Asset src="A.B.C" />\n\n<img="A.default">' },
+  ]
+  const book = transcript(room, bot, flatMarkup)
+  assert.deepEqual(
+    [...book.sources.values()].map((s) => s.path),
+    ['A.B.C', 'A.default'].map((key) => '/api/image-packs/' + bot.imagePack + '/' + key),
+  )
+  assert.equal(book.messages.flatMap((m) => m.parts).filter((p) => p.kind === 'image').length, 3)
+})
+
 test('turn snapshots, guest shorthand and expression fallbacks share files only when URLs match', () => {
   const { room, bot } = sample()
   const path = '로비/문.png'

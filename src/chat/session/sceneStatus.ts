@@ -3,8 +3,7 @@ import { completedTurns, type Bot, type Turn } from '../../../shared/types.ts'
 import type { DisplayValue, widgetInputs } from '../../../shared/widgets/widgetParser.ts'
 import { statusFields } from '../../../shared/widgets/statusFields.ts'
 
-function sceneFields(props: Map<string, DisplayValue>) {
-  const fields = statusFields(props)
+function sceneFields(fields: Map<string, DisplayValue>) {
   function read(...keys: string[]) {
     for (const key of keys) {
       const value = fields.get(key)
@@ -27,7 +26,8 @@ export function sceneStatus(
   name: string,
   parse: typeof widgetInputs,
 ) {
-  if (!components.some((c) => c.name === name)) return
+  const component = components.find((c) => c.name === name)
+  if (!component) return
   const prefix = '<' + name
   for (let index = messages.length - 1; index >= 0; index--) {
     const { role, content } = messages[index]
@@ -38,7 +38,12 @@ export function sceneStatus(
         try {
           const call = parse(jsx)
           if (call.name !== name) continue
-          return { index, turn: completedTurns(messages, index + 1), ...sceneFields(call.props) }
+          const fields = statusFields(call.props, component.tuple)
+          return {
+            index,
+            turn: completedTurns(messages, index + 1),
+            ...sceneFields(fields),
+          }
         } catch {
           // An incomplete call is not a new state.
         }

@@ -30,6 +30,19 @@ export function PromptSection({
         <pre className="editor-history-text">{settings.platformPrompt || '지침 없음'}</pre>
       </details>
       {textEditor('메인 프롬프트', draft.prompt, (prompt) => edit({ prompt }), 15)}
+      <label className="row">
+        <input
+          type="checkbox"
+          checked={draft.autoImageKeys !== false}
+          onChange={(e) => edit({ autoImageKeys: e.target.checked })}
+        />
+        공용 이미지 키 자동 안내
+      </label>
+      <div className="hint">
+        작품에 별도 출력 규칙과 코드표가 있다면 여기에 모두 적고 자동 안내를 끄세요.
+        개별 사용 지침과 인물 표정은 유지됩니다.
+        {draft.imagePack && ' 연결된 이미지 묶음은 필요한 키만 불러옵니다. 예시 · <img="A.default">'}
+      </div>
       <details className="panel editor-settings">
         <summary>새 채팅 기본값</summary>
         <div className="stack">

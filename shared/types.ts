@@ -7,6 +7,8 @@ import type { InputParts, LoreReport, MemoryUsage, RecallReport, loreCounts } fr
 import type { RouterReasoning } from './models/openRouterReasoning.ts'
 import type { RoomLevel } from './models/reasoning.ts'
 import type { AssetBinding } from './works/gallery.ts'
+import type { ConditionalLore } from './works/conditionalLore.ts'
+import type { WidgetTuple } from './widgets/widgetTuple.ts'
 import type { LabValues, RoomLabChoices } from '../labs/registry.ts'
 export type { ModelConfig, Provider, Turn }
 
@@ -57,6 +59,8 @@ export function primaryCharacter(bot: Bot) {
 
 export type Bot = {
   assets?: AssetBinding[]
+  imagePack?: string
+  autoImageKeys?: boolean
   id: string
   sourceId?: string
   title: string
@@ -85,6 +89,7 @@ export type Bot = {
     inverse?: boolean
     group?: string
     dependsOn?: string[]
+    conditional?: ConditionalLore
   }[]
   images: {
     id: string
@@ -95,7 +100,7 @@ export type Bot = {
     expressionId?: string
     retired?: boolean
   }[]
-  components: { id: string; name: string; code: string; description: string }[]
+  components: { id: string; name: string; code: string; description: string; tuple?: WidgetTuple }[]
 }
 export type MemoryFact = {
   id: string
@@ -294,6 +299,7 @@ export type Prefs = {
   maxTokens: number
   temperature: number
   loreBudget: number
+  loreVariables?: Record<string, string>
   historyTurns: number
   chunkTurns?: number
   sensitivity?: number

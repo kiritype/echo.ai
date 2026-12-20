@@ -31,6 +31,7 @@ export type InputParts = Record<keyof typeof inputLabels, number>
 // Request-time metadata only. Don't retain prompts, matched text or lore bodies here.
 export type LoreTrigger = 'always' | 'input' | 'history' | 'opening' | 'state' | 'inverse'
 export type LoreExclusion = 'loreBudget' | 'context' | 'group' | 'dependency' | 'duplicate' | 'empty'
+  | 'condition' | 'variable' | 'position' | 'bothBudgets'
 export type LoreTrace = {
   id: string
   title: string

@@ -441,7 +441,7 @@ test('gallery shorthand follows Markdown image resolution and leaves JSX and cod
   const { createServer } = await import('vite')
   const vite = await createServer({
     configFile: false,
-    server: { middlewareMode: true, hmr: false, ws: false },
+    server: { middlewareMode: true, hmr: false, ws: false, watch: null },
     optimizeDeps: { noDiscovery: true },
   })
   t.after(() => vite.close())

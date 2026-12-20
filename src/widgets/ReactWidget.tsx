@@ -2,6 +2,7 @@ import { createContext, useContext, useLayoutEffect, useMemo, useRef, useState }
 import type { Bot } from '../../shared/types.ts'
 import { widgetKey } from '../../shared/widgets/widgetKey.ts'
 import { localImageUrl } from '../../shared/works/gallery.ts'
+import { imagePackUrl, widgetPackKey } from '../../shared/works/imageKeys.ts'
 import { localFetch, request } from '../shared/api/api.ts'
 import type { DisplayValue } from './component.ts'
 
@@ -69,16 +70,26 @@ async function legacyImage(source: Blob) {
   }
 }
 
-export async function readWidgetImage(images: Bot['images'], source: unknown, acceptsAvif: boolean) {
+export async function readWidgetImage(
+  images: Bot['images'],
+  source: unknown,
+  acceptsAvif: boolean,
+  pack?: string,
+) {
+  const packed = pack && imagePackUrl(pack, widgetPackKey(source) ?? '')
   const name = galleryKey(source)
-  if (!name) return
-  const url = images.find((i) => i.name === name)?.url
-  if (!url || !localImageUrl.test(url)) return
+  const url = packed || (name && images.find((i) => i.name === name)?.url)
+  if (!url || (!packed && !localImageUrl.test(url))) return
   const response = await localFetch(url, { redirect: 'error' })
   if (!response.ok) return
   const original = await response.blob()
-  if (original.type !== (url.endsWith('.avif') ? 'image/avif' : 'image/webp')) return
-  const blob = !acceptsAvif && original.type === 'image/avif' ? await legacyImage(original) : original
+  if (
+    packed
+      ? !['image/avif', 'image/webp', 'image/png'].includes(original.type)
+      : original.type !== (url.endsWith('.avif') ? 'image/avif' : 'image/webp')
+  )
+    return
+  const blob = !acceptsAvif && original.type !== 'image/webp' ? await legacyImage(original) : original
   if (!blob) return
   return new Promise<string>((resolve, reject) => {
     const reader = new FileReader()
@@ -93,11 +104,13 @@ export function ReactWidget({
   name,
   inputs,
   images,
+  pack,
 }: {
   script: string
   name: string
   inputs: Map<string, DisplayValue>
   images: Bot['images']
+  pack?: string
 }) {
   const frame = useRef<HTMLIFrameElement>(null)
   const chat = useContext(WidgetChat)
@@ -119,7 +132,7 @@ export function ReactWidget({
           break
         case 'image':
           if (typeof data.id !== 'string') return
-          readWidgetImage(images, data.src, data.avif === true)
+          readWidgetImage(images, data.src, data.avif === true, pack)
             .catch(() => undefined)
             .then((url) => {
               if (el.isConnected && el.contentWindow === event.source)
@@ -137,7 +150,7 @@ export function ReactWidget({
     }
     window.addEventListener('message', receive)
     return () => window.removeEventListener('message', receive)
-  }, [chat, doc, images])
+  }, [chat, doc, images, pack])
   return (
     <div className="react-widget">
       <iframe

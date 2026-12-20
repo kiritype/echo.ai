@@ -171,7 +171,9 @@ function initialSettings(library: Bot[]): Settings {
   let largest = 0
   for (const bot of library) {
     // Keep lore links so their replaced cast profiles do not become mandatory.
-    const required = { ...bot, images: [], components: [] }
+    // No room exists yet. Count the entire rule table without asking for
+    // room-specific choices or trying to resolve an image pack.
+    const required = { ...bot, images: [], components: [], autoImageKeys: undefined, imagePack: undefined }
     const { estimatedTokens } = buildContext(required, initialMemory().memory, [], {
       ...defaults,
       loreBudget: 0,
@@ -355,11 +357,18 @@ export class Store {
       checkAssetConflicts([record.assets, ...record.characters.map((c) => c.assets)])
       if (current) {
         const previous = JSON.parse(String(current.body)) as Bot
+        // Older editor tabs can omit this immutable, work-local reference.
+        if (previous.imagePack && !record.imagePack) record.imagePack = previous.imagePack
         record.images = preserveExpressions(previous.images, bot.images)
         for (const row of this.db.prepare('SELECT prefs FROM rooms WHERE bot_id=?').iterate(bot.id)) {
           checkRoomCast(record, JSON.parse(String(row.prefs)))
         }
       }
+      if (
+        record.imagePack &&
+        !this.db.prepare('SELECT 1 FROM image_packs WHERE uuid=? AND bot_id=?').get(record.imagePack, bot.id)
+      )
+        throw Error('작품에 등록된 이미지 묶음만 사용할 수 있습니다.')
       this.db
         .prepare(
           'INSERT INTO bots(id,source_id,body,updated) VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET body=excluded.body,updated=excluded.updated',

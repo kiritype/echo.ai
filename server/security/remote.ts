@@ -7,6 +7,7 @@ import type { RemoteAction, RemoteAuthRequest, RemoteStatus } from '../../shared
 import type { createRemoteAuth } from './remoteAuth.ts'
 import type { SecurityStatus } from '../../shared/securityTypes.ts'
 import { isUploadUrl } from '../../shared/works/gallery.ts'
+import { isImagePackUrl } from '../../shared/works/imageKeys.ts'
 import { resolve } from 'node:path'
 import { serveProduction } from '../http/static.ts'
 import { runServe, type ServeDriver, type ServeEndpoint } from './tailscale.ts'
@@ -41,12 +42,14 @@ const media = /^\/api\/(?:widgets\/[a-f0-9]{64}|reply-images\/[0-9a-f-]{36}\/\d+
 
 // Keep launch, credential, OAuth and security routes out of the paired API.
 function mobileRoute(method: string, path: string) {
+  if (method === 'HEAD') return isImagePackUrl(path)
   if (method === 'GET')
     return (
       roomRead.test(path) ||
       workRead.test(path) ||
       media.test(path) ||
       isUploadUrl(path) ||
+      isImagePackUrl(path) ||
       path.startsWith('/images/') ||
       [
         '/api/library',

@@ -8,7 +8,7 @@ import type { Bot } from '../shared/types.ts'
 test('character images stay scoped while reference keys remain unique across the bot', async (t) => {
   const vite = await createServer({
     configFile: false,
-    server: { middlewareMode: true, ws: false, hmr: false },
+    server: { middlewareMode: true, ws: false, hmr: false, watch: null },
     optimizeDeps: { noDiscovery: true },
   })
   t.after(() => vite.close())

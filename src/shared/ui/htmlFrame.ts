@@ -1,4 +1,5 @@
 import { localFetch } from '../api/api.ts'
+import { imageKeyIssue, isImagePackUrl } from '../../../shared/works/imageKeys.ts'
 
 // Only the parent writes to this document. The fixed shell and its CSP load
 // before any sanitized nodes or author CSS enter the frame.
@@ -56,7 +57,10 @@ export function mountHtmlFrame(
         signal: abort.signal,
         redirect: 'error',
       })
-      if (!response.ok) throw Error()
+      if (!response.ok) {
+        img.replaceWith(img.alt + (isImagePackUrl(path) ? ' · ' + imageKeyIssue(response.status) : ''))
+        return
+      }
       const blob = await response.blob()
       if (abort.signal.aborted) return
       const url = URL.createObjectURL(blob)

@@ -429,6 +429,19 @@ test('uploaded AVIF images are available only to paired phones', async (t) => {
   assert.deepEqual(await buffer(allowed), image)
 })
 
+test('only a paired phone can request a valid image pack key', async (t) => {
+  const { phone, start, pair } = await setup(t)
+  const base = 'image-packs/' + randomUUID() + '/'
+  const path = base + encodeURIComponent('예시.기본')
+  const code = await start()
+  await phone(path, undefined, 401)
+  await pair(code)
+  // A valid but absent key reaches the pack lookup, a path or write is blocked at the gateway.
+  await phone(path, undefined, 404)
+  await phone(base + '..%2Fimage.png', undefined, 403)
+  await phone(path, {}, 403)
+})
+
 test('a paired phone edits room settings and cast without changing the work, global settings or credentials', async (t) => {
   const { pc, phone, start, pair, restart } = await setup(t)
   const initial = await pc('library')

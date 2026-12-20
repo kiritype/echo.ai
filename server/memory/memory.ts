@@ -15,9 +15,11 @@ import { characterLabels } from '../../shared/characters/characterNames.ts'
 import { displayNames } from '../../labs/namesakes/logic.ts'
 import { allowsExpressions, renderSelf } from '../../shared/characters/actors.ts'
 import { enabledLore, selectLore } from '../../shared/works/lore.ts'
+import { prepareLore, workInstructions } from '../../shared/works/conditionalLore.ts'
 import { withoutGalleryImages } from '../../shared/works/gallery.ts'
 import { widgetSources } from '../../shared/widgets/widgetCall.ts'
 import { statusFields } from '../../shared/widgets/statusFields.ts'
+import { tupleGuide } from '../../shared/widgets/widgetTuple.ts'
 import { widgetInputs, type DisplayValue } from '../../shared/widgets/widgetParser.ts'
 import {
   emptyInputParts,
@@ -36,13 +38,12 @@ const asTurn = ({ role, content }: Turn): Turn => ({ role, content })
 const scanDepth = 4
 
 // Only read literal values. Field names, numeric counters and widget source aren't lore.
-function statusWords(props: Map<string, DisplayValue>, selected?: string[]) {
+function statusWords(fields: Map<string, DisplayValue>, selected?: string[]) {
   const words = new Set<string>()
   function collect(value: DisplayValue) {
     if (typeof value === 'string') words.add(normalize(value))
     else if (value && typeof value === 'object') Object.values(value).forEach(collect)
   }
-  const fields = selected?.length ? statusFields(props) : props
   for (const key of selected?.length ? selected : fields.keys()) {
     const value = fields.get(key)
     // The display parser leaves unrecoverable JSON as text. Never search its syntax.
@@ -56,7 +57,9 @@ function latestWidget(bot: Bot, messages: Turn[], render: (text: string) => stri
   const config = bot.stateWidget
   const registered = new Set(bot.components.map((c) => c.name))
   const names = [...registered].filter((name) =>
-    config ? name === config.name : /Status(?:Board|Window|Panel|Bar|Screen|Display|Card|UI|View)?$/.test(name),
+    config
+      ? name === config.name
+      : /Status(?:Board|Window|Panel|Bar|Screen|Display|Card|UI|View)?$/.test(name),
   )
   if (!names.length) return
   for (let index = messages.length - 1; index >= 0; index--) {
@@ -69,7 +72,10 @@ function latestWidget(bot: Bot, messages: Turn[], render: (text: string) => stri
       try {
         const { name, props } = widgetInputs(jsx)
         if (!names.includes(name)) continue
-        return { index, name, values: statusWords(props, config?.keywordProps), props }
+        const tuple = bot.components.find((c) => c.name === name)?.tuple
+        const fields = statusFields(props, tuple)
+        const searchable = tuple || config?.keywordProps.length ? fields : props
+        return { index, name, values: statusWords(searchable, config?.keywordProps), props, fields }
       } catch {
         // Ignore incomplete or non-literal calls and keep the last valid state.
       }
@@ -103,6 +109,7 @@ type ContextOptions = {
   semantic?: Map<number, number>
   factLimit?: number
   loreBudget?: number
+  loreVariables?: Prefs['loreVariables']
 }
 
 // Count from the newest exchange, including a draft. The initial assistant
@@ -114,8 +121,11 @@ function scan(messages: Turn[], maxTurns: number, renderOpening: (text: string) 
     const { role, content } = messages[i]
     const opening = i === 0 && role === 'assistant'
     const text = normalize(narrative(opening ? renderOpening(content) : content))
-    const trigger: LoreTrigger =
-      opening ? 'opening' : role === 'user' && i === messages.length - 1 ? 'input' : 'history'
+    const trigger: LoreTrigger = opening
+      ? 'opening'
+      : role === 'user' && i === messages.length - 1
+        ? 'input'
+        : 'history'
     recent.push({ text, turnsAfter, opening, trigger })
     if (role === 'user') turnsAfter++
   }
@@ -154,7 +164,13 @@ export function buildContext(bot: Bot, memory: Memory, messages: Turn[], options
   const byId = new Map(enabled.map((c) => [c.id, c]))
   const links = linkedAliases(bot)
   const unlinked = enabled.filter((c) => !links.has(c.id))
-  const lore = enabledLore(bot.lore, bot.characters)
+  const state = latestWidget(bot, messages, render)
+  const instructions = workInstructions(bot, options.loreVariables, state?.fields)
+  const { lore, results } = prepareLore(
+    enabledLore(bot.lore, bot.characters),
+    options.loreVariables,
+    state?.fields,
+  )
   const characterTurns = unlinked.reduce(
     (max, c) => (c.always === false ? Math.max(max, c.scanTurns ?? 3) : max),
     0,
@@ -201,12 +217,12 @@ export function buildContext(bot: Bot, memory: Memory, messages: Turn[], options
       text: c.portable
         ? [
             '[등장인물] ' + labels.get(c.id),
-            c.role && '[이번 배역] ' + render(renderSelf(profileText(c,c.role), c.name)),
-            '[기본 설정] ' + render(renderSelf(profileText(c,c.description), c.name)),
+            c.role && '[이번 배역] ' + render(renderSelf(profileText(c, c.role), c.name)),
+            '[기본 설정] ' + render(renderSelf(profileText(c, c.description), c.name)),
           ]
             .filter(Boolean)
             .join('\n')
-        : `[등장인물] ${labels.get(c.id)} ${render(profileText(c,c.description))}`,
+        : `[등장인물] ${labels.get(c.id)} ${render(profileText(c, c.description))}`,
     }))
   // A send or retry ends with the pending input. An empty preview targets
   // the next answer. Count before trimming any history.
@@ -241,7 +257,9 @@ export function buildContext(bot: Bot, memory: Memory, messages: Turn[], options
     reserve(kind, line)
   }
   instruction('system', render(platformPrompt.trim()))
-  instruction('work', render(bot.prompt) || `${bot.title}의 등장인물로 대화하세요.`)
+  const workPrompt = render(instructions.content) || `${bot.title}의 등장인물로 대화하세요.`
+  if (instructions.last) reserve('work', workPrompt)
+  else instruction('work', workPrompt)
   if (options.roomPrompt) instruction('room', render(options.roomPrompt))
   // Keep the same mandatory reservations and rounding, but emit per-request
   // instructions later so the provider can reuse a longer identical prefix.
@@ -278,6 +296,11 @@ export function buildContext(bot: Bot, memory: Memory, messages: Turn[], options
   let start = inputIndex
   let used = Math.ceil(bytes / 3) + 6 + (messages[start] ? turnCost(messages[start]) : 0)
   if (!Number.isFinite(contextSize) || used > contextSize) {
+    if (bot.autoImageKeys === false && bot.prompt)
+      throw Error(
+        '작품 메인 프롬프트와 이미지 출력 규칙을 포함한 필수 입력이 컨텍스트를 초과합니다. ' +
+          '규칙을 줄이거나 생략하지 않고 전송을 중단했습니다. 입력 한도를 확인하세요.',
+      )
     throw new Error(
       '기본 프롬프트와 최근 입력이 컨텍스트를 초과합니다. 내용을 줄이거나 입력 한도를 늘려 주세요.',
     )
@@ -332,8 +355,12 @@ export function buildContext(bot: Bot, memory: Memory, messages: Turn[], options
   const summaryText = summary.trim() ? '[이전 줄거리] ' + JSON.stringify(render(summary)) : ''
   const factText = (f: MemoryFact) =>
     f.subject && f.attribute
-      ? '[현재 기억] ' + JSON.stringify({
-          대상: f.subject, 속성: f.attribute, 시작턴: f.validFrom, 내용: render(f.content),
+      ? '[현재 기억] ' +
+        JSON.stringify({
+          대상: f.subject,
+          속성: f.attribute,
+          시작턴: f.validFrom,
+          내용: render(f.content),
         })
       : '[기억] ' + JSON.stringify(render(f.content))
   // Keep the newest pair intact. Under pressure leave up to a quarter of the
@@ -351,10 +378,10 @@ export function buildContext(bot: Bot, memory: Memory, messages: Turn[], options
     if (reserveForScene && summaryText) reserveForScene += tokens('\n\n' + summaryText)
     takeHistory(contextSize - Math.min(cap, reserveForScene))
   }
-  function add(text: string, kind: keyof InputParts = 'assets') {
+  function add(text: string, kind: keyof InputParts = 'assets', target = system) {
     const cost = tokens('\n\n' + text)
     if (used + cost > contextSize) return false
-    system.push(text)
+    target.push(text)
     inputParts[kind] += cost
     used += cost
     return true
@@ -376,7 +403,9 @@ export function buildContext(bot: Bot, memory: Memory, messages: Turn[], options
     activatedCharacters.add(profile.id)
   }
   // Use the same UTF-16 offsets and separators as system.join and String.slice.
-  const cachePrefixLength = system.slice(0, fixedParts).reduce((n, line, i) => n + line.length + (i ? 2 : 0), 0)
+  const cachePrefixLength = system
+    .slice(0, fixedParts)
+    .reduce((n, line, i) => n + line.length + (i ? 2 : 0), 0)
   if (!searching && !historyShortfall) takeHistory(used + (contextSize - used) / 2)
   // A leading assistant message is the opening scene, not a valid first role on every API.
   const opening =
@@ -391,7 +420,6 @@ export function buildContext(bot: Bot, memory: Memory, messages: Turn[], options
   const factWindow = searching
     ? scanned.slice(0, historyTurns * 2 + (messages.length - inputIndex)).filter((m) => !m.opening)
     : recent
-  const state = latestWidget(bot, messages, render)
   const stateMessage = state && scanned[messages.length - 1 - state.index]
   // All windows use the same scale, so an older match in a longer window
   // cannot displace a newer one. 1 is reserved for inverse (no-match) rules.
@@ -424,9 +452,10 @@ export function buildContext(bot: Bot, memory: Memory, messages: Turn[], options
     const key = `${scanTurns ?? 'legacy'}:${includeOpening}`
     let window = loreWindows.get(key)
     if (!window) {
-      window = scanTurns === undefined
-        ? scanned.slice(0, scanDepth - draftSlot)
-        : scanned.filter((message) => message.turnsAfter + draftSlot < scanTurns)
+      window =
+        scanTurns === undefined
+          ? scanned.slice(0, scanDepth - draftSlot)
+          : scanned.filter((message) => message.turnsAfter + draftSlot < scanTurns)
       if (!includeOpening) window = window.filter((message) => !message.opening)
       loreWindows.set(key, window)
     }
@@ -449,9 +478,11 @@ export function buildContext(bot: Bot, memory: Memory, messages: Turn[], options
     .filter((f) => f.content.trim())
     .map((fact) => {
       const keys = fact.subject ? [fact.subject, ...fact.keywords] : fact.keywords
-      const score = fact.pinned ? priority : keys.some((k) => k.trim())
-        ? (findMatch(keys, fact.manual ? factWindow : explicitWindow)?.score ?? 0)
-        : 0.5
+      const score = fact.pinned
+        ? priority
+        : keys.some((k) => k.trim())
+          ? (findMatch(keys, fact.manual ? factWindow : explicitWindow)?.score ?? 0)
+          : 0.5
       return { fact, score }
     })
     .filter((e) => e.score > 0)
@@ -470,6 +501,10 @@ export function buildContext(bot: Bot, memory: Memory, messages: Turn[], options
     }
   }
   let charsLeft = loreBudget
+  // Keep authored priority for admission, but emit depth zero after the
+  // other system instructions. Never change a user's message or its role.
+  const lastLines: string[] = []
+  const lastItems: LoreReport['included'] = []
   const linkedBodies = new Map<string, Set<string>>()
   const loreReport: LoreReport = {
     included: [],
@@ -489,6 +524,7 @@ export function buildContext(bot: Bot, memory: Memory, messages: Turn[], options
     }
   }
   function exclude(item: Lore, reason: LoreExclusion, chars?: number) {
+    if (reason === 'empty') reason = results.get(item.id)?.reason ?? reason
     loreReport.excluded.push({ ...trace(item, chars), reason })
     return false
   }
@@ -500,11 +536,17 @@ export function buildContext(bot: Bot, memory: Memory, messages: Turn[], options
     const chars = content.length
     if (person && !content.trim()) return exclude(item, 'empty', chars)
     if (person && linkedBodies.get(person.id)?.has(content)) return exclude(item, 'duplicate', chars)
-    if (chars > charsLeft) return exclude(item, 'loreBudget', chars)
     const label = person ? `[등장인물] ${labels.get(person.id)} ` : ''
+    const line = `[로어북 · ${item.title}] ${label}${content}`
+    if (chars > charsLeft) {
+      const both = item.conditional && used + tokens('\n\n' + line) > contextSize
+      return exclude(item, both ? 'bothBudgets' : 'loreBudget', chars)
+    }
+    const last = results.get(item.id)?.last
     const before = inputParts.lore
-    if (!add(`[로어북 · ${item.title}] ${label}${content}`, 'lore')) return exclude(item, 'context', chars)
-    loreReport.included.push({ ...trace(item, chars), tokens: inputParts.lore - before })
+    if (!add(line, 'lore', last ? lastLines : system)) return exclude(item, 'context', chars)
+    const entries = last ? lastItems : loreReport.included
+    entries.push({ ...trace(item, chars), tokens: inputParts.lore - before })
     charsLeft -= chars
     if (person) {
       const sent = linkedBodies.get(person.id) ?? new Set<string>()
@@ -514,7 +556,9 @@ export function buildContext(bot: Bot, memory: Memory, messages: Turn[], options
     }
     return true
   }
-  const activatedLore = selectLore(lore, loreScore, insertLore, exclude)
+  selectLore(lore, loreScore, insertLore, exclude)
+  loreReport.included.push(...lastItems)
+  const activatedLore = loreReport.included.map((item) => item.id)
   insertFactsAbove(0.5)
   if (searching && !historyShortfall) takeHistory(contextSize)
   // An imported cast may have many starting links. Prefer people in this scene.
@@ -545,10 +589,11 @@ export function buildContext(bot: Bot, memory: Memory, messages: Turn[], options
   const common = bot.images.filter((image) => !image.retired && !image.characterId && !image.description)
   const portable = new Map(enabled.filter((c) => c.portable).map((c) => [c.id, c]))
   const expressions = new Map<string, { line: string; score: number }[]>()
-  const compact = common.length >= 13
+  const autoImageKeys = bot.autoImageKeys !== false
+  const compact = autoImageKeys && common.length >= 13
   for (const image of bot.images) {
     if (image.retired) continue
-    if (compact && !image.characterId && !image.description) continue
+    if ((!autoImageKeys || compact) && !image.characterId && !image.description) continue
     if (image.characterId && !activatedCharacters.has(image.characterId)) continue
     const person = image.characterId && portable.get(image.characterId)
     if (person) {
@@ -589,9 +634,19 @@ export function buildContext(bot: Bot, memory: Memory, messages: Turn[], options
   if (bot.components.length) {
     add(
       '작품의 호출 형식과 배치 규칙을 우선하세요. 등록된 컴포넌트만 사용하고 각 호출은 독립된 줄이나 JSX 코드 블록에 넣으세요.\n' +
-        bot.components.map((c) => `${c.name} — ${render(c.description)}`).join('\n'),
+        bot.components
+          .map((c) => {
+            const description = render(c.description)
+            const guide = c.tuple && tupleGuide(c.name, c.tuple, [description, ...system])
+            return guide ? [guide, description].filter(Boolean).join(' · ') : `${c.name} — ${description}`
+          })
+          .join('\n'),
     )
   }
+  if (autoImageKeys && bot.imagePack)
+    add(
+      '작품 이미지 묶음에서는 등록된 두 부분 또는 세 부분의 키를 <img="A.default"> 또는 <img="A.B.C"> 형태로 사용하세요.',
+    )
   if (compact) {
     for (let i = 0; i < common.length; i += 20) {
       const keys = common.slice(i, i + 20).map((image) => image.name)
@@ -654,6 +709,8 @@ export function buildContext(bot: Bot, memory: Memory, messages: Turn[], options
   if (omittedPinned) recallReport.omittedPinned = omittedPinned
   if (summaryText && !summaryIncluded) recallReport.omittedSummary = true
   for (const line of lines) add(line, 'recall')
+  system.push(...lastLines)
+  if (instructions.last) system.push(workPrompt)
   // Keep historical user and assistant content in its original roles. Never
   // interpolate it into system instructions or retain its text in a receipt.
   const outgoing: Turn[] = []

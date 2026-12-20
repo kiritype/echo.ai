@@ -44,7 +44,7 @@ function LocalImage({ src, onError, ...attrs }: React.ImgHTMLAttributes<HTMLImag
     function receive(event: MessageEvent) {
       if (event.source !== parent || event.data?.kind !== 'image' || event.data.id !== id) return
       const data = event.data.url
-      if (typeof data === 'string' && /^data:image\/(?:webp|avif);base64,/.test(data)) setURL(data)
+      if (typeof data === 'string' && /^data:image\/(?:webp|avif|png);base64,/.test(data)) setURL(data)
       else failed.current?.({} as React.SyntheticEvent<HTMLImageElement>)
     }
     window.addEventListener('message', receive)

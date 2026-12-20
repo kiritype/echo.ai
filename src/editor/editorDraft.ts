@@ -1,6 +1,7 @@
 import type { Bot } from '../../shared/types.ts'
 import { scopedWorkAssets } from '../../shared/works/workAssets.ts'
 import { loreDependencyIssue } from '../../shared/works/lore.ts'
+import { widgetTupleSchema } from '../../shared/widgets/widgetTuple.ts'
 import { cleanLore, loreIssue } from './lore/loreFiles.ts'
 import { jsxName, type Section } from './editorState.ts'
 
@@ -62,6 +63,12 @@ export function validateDraft(draft: Bot, activeImages: Bot['images']) {
     if (!jsxName.test(key))
       return invalid('JSX', '영문 대문자로 시작하고 영문, 숫자, 밑줄로 구성된 이름을 입력하세요.', c.id)
     if (names.has(key)) return invalid('JSX', '컴포넌트 이름이 중복됩니다.', c.id)
+    if (c.tuple && !widgetTupleSchema.safeParse(c.tuple).success)
+      return invalid(
+        'JSX',
+        '배열 속성과 필드 이름, 중복 여부, 버전(1 이상 정수)을 확인하세요. 이름은 영문 또는 밑줄로 시작하고 영문·숫자·밑줄만 사용합니다.',
+        c.id,
+      )
     if (!c.code.trim() || c.code.length > 100000)
       return invalid('JSX', '컴포넌트 코드를 1~100,000자로 입력하세요.', c.id)
     names.add(key)
@@ -94,6 +101,8 @@ export function prepareDraft(bot: Bot, draft: Bot) {
     description: draft.description,
     cover: draft.cover,
     prompt: draft.prompt,
+    imagePack: bot.imagePack,
+    autoImageKeys: draft.autoImageKeys,
     assets: draft.assets,
     roomDefaults: draft.roomDefaults,
     loreIncludeOpening: draft.loreIncludeOpening,

@@ -1,3 +1,5 @@
+export const maxWidgetValues = 1000
+
 // A standalone call may span lines, including a quoted JSON document.
 // The actual props are still parsed and validated separately by Acorn.
 export const widgetCall = /^ {0,3}<([A-Z]\w*)(?:\s(?:[^<>"']|"[^"]*"|'[^']*')*)?\/>[ \t]*(?:\n|$)/

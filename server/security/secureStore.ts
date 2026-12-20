@@ -165,7 +165,9 @@ function assets(dir: string) {
     if (!existsSync(folder)) continue
     if (!lstatSync(folder).isDirectory()) throw Error('자료 폴더 연결을 확인하세요.')
     for (const name of readdirSync(folder)) {
-      if (sub === 'uploads' ? isUploadUrl('/uploads/' + name) : /^[\da-f]{64}\.js$/.test(name))
+      if (sub === 'uploads'
+        ? isUploadUrl('/uploads/' + name) || /^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}\.pack$/.test(name)
+        : /^[\da-f]{64}\.js$/.test(name))
         names.push(sub + '/' + name)
     }
   }

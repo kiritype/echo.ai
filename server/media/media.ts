@@ -12,7 +12,7 @@ import { checkStillAvif, decodePixels } from './avif.ts'
 const widgetKey = z.string().regex(/^[a-f0-9]{64}$/)
 
 // Use the same logical path for authenticated encryption on every OS.
-export async function saveUpload(dataDir: string, data: Buffer, key?: Buffer, format: 'webp' | 'avif' = 'webp') {
+export async function saveUpload(dataDir: string, data: Buffer, key?: Buffer, format: 'webp' | 'avif' | 'pack' = 'webp') {
   const name = 'uploads/' + randomUUID() + '.' + format
   const path = join(dataDir, name)
   const bytes = key ? seal(key, data, name) : data
