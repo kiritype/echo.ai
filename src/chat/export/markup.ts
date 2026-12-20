@@ -7,6 +7,7 @@ export type MarkupPart = { text: string } | { src: string; alt: string }
 export function readMarkup(html: string): MarkupPart[] {
   const template = document.createElement('template')
   template.innerHTML = html
+  for (const el of template.content.querySelectorAll('style,script,title')) el.remove()
   // The chat sanitizer keeps button text but removes the surrounding tag.
   for (const button of template.content.querySelectorAll('button')) {
     if (button.previousElementSibling?.localName === 'button') button.before(' · ')
@@ -36,7 +37,10 @@ export function readMarkup(html: string): MarkupPart[] {
     const tag = el.localName
     if (tag === 'img') {
       flush()
-      result.push({ src: el.getAttribute('src') ?? '', alt: el.getAttribute('alt') ?? '' })
+      result.push({
+        src: el.getAttribute('src') ?? '',
+        alt: el.getAttribute('alt') ?? '',
+      })
       return
     }
     if (tag === 'br') {
@@ -48,7 +52,10 @@ export function readMarkup(html: string): MarkupPart[] {
       body += '───\n'
       return
     }
-    const block = /^(p|h[1-6]|div|li|tr|blockquote|details|summary|pre|ul|ol|table)$/.test(tag)
+    const block =
+      /^(p|h[1-6]|div|li|tr|blockquote|details|summary|pre|ul|ol|table|article|aside|header|footer|main|nav|section|figure|figcaption|dl|dt|dd|caption|address)$/.test(
+        tag,
+      )
     if (block && !(tag === 'p' && el.parentElement?.localName === 'li' && !el.previousElementSibling)) line()
     if (tag === 'li') {
       const list = el.parentElement

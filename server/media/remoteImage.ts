@@ -4,6 +4,7 @@ import type { IncomingMessage } from 'node:http'
 import https from 'node:https'
 import { BlockList, isIP } from 'node:net'
 import sharp from 'sharp'
+import { avifKind, decodePixels } from './avif.ts'
 
 const maxBytes = 10 * 1024 * 1024
 const maxPixels = 36_000_000
@@ -72,7 +73,7 @@ function rasterType(data: Buffer) {
     return 'png'
   if (head.startsWith('\xff\xd8\xff') && data.readUInt16BE(data.length - 2) === 0xffd9) return 'jpeg'
   if (/^GIF8[79]a/.test(head) && data.at(-1) === 0x3b) return 'gif'
-  if (/^ftypavi[fs]/.test(head.slice(4))) return 'avif'
+  if (avifKind(data)) return 'avif'
   throw Error()
 }
 
@@ -106,7 +107,7 @@ async function readImage(response: IncomingMessage, signal: AbortSignal) {
     (info.pages ?? 1) > 200 || info.width * info.height > maxPixels
   ) throw Error()
   // Exercise the decoder without retaining a full raw frame or re-encoding.
-  await image.timeout({ seconds: 5 }).resize(1, 1, { fit: 'fill' }).raw().toBuffer()
+  await decodePixels(image.timeout({ seconds: 5 }))
   signal.throwIfAborted()
   return { data, type }
 }

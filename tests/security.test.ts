@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { createServer } from 'node:http'
+import { buffer } from 'node:stream/consumers'
+import { DatabaseSync } from 'node:sqlite'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -14,8 +16,11 @@ import {
   renameSync,
 } from 'node:fs'
 import { test, type TestContext } from 'node:test'
-import { randomBytes, randomUUID } from 'node:crypto'
+import { createHash, randomBytes, randomUUID } from 'node:crypto'
+import sharp from 'sharp'
+import yazl from 'yazl'
 import { Store } from '../server/storage/store.ts'
+import { seeds } from '../server/storage/seeds.ts'
 import { createSecureApp } from '../server/security/security.ts'
 import { createUpdater } from '../packaging/windows/updates.ts'
 import { keyMask } from '../shared/types.ts'
@@ -161,7 +166,7 @@ test('tickets are one-use, expire and are required even for loopback reads, asse
   await api('library', undefined, 401, { cookie: old })
   await api('library', undefined, 403, { origin: 'https://example.org' })
   await api('library')
-  for (const path of ['/uploads/image.webp', '/api/jobs/events', '/api/widgets/' + '0'.repeat(64)]) {
+  for (const path of ['/uploads/image.webp', '/uploads/image.avif', '/api/jobs/events', '/api/widgets/' + '0'.repeat(64)]) {
     assert.equal((await fetch(origin + path)).status, 401)
   }
   assert.equal((await enter()).state, 'ready')
@@ -249,6 +254,8 @@ test('legacy data, backups, media and widgets round trip without leaving origina
     'before-uuid-1-initial-library.json',
     'initial-library.json',
     'uploads/test.webp',
+    'uploads/test.avif',
+    'uploads/' + randomUUID() + '.pack',
     'widgets/' + '0'.repeat(64) + '.js',
   ]
   for (const asset of assets) writeFileSync(join(root, asset), marker)
@@ -268,6 +275,73 @@ test('legacy data, backups, media and widgets round trip without leaving origina
   for (const asset of assets) assert.equal(readFileSync(join(plain, asset), 'utf8'), marker)
   assertNotStored(root, [key, password])
   assert.equal((await api('library')).settings.platformPrompt, marker)
+})
+
+test('image pack index and originals survive encryption, restart and restored backups', async (t) => {
+  const root = project(t)
+  const password = secret()
+  const label = 'scene-' + randomUUID()
+  const data = await sharp({ create: { width: 8, height: 4, channels: 3, background: '#cda' } }).avif().toBuffer()
+  const hash = createHash('sha256').update(data).digest('hex')
+  const bot = { ...seeds[0], id: randomUUID(), imagePack: randomUUID(), cover: '', characters: [], lore: [], images: [], initialRelations: [] }
+  const index = { version: 1, entries: [{ source: 'test', key: 'A.default', name: label, role: 'cover', ordinal: 0, hash }] }
+  const zip = new yazl.ZipFile()
+  const bytes = buffer(zip.outputStream)
+  zip.addBuffer(Buffer.from(JSON.stringify({ format: 'echo.ai/work', version: 1, bot })), 'work.json')
+  zip.addBuffer(Buffer.from(JSON.stringify(index)), 'image-pack.json')
+  zip.addBuffer(data, 'image-pack/' + hash)
+  zip.end()
+  const first = await serve(t, root)
+  await first.enter()
+  await first.api('security/setup', { mode: 'session' })
+  const imported = await fetch(first.origin + '/api/works/import', {
+    method: 'POST',
+    headers: { cookie: first.cookie(), origin: first.origin, 'Content-Type': 'application/zip' },
+    body: new Uint8Array(await bytes),
+  })
+  assert.equal(imported.status, 200)
+  const { id } = await imported.json()
+  const { imagePack } = (await first.api('library')).bots[0]
+  const url = '/api/image-packs/' + imagePack + '/A.default'
+  async function verify(app: typeof first) {
+    const image = await fetch(app.origin + url, { headers: { cookie: app.cookie() } })
+    assert.equal(image.status, 200)
+    assert.deepEqual(Buffer.from(await image.arrayBuffer()), data)
+  }
+  await verify(first)
+  await first.api('security/configure', master(password))
+  await verify(first)
+  await first.close()
+  assertNotStored(root, [label, hash, 'SQLite format 3'])
+  const encrypted = join(root, readProfile(root)!.folder, 'uploads')
+  const [filename] = readdirSync(encrypted)
+  assert.ok(!readFileSync(join(encrypted, filename)).includes(data))
+
+  const second = await serve(t, root)
+  await second.enter()
+  assert.equal((await fetch(second.origin + url, { headers: { cookie: second.cookie() } })).status, 423)
+  await second.api('security/unlock', { password })
+  await verify(second)
+  await second.api('security/configure', { mode: 'session', currentPassword: password })
+  await verify(second)
+  const plain = join(root, readProfile(root)!.folder)
+  assert.deepEqual(readFileSync(join(plain, 'uploads', filename)), data)
+  const backups = readdirSync(plain).filter((name) => /^before-security-.*\.sqlite$/.test(name))
+  assert.ok(backups.length >= 2)
+  for (const backup of backups) {
+    const db = new DatabaseSync(':memory:')
+    try {
+      db.deserialize(readFileSync(join(plain, backup)))
+      const restored = new Store(db)
+      assert.equal(restored.bot(id).imagePack, imagePack)
+      const row = db.prepare('SELECT name, hash, storage FROM image_pack_entries JOIN image_pack_files USING(pack_id,file_id)').get()
+      assert.equal(row?.name, label)
+      assert.equal(row?.hash, hash)
+      assert.equal(row?.storage, 'uploads/' + filename)
+    } finally {
+      db.close()
+    }
+  }
 })
 
 test('ciphertext substitution or a damaged DB fails closed, without reseeding', async (t) => {

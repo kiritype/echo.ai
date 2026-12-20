@@ -100,6 +100,23 @@
 .editor-settings > .stack > .row {
   word-break: keep-all;
 }
+.tuple-fields {
+  container-type: inline-size;
+  overflow-wrap: anywhere;
+}
+.tuple-row select {
+  min-width: 124px;
+}
+@container (max-width: 322px) {
+  .tuple-fields .tuple-row {
+    display: grid;
+    grid-template-columns: 16px minmax(0, 1fr) 32px 32px;
+    gap: 6px;
+  }
+  .tuple-row select {
+    grid-area: 2 / 2 / auto / -1;
+  }
+}
 .bot-editor .editor-content .secondary {
   max-width: 100%;
   white-space: normal;

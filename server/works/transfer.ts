@@ -18,6 +18,19 @@ import type { Store } from '../storage/store.ts'
 import { exportManuscript, importManuscript } from './atelier.ts'
 import { BOX_OVERHEAD, openBox, seal } from '../security/cryptoBox.ts'
 import { readMedia, saveUpload } from '../media/media.ts'
+import { checkStillAvif, decodePixels } from '../media/avif.ts'
+import {
+  digest,
+  exportPack,
+  installPack,
+  maxPackEntries,
+  packImageMime,
+  packManifest,
+  packPath,
+  packSchema,
+  registerImagePacks,
+  type ImagePack,
+} from './imagePack.ts'
 
 const MiB = 1024 * 1024
 const maxZip = 2048 * MiB
@@ -85,11 +98,12 @@ function readManuscript(files: Map<string, string>, title: string) {
   return importManuscript(files, titlePrefix(title.trim(), 100) || '가져온 작품')
 }
 
-async function indexArchive(zip: yauzl.ZipFile) {
-  if (zip.entryCount > maxFiles) throw Error('작품 ZIP에는 파일을 20,000개까지 넣을 수 있습니다.')
+async function indexArchive(zip: yauzl.ZipFile, signal: AbortSignal) {
+  if (zip.entryCount > maxFiles + maxPackEntries + 1) throw Error('작품 ZIP의 파일 수가 너무 많습니다.')
   let bytes = 0
   const files = new Map<string, yauzl.Entry>()
   for await (const entry of zip.eachEntry()) {
+    signal.throwIfAborted()
     const name = entry.fileName
     const kind = (entry.externalFileAttributes >>> 16) & 0xf000
     const directory = name.endsWith('/')
@@ -103,7 +117,16 @@ async function indexArchive(zip: yauzl.ZipFile) {
       throw Error('압축 해제 용량을 초과했습니다. 파일당 32 MiB, 전체 2 GiB까지 가능합니다.')
     files.set(name, entry)
   }
-  return stripRoot(files)
+  const rooted = stripRoot(files)
+  // An additional allowance applies only to an Echo pack, never to ordinary
+  // uploads, manuscripts, folders or unrelated paths in the same archive.
+  let ordinary = zip.entryCount
+  if (rooted.has('work.json') && rooted.has(packManifest)) {
+    ordinary--
+    for (const name of rooted.keys()) if (packPath.test(name)) ordinary--
+  }
+  if (ordinary > maxFiles) throw Error('작품 ZIP에는 일반 파일을 20,000개까지 넣을 수 있습니다.')
+  return rooted
 }
 
 async function readEntry(zip: yauzl.ZipFile, entry: yauzl.Entry) {
@@ -187,6 +210,54 @@ class StagedArchive extends yauzl.RandomAccessReader {
   }
 }
 
+async function importPack(
+  zip: yauzl.ZipFile,
+  files: Map<string, yauzl.Entry>,
+  expectedOrdinary: number,
+  dataDir: string,
+  created: string[],
+  signal: AbortSignal,
+  key?: Buffer,
+): Promise<ImagePack> {
+  const meta = files.get(packManifest)
+  if (!meta) throw Error('이미지 묶음의 목록이 없습니다.')
+  const manifest = JSON.parse(utf8.decode(await readEntry(zip, meta)))
+  if (Array.isArray(manifest?.entries) && manifest.entries.length > maxPackEntries)
+    throw Error('이미지 묶음 목록은 50,000개까지 가능합니다.')
+  const { entries } = packSchema.parse(manifest)
+  const hashes = [...new Set(entries.map((item) => item.hash))]
+  if (files.size !== expectedOrdinary + hashes.length + 1)
+    throw Error('이미지 묶음의 목록과 파일 수가 일치하지 않습니다.')
+  const ordered = hashes
+    .map((hash) => {
+      const entry = files.get('image-pack/' + hash)
+      if (!entry) throw Error('이미지 묶음의 파일이 누락되었습니다.')
+      return { hash, entry }
+    })
+    .sort((a, b) => a.entry.relativeOffsetOfLocalHeader - b.entry.relativeOffsetOfLocalHeader)
+  const saved: ImagePack['files'] = []
+  // Bound decoding and file writes. Wait for siblings even on failure so that
+  // rollback also covers files finished after the first error or disconnect.
+  for (let i = 0; i < ordered.length; i += 4) {
+    signal.throwIfAborted()
+    const batch = await Promise.allSettled(
+      ordered.slice(i, i + 4).map(async ({ hash, entry }) => {
+        const data = await readEntry(zip, entry)
+        const mime = await packImageMime(data, hash)
+        signal.throwIfAborted()
+        const storage = await saveUpload(dataDir, data, key, 'pack')
+        created.push(join(dataDir, storage))
+        return { hash, mime, storage, bytes: data.length }
+      }),
+    )
+    for (const result of batch) {
+      if (result.status === 'rejected') throw result.reason
+      saved.push(result.value)
+    }
+  }
+  return { entries, files: saved }
+}
+
 async function importZip(
   zip: yauzl.ZipFile,
   title: string,
@@ -194,9 +265,9 @@ async function importZip(
   created: string[],
   signal: AbortSignal,
   key?: Buffer,
-) {
+): Promise<{ bot: Bot; pack?: ImagePack }> {
   try {
-    const files = await indexArchive(zip)
+    const files = await indexArchive(zip, signal)
     const meta = files.get('work.json')
     if (!meta) {
       const texts = new Map<string, string>()
@@ -207,21 +278,26 @@ async function importZip(
         if (size > maxText) throw Error('원고 용량은 32 MiB까지 가능합니다.')
         texts.set(name, utf8.decode(await readEntry(zip, entry)))
       }
-      return readManuscript(texts, title)
+      return { bot: readManuscript(texts, title) }
     }
     const bot = scopedWorkAssets(manifest.parse(JSON.parse(utf8.decode(await readEntry(zip, meta)))).bot)
     for (const person of bot.characters) delete person.actorSource
     const refs = imageRefs(bot)
-    if (files.size !== refs.size + 1 || [...refs].some((url) => !files.has(url.slice(1))))
+    if ((!bot.imagePack && files.size !== refs.size + 1) || [...refs].some((url) => !files.has(url.slice(1))))
       throw Error('작품의 이미지 목록과 ZIP 안의 파일이 일치하지 않습니다.')
     const remap = new Map([['', '']])
     for (const url of refs) {
       signal.throwIfAborted()
       const data = await readEntry(zip, files.get(url.slice(1))!)
-      const info = await sharp(data, { limitInputPixels: 36000000 }).metadata()
-      if (info.format !== 'webp' || data.readUInt32LE(4) + 8 !== data.length)
+      const image = sharp(data, { limitInputPixels: 36000000 })
+      const info = await image.metadata()
+      const extension = url.endsWith('.avif') ? 'avif' : 'webp'
+      if (extension === 'avif') {
+        checkStillAvif(data, info)
+        await decodePixels(image)
+      } else if (info.format !== 'webp' || data.readUInt32LE(4) + 8 !== data.length)
         throw Error('유효한 WebP 이미지가 필요합니다.')
-      const name = await saveUpload(dataDir, data, key)
+      const name = await saveUpload(dataDir, data, key, extension)
       created.push(join(dataDir, name))
       remap.set(url, '/' + name)
     }
@@ -230,13 +306,16 @@ async function importZip(
     for (const image of bot.images) image.url = remap.get(image.url)!
     // Preserve the author's Markdown paths without looking them up in the recipient's gallery.
     for (const image of linkedAssets(bot)) image.url = remap.get(image.url)!
-    return bot
+    if (!bot.imagePack) return { bot }
+    const pack = await importPack(zip, files, refs.size + 1, dataDir, created, signal, key)
+    bot.imagePack = randomUUID()
+    return { bot, pack }
   } finally {
     zip.close()
   }
 }
 
-function saveCopy(db: Store, bot: Bot) {
+function saveCopy(db: Store, bot: Bot, pack?: ImagePack) {
   const id = randomUUID()
   // A new work never inherits an existing room, revision or widget approval.
   db.transaction(() => {
@@ -254,6 +333,7 @@ function saveCopy(db: Store, bot: Bot) {
     const copy = botSchema.parse({ ...bot, id, title })
     if (Buffer.byteLength(JSON.stringify(copy)) > maxText)
       throw Error('작품 설정은 32 MiB까지 저장할 수 있습니다.')
+    if (pack) installPack(db.db, id, copy.imagePack!, pack)
     db.saveBot(copy)
   })
   return { id }
@@ -272,11 +352,12 @@ async function receiveArchive(
   const created: string[] = []
   try {
     const zip = await archive.receive(input, signal)
-    const bot = await importZip(zip, title, dataDir, created, signal, key)
+    const { bot, pack } = await importZip(zip, title, dataDir, created, signal, key)
     signal.throwIfAborted()
-    return saveCopy(db, bot)
+    return saveCopy(db, bot, pack)
   } catch (error) {
-    for (const file of created) await unlink(file).catch(() => {})
+    for (let i = 0; i < created.length; i += 16)
+      await Promise.allSettled(created.slice(i, i + 16).map((file) => unlink(file)))
     if (error instanceof z.ZodError || (error instanceof Error && /[가-힣]/.test(error.message))) throw error
     throw Error('작품을 가져오지 못했습니다. ZIP 형식과 파일 손상 여부, 저장 공간을 확인하세요.')
   } finally {
@@ -286,8 +367,8 @@ async function receiveArchive(
   }
 }
 
-type Asset = { name: string; path: string; bytes: number }
-async function plan(bot: Bot, kind: z.infer<typeof format>, dataDir: string, key?: Buffer) {
+type Asset = { name: string; path: string; bytes: number; storage?: string; hash?: string }
+async function plan(db: Store, bot: Bot, kind: z.infer<typeof format>, dataDir: string, key?: Buffer) {
   // A shared copy has its own identity and no link back to the author's library.
   bot = scopedWorkAssets({
     ...bot,
@@ -332,6 +413,18 @@ async function plan(bot: Bot, kind: z.infer<typeof format>, dataDir: string, key
       assets.push(asset)
     }
   }
+  if (kind === 'echo' && bot.imagePack) {
+    const { entries, files } = exportPack(db.db, bot.id, bot.imagePack)
+    const manifest = JSON.stringify({ version: 1, entries })
+    const size = Buffer.byteLength(manifest)
+    if (size > maxText) throw Error('이미지 묶음 목록이 32 MiB를 초과했습니다.')
+    texts.set(packManifest, manifest)
+    total += size
+    for (const { hash, storage, bytes } of files) {
+      assets.push({ name: 'image-pack/' + hash, path: join(dataDir, storage), storage, bytes, hash })
+      total += bytes
+    }
+  }
   const overhead = [...texts.keys(), ...assets.map((a) => a.name)].reduce(
     (n, name) => n + 256 + 2 * Buffer.byteLength(name),
     1024,
@@ -340,14 +433,22 @@ async function plan(bot: Bot, kind: z.infer<typeof format>, dataDir: string, key
   return { texts, assets }
 }
 
+async function readAsset(asset: Asset, dataDir: string, key?: Buffer) {
+  const data = await readMedia(dataDir, asset.storage ?? asset.name, key)
+  if (asset.hash && (data.length !== asset.bytes || digest(data) !== asset.hash))
+    throw Error('저장된 이미지 묶음이 손상되었습니다.')
+  return data
+}
+
 async function download(
   res: Response,
+  db: Store,
   bot: Bot,
   kind: z.infer<typeof format>,
   dataDir: string,
   key?: Buffer,
 ) {
-  const { texts, assets } = await plan(bot, kind, dataDir, key)
+  const { texts, assets } = await plan(db, bot, kind, dataDir, key)
   if (res.destroyed) return
   const zip = new yazl.ZipFile()
   const output = zip.outputStream as Readable
@@ -362,8 +463,8 @@ async function download(
     zip.addReadStreamLazy(asset.name, { compress: false, size: asset.bytes }, (done) => {
       if (res.destroyed) return
       active =
-        key && asset.name.startsWith('uploads/')
-          ? Readable.from([readMedia(dataDir, asset.name, key)], { objectMode: false })
+        asset.storage || (key && asset.name.startsWith('uploads/'))
+          ? Readable.from([readAsset(asset, dataDir, key)], { objectMode: false })
           : createReadStream(asset.path)
       active.on('error', (error) => output.destroy(error))
       done(null, active)
@@ -374,21 +475,29 @@ async function download(
 }
 
 export function registerTransfers(app: Express, db: Store, dataDir: string, key?: Buffer) {
+  registerImagePacks(app, db, dataDir, key)
+  let importing = 0
   app.post('/api/works/import', async (req, res) => {
     if (!req.is('application/zip')) return res.status(415).json({ error: '작품 ZIP 파일을 선택하세요.' })
     if (Number(req.headers['content-length']) > maxZip) throw Error('ZIP 파일은 2 GiB까지 가능합니다.')
     const abort = new AbortController()
     res.on('close', () => abort.abort())
-    res.json(
-      await receiveArchive(
+    importing++
+    try {
+      const imported = await receiveArchive(
         req,
         typeof req.query.title === 'string' ? req.query.title : '',
         dataDir,
         db,
         abort.signal,
         key,
-      ),
-    )
+      )
+      res.json(imported)
+    } catch (error) {
+      if (!abort.signal.aborted) throw error
+    } finally {
+      importing--
+    }
   })
   app.post('/api/works/manuscript', express.json({ limit: '64mb' }), (req, res) => {
     const { files, title } = manuscript.parse(req.body)
@@ -404,27 +513,30 @@ export function registerTransfers(app: Express, db: Store, dataDir: string, key?
   })
   app.post('/api/bots/:id/export-check', express.json({ limit: '4kb' }), async (req, res) => {
     const { assets } = await plan(
+      db,
       botSchema.parse(db.bot(req.params.id)),
       format.parse(req.body?.format),
       dataDir,
       key,
     )
     // Surface authentication failures before the browser starts downloading a ZIP.
-    if (key) {
-      for (const { name } of assets) {
-        if (res.destroyed) return
-        if (name.startsWith('uploads/')) (await readMedia(dataDir, name, key)).fill(0)
-      }
+    for (const asset of assets) {
+      if (res.destroyed) return
+      if (asset.storage || (key && asset.name.startsWith('uploads/')))
+        (await readAsset(asset, dataDir, key)).fill(0)
     }
     res.json({ ok: true })
   })
   app.get('/api/bots/:id/export', async (req, res) => {
     await download(
       res,
+      db,
       botSchema.parse(db.bot(req.params.id)),
       format.parse(req.query.format ?? 'echo'),
       dataDir,
       key,
     )
   })
+  // A closed HTTP connection can still have pending writes and rollback work.
+  return () => importing > 0
 }

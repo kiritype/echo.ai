@@ -73,7 +73,7 @@ export function createSecureApp(
   let hasPlainFiles = false
   let closed = false
   const requests = new Set<Response>()
-  const busy = () => !!runtime?.jobs.busy || !!requests.size
+  const busy = () => !!runtime?.jobs.busy || !!runtime?.importing() || !!requests.size
   function handle(req: Request, res: Response, next: express.NextFunction) {
     if (req.path !== '/api/jobs/events') {
       requests.add(res)

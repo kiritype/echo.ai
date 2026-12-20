@@ -130,6 +130,8 @@
   word-spacing: 0.015em;
 }
 .turn .echo-rich {
+  color: var(--reading-text, var(--text));
+  font-family: var(--reading-font, inherit);
   line-height: inherit;
 }
 .turn.assistant.match {

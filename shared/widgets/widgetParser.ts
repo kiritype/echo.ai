@@ -1,5 +1,6 @@
 import { Parser } from 'acorn'
 import jsx from 'acorn-jsx'
+import { maxWidgetValues } from './widgetCall.ts'
 
 // acorn-jsx extends the ESTree grammar, without exporting JSX node types.
 export type Syntax = { type: string; [key: string]: any }
@@ -104,7 +105,7 @@ export function widgetInputs(source: string) {
       }
     }
   }
-  let remaining = 1000
+  let remaining = maxWidgetValues
   function check(value: DisplayValue, depth = 0) {
     requireSyntax(--remaining >= 0 && depth <= 8, '표시할 속성값의 크기나 깊이가 한도를 넘습니다.')
     if (value && typeof value === 'object') {

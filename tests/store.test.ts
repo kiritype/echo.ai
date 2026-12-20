@@ -5,6 +5,7 @@ import { Store } from '../server/storage/store.ts'
 import { contextChunks } from '../server/memory/chunks.ts'
 import { buildContext } from '../server/memory/memory.ts'
 import { participantDirectory } from '../server/memory/prompt.ts'
+import { platformPromptV010 } from './platformPromptFixture.ts'
 import {
   defaultPrompts,
   keyMask,
@@ -216,6 +217,25 @@ test('upgrades the previous scene prompt only when it is unchanged', (t) => {
     const expected = prompt === previous ? defaultPrompts.platformPrompt : prompt
     assert.equal(reopened.settings.platformPrompt, expected)
     assert.equal(config(reopened).platformPrompt, expected)
+  }
+})
+
+test('upgrading the v0.1.0 platform default preserves custom text and room impersonation settings', (t) => {
+  const store = open(t)
+  store.saveBot(bot)
+  const on = store.start(bot)
+  const off = store.start(bot)
+  store.savePrefs(off, off.title, { ...off.prefs, noImpersonation: false })
+  const previous = { ...store.settings, platformPrompt: platformPromptV010 }
+  store.saveSettings(previous)
+  const upgraded = new Store(store.db)
+  assert.notEqual(upgraded.settings.platformPrompt, platformPromptV010)
+  assert.deepEqual(upgraded.settings, { ...previous, platformPrompt: defaultPrompts.platformPrompt })
+  assert.equal(upgraded.room(on.id).prefs.noImpersonation, true)
+  assert.equal(upgraded.room(off.id).prefs.noImpersonation, false)
+  for (const platformPrompt of [platformPromptV010 + ' ', platformPromptV010 + '\n한 문단으로 쓰세요.', '']) {
+    upgraded.saveSettings({ ...previous, platformPrompt })
+    assert.equal(new Store(store.db).settings.platformPrompt, platformPrompt)
   }
 })
 

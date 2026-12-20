@@ -3,7 +3,8 @@ import { limits, modelInfo, roomInput } from '../../../shared/models/modelCatalo
 import { runsLocally } from '../../../shared/models/modelRoutes.ts'
 import { roomReasoning } from '../../../shared/models/reasoning.ts'
 import { roomTier, tierRates } from '../../../shared/models/serviceTier.ts'
-import { providers, type Prefs, type Room, type Settings } from '../../../shared/types.ts'
+import { providers, type Bot, type Prefs, type Room, type Settings } from '../../../shared/types.ts'
+import { ConditionalSettings } from './ConditionalSettings.tsx'
 import { InputBudget } from '../context/InputBudget.tsx'
 import { RoomReasoning } from './RoomReasoning.tsx'
 import { RoomSearchChat } from './RoomSearchChat.tsx'
@@ -30,9 +31,13 @@ export function outputLimits(room: Room, prefs: Prefs, settings: Settings) {
   return { model, info, roomCaps, customInput, desired, effective, inputEdited, invalidInput, roomOutputMax }
 }
 
-type Props = RoomSettingsEditor & { budget: ReturnType<typeof outputLimits> }
+type Props = RoomSettingsEditor & {
+  budget: ReturnType<typeof outputLimits>
+  lore?: Bot['lore']
+  prompt?: string
+}
 
-export function OutputSettings({ room, prefs, settings, edit, link, budget }: Props) {
+export function OutputSettings({ room, prefs, settings, edit, link, budget, lore = [], prompt }: Props) {
   const { model, info, roomCaps, customInput, desired, effective, inputEdited, invalidInput, roomOutputMax } =
     budget
   function setInput(tokens: number) {
@@ -183,6 +188,7 @@ export function OutputSettings({ room, prefs, settings, edit, link, budget }: Pr
           unit="자"
           change={(loreBudget) => edit({ loreBudget })}
         />
+        <ConditionalSettings lore={lore} prompt={prompt} prefs={prefs} edit={edit} />
         <Disclosure title="답변 작성 지침" icon={<FilePenLine size={15} />}>
           <TextBox
             label="답변 작성 지침"

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { BookOpen, ChevronRight, Flag, MapPin, ReceiptText, ScrollText } from 'lucide-react'
 import { completedTurns, currentFact, type Bot, type Room } from '../../../shared/types.ts'
+import { localImageUrl } from '../../../shared/works/gallery.ts'
 import type { Panel } from './sessionTypes.ts'
 import { sceneStatus } from './sceneStatus.ts'
 import './sceneOverview.css'
@@ -67,7 +68,7 @@ export function SceneOverview({ room, bot, onJump, open, locked, showReceipt }: 
   const facts = room.memory.facts.filter(currentFact)
   const summary =
     room.memory.summary.trim() || facts.find((fact) => fact.pinned)?.content || facts.at(-1)?.content
-  const cover = /^\/(?:uploads|art)\/[\w-]+\.webp$/.test(bot.cover) && bot.cover
+  const cover = localImageUrl.test(bot.cover) && bot.cover
   const meta = [label, status?.date, room.prefs.userName].filter(Boolean)
   return (
     <div className="scene-overview">

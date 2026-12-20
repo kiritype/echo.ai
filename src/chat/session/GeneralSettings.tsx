@@ -1,7 +1,8 @@
 import { Download, FlaskConical, History, Palette } from 'lucide-react'
 import { labEnabled, roomLabs } from '../../../labs/registry.ts'
 import type { Room } from '../../../shared/types.ts'
-import { Disclosure, Slider, Toggle } from './SessionControls.tsx'
+import { ReadingSettings } from './ReadingSettings.tsx'
+import { Disclosure, Toggle } from './SessionControls.tsx'
 import type { RoomSettingsEditor } from './sessionTypes.ts'
 
 function download(room: Room, type: 'json' | 'txt') {
@@ -73,29 +74,8 @@ export function GeneralSettings({
         hint="저장된 답변의 HTTPS 이미지를 불러옵니다. 이미지 서버에 접속 IP와 요청한 이미지 주소가 전달됩니다."
         change={(externalImages) => edit({ externalImages })}
       />
-      <Disclosure title="채팅방 설정" icon={<Palette size={16} />}>
-        <Slider
-          label="글자 크기"
-          min={12}
-          max={24}
-          unit="px"
-          value={prefs.fontSize}
-          change={(fontSize) => edit({ fontSize })}
-        />
-        <Slider
-          label="줄 간격"
-          min={1.4}
-          max={2.6}
-          step={0.05}
-          value={prefs.lineHeight}
-          change={(lineHeight) => edit({ lineHeight })}
-        />
-        <Toggle label="대사 강조" checked={prefs.dialogue} change={(dialogue) => edit({ dialogue })} />
-        <div className="sp-card" style={{ fontSize: prefs.fontSize, lineHeight: prefs.lineHeight }}>
-          <em className="echo-rich-narration">창밖의 빗소리가 잠시 멎었다.</em>
-          <br />
-          <span className={prefs.dialogue ? 'echo-rich-dialogue' : undefined}>“지금 내 목소리가 들려?”</span>
-        </div>
+      <Disclosure title="채팅방 설정" icon={<Palette size={16} />} expanded>
+        <ReadingSettings prefs={prefs} edit={edit} />
       </Disclosure>
       {link('context', '입력 컨텍스트 미리보기', <FlaskConical size={16} />)}
       <Disclosure title="대화 내보내기" icon={<Download size={16} />}>

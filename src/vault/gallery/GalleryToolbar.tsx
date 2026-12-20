@@ -12,7 +12,7 @@ import {
   Trash2,
 } from 'lucide-react'
 import { imageURL, parent } from './galleryPaths.ts'
-import { imageTypes } from './galleryUploads.ts'
+import { imageAccept } from '../../shared/api/files.ts'
 import { titles, type Overlay } from './GalleryDetails.tsx'
 import type { GalleryListing } from './useGalleryListing.ts'
 
@@ -38,7 +38,7 @@ export function GalleryToolbar({ listing, folder, pick, go, copy, open, refresh,
         type="file"
         hidden
         multiple
-        accept={imageTypes}
+        accept={imageAccept}
         ref={files}
         aria-label="이미지 파일 선택"
         onChange={(e) => uploadInput(e.currentTarget)}

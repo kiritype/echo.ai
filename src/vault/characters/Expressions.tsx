@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react'
 import { Check, ImagePlus, Trash2 } from 'lucide-react'
 import type { ActorCard, Expression } from '../../../shared/characters/actors.ts'
+import { imageAccept } from '../../shared/api/files.ts'
 import { expressionLabel, type Edit } from './actorDraft.ts'
 
 type Upload = (files: File[], done: (urls: string[]) => void) => Promise<void>
@@ -36,7 +37,7 @@ export function Expressions({ card, edit, images }: { card: ActorCard; edit: Edi
         hidden
         multiple
         type="file"
-        accept="image/png,image/jpeg,image/webp,image/avif,image/gif"
+        accept={imageAccept}
         aria-label="표정 이미지 선택"
         onChange={(e) => {
           add(Array.from(e.target.files ?? []))

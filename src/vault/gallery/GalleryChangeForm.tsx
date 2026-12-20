@@ -7,9 +7,8 @@ import {
   type GalleryItem,
 } from '../../../shared/works/gallery.ts'
 import { errorText } from '../../shared/api/api.ts'
-import { upload } from '../../shared/api/files.ts'
+import { imageAccept, upload } from '../../shared/api/files.ts'
 import { fileName, join, parent, under, withParents } from './galleryPaths.ts'
-import { imageTypes } from './galleryUploads.ts'
 import { Usage, type Change } from './GalleryDetails.tsx'
 
 type EditProps = {
@@ -218,7 +217,7 @@ export function ChangeForm({
       {action === 'replace' && (
         <label className="field">
           {single.path}
-          <input type="file" accept={imageTypes} onChange={(e) => chooseFile(e.target.files?.[0])} />
+          <input type="file" accept={imageAccept} onChange={(e) => chooseFile(e.target.files?.[0])} />
           <small>새 파일도 지금의 경로와 파일명을 사용합니다.</small>
         </label>
       )}

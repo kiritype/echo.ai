@@ -6,29 +6,60 @@ import {
   displayAssets,
   galleryKey,
   localImagePath,
+  localImageUrl,
   type AssetBinding,
 } from '../../../shared/works/gallery.ts'
 import type { DisplayValue, renderWidget, WidgetState } from '../../widgets/component.ts'
 import { preparedScript, ReactWidget } from '../../widgets/ReactWidget.tsx'
+import { highlightDialogue } from './quotes.ts'
+import { mountHtmlFrame } from './htmlFrame.ts'
+import {
+  imageKeyIssue,
+  imagePackUrl,
+  isImagePackUrl,
+  widgetPackKey,
+} from '../../../shared/works/imageKeys.ts'
+import { localFetch } from '../api/api.ts'
 export { richBlocks }
 
 const allowedTags = (
   'a b blockquote br code del details div em h1 h2 h3 h4 h5 h6 hr i img kbd li mark meter ol ' +
-  'p pre progress s small span strong sub summary sup table tbody td th thead tr u ul'
+  'p pre progress s small span strong sub summary sup table tbody td th thead tr u ul ' +
+  'abbr address article aside bdi bdo caption cite col colgroup dd dl dt figcaption figure footer ' +
+  'header ins main nav q rp rt ruby samp section tfoot time wbr'
 ).split(' ')
+const allowedAttrs = [
+  'alt',
+  'href',
+  'src',
+  'title',
+  'open',
+  'value',
+  'max',
+  'min',
+  'start',
+  'colspan',
+  'rowspan',
+  'span',
+  'dir',
+  'lang',
+  'align',
+  'scope',
+  'datetime',
+  'reversed',
+]
 
 // Markdown, shorthand and HTML all resolve against this bot's local gallery.
 export function resolveLocalImage(
   src: string,
   images: Bot['images'],
   assets?: AssetBinding[],
+  pack?: string,
 ): Bot['images'][number] | undefined {
   const path = localImagePath(src)
   if (path) {
     const key = galleryKey(path)
-    const file = assets?.find(
-      (a) => galleryKey(a.path) === key && /^\/(uploads|art)\/[\w-]+\.webp$/.test(a.url),
-    )
+    const file = assets?.find((a) => galleryKey(a.path) === key && localImageUrl.test(a.url))
     if (file) return { id: file.path, name: file.path, url: file.url }
   }
   if (!src.startsWith('asset:')) return
@@ -38,7 +69,12 @@ export function resolveLocalImage(
   } catch {
     return
   }
-  return images.find((item) => item.name === name && /^\/(uploads|art)\/[\w-]+\.webp$/.test(item.url))
+  if (name.startsWith('pack/')) {
+    const key = name.slice(5)
+    const url = imagePackUrl(pack, key)
+    return url ? { id: key, name: key, url } : undefined
+  }
+  return images.find((item) => item.name === name && localImageUrl.test(item.url))
 }
 
 function mountReplyImage(img: HTMLImageElement, path: string) {
@@ -62,11 +98,15 @@ function mountReplyImage(img: HTMLImageElement, path: string) {
 
 // Export reads this detached tree without attaching image handlers or mounting it.
 export function sanitizedMarkup(html: string | DocumentFragment) {
+  return cleanMarkup(html, false)
+}
+
+function cleanMarkup(html: string | DocumentFragment, framed: boolean) {
   return (
     DOMPurify.sanitize(html, {
       RETURN_DOM_FRAGMENT: true,
-      ALLOWED_TAGS: allowedTags,
-      ALLOWED_ATTR: ['alt', 'href', 'src', 'title', 'open', 'value', 'max', 'min', 'start'],
+      ALLOWED_TAGS: framed ? [...allowedTags, 'style'] : allowedTags,
+      ALLOWED_ATTR: framed ? [...allowedAttrs, 'class', 'id', 'style', 'width', 'height'] : allowedAttrs,
       ALLOWED_URI_REGEXP: /^(?:asset:|\/images\/|https?:\/\/|[0-9])/i,
       ALLOW_DATA_ATTR: false,
       ALLOW_ARIA_ATTR: false,
@@ -74,96 +114,92 @@ export function sanitizedMarkup(html: string | DocumentFragment) {
   )
 }
 
-function sanitize(html: string, images: Bot['images'], assets: AssetBinding[], replies: Map<string, string>) {
-  const fragment = sanitizedMarkup(html)
+function sanitize(
+  html: string,
+  images: Bot['images'],
+  assets: AssetBinding[],
+  replies: Map<string, string>,
+  pack?: string,
+) {
+  // Parse off-screen in an inert document so even rejected image URLs stay inert.
+  const template = document.createElement('template')
+  let body: HTMLElement | undefined
+  if (/^\s*(?:<!doctype\s+html\b|<html\b|<body\b)/i.test(html)) {
+    const root = document.implementation.createHTMLDocument('').documentElement
+    root.innerHTML = html
+    body = root.querySelector('body') ?? undefined
+    template.content.append(...root.querySelectorAll('head style'), ...(body?.childNodes ?? []))
+  } else {
+    template.innerHTML = html
+  }
+  const framed = !!body || !!template.content.querySelector('style,[style]')
+  const fragment = cleanMarkup(template.content, framed)
+  const frameImages = new Map<HTMLImageElement, string>()
   // Never mount a URL supplied by a message as an image, even a local one.
   for (const img of fragment.querySelectorAll('img')) {
     const src = img.getAttribute('src') ?? ''
     const reply = replies.get(src)
-    if (reply) {
+    const asset = reply ? undefined : resolveLocalImage(src, images, assets, pack)
+    const path = reply ?? asset?.url
+    if (framed && path) {
+      img.removeAttribute('src')
+      img.alt ||= asset?.name ?? '외부 이미지'
+      frameImages.set(img, path)
+    } else if (reply) {
       mountReplyImage(img, reply)
-      continue
-    }
-    const asset = resolveLocalImage(src, images, assets)
-    if (asset) {
+    } else if (asset) {
       img.loading = 'lazy'
+      if (isImagePackUrl(asset.url)) {
+        img.onerror = async () => {
+          if (!img.isConnected) return
+          const status = await localFetch(asset.url, { method: 'HEAD', redirect: 'error' }).then(
+            (r) => r.status,
+            () => 0,
+          )
+          img.replaceWith(asset.name + ' · ' + imageKeyIssue(status))
+        }
+      }
       img.src = asset.url
       img.alt ||= asset.name
     } else {
-      img.replaceWith(img.alt)
+      img.replaceWith(src.startsWith('asset:pack/') ? img.alt + ' · ' + imageKeyIssue(404) : img.alt)
     }
   }
   for (const a of fragment.querySelectorAll('a')) {
-    if (!/^https?:\/\//i.test(a.getAttribute('href') ?? '')) {
+    if (framed || !/^https?:\/\//i.test(a.getAttribute('href') ?? '')) {
       a.removeAttribute('href')
     } else {
       a.target = '_blank'
       a.rel = 'noopener noreferrer nofollow'
     }
   }
-  return fragment
-}
-
-// Work with sanitized text nodes, preserving HTML attributes, code and
-// Markdown formatting even when a single quote spans several inline tags.
-function highlightDialogue(fragment: DocumentFragment) {
-  const walker = document.createTreeWalker(fragment, NodeFilter.SHOW_TEXT)
-  const groups: Text[][] = []
-  let block: Element | null | undefined
-  while (walker.nextNode()) {
-    const node = walker.currentNode as Text
-    if (node.parentElement?.closest('pre,code,kbd')) continue
-    const current = node.parentElement?.closest('div,p,li,blockquote,td,th,h1,h2,h3,h4,summary') ?? null
-    if (current !== block) groups.push([])
-    block = current
-    groups[groups.length - 1].push(node)
-  }
-  for (const group of groups) {
-    const text = group.map((node) => node.data).join('')
-    const quotes = text.matchAll(/"[^"\n]+"|“[^“”\n]+”/gu)
-    let quote = quotes.next().value
-    let offset = 0
-    for (const node of group) {
-      if (!quote) break
-      const end = offset + node.length
-      let cursor = offset
-      const pieces: (string | HTMLSpanElement)[] = []
-      while (quote && quote.index < end) {
-        const start = Math.max(offset, quote.index)
-        const stop = quote.index + quote[0].length
-        const span = document.createElement('span')
-        span.className = 'echo-rich-dialogue'
-        span.textContent = text.slice(start, Math.min(stop, end))
-        pieces.push(text.slice(cursor, start), span)
-        cursor = Math.min(stop, end)
-        if (stop > end) break
-        quote = quotes.next().value
-      }
-      if (pieces.length) node.replaceWith(...pieces, text.slice(cursor, end))
-      offset = end
-    }
-  }
+  return { fragment, framed, frameImages, body }
 }
 
 function Markup({
   html,
   images,
+  pack,
   assets,
   replies,
   dialogue,
 }: {
   html: string
   images: Bot['images']
+  pack?: string
   assets: AssetBinding[]
   replies: Map<string, string>
   dialogue: boolean
 }) {
   const container = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
-    const fragment = sanitize(html, images, assets, replies)
+    const host = container.current
+    if (!host) return
+    const { fragment, framed, frameImages, body } = sanitize(html, images, assets, replies, pack)
     if (dialogue) highlightDialogue(fragment)
-    container.current?.replaceChildren(fragment)
-  }, [html, images, assets, replies, dialogue])
+    if (framed) return mountHtmlFrame(host, fragment, frameImages, body)
+    host.replaceChildren(fragment)
+  }, [html, images, assets, replies, dialogue, pack])
   return <div ref={container} className="echo-rich-markup" />
 }
 
@@ -193,11 +229,18 @@ function frameDocument(html: string) {
 
 type WidgetResult =
   | ReturnType<typeof renderWidget>
-  | { kind: 'react'; name: string; script: string; props: Map<string, DisplayValue> }
+  | {
+      kind: 'react'
+      name: string
+      script: string
+      props: Map<string, DisplayValue>
+    }
 
 // Asset calls identify gallery entries, never files or URLs. A missing
 // expression may fall back to 001 for the same character and outfit.
-export function widgetImage(props: Map<string, DisplayValue>, images: Bot['images']) {
+export function widgetImage(props: Map<string, DisplayValue>, images: Bot['images'], pack?: string) {
+  const key = pack && widgetPackKey(props.get('src'))
+  if (key) return resolveLocalImage('asset:pack/' + key, images, undefined, pack)
   const c = props.get('c')
   const o = props.get('o')
   const e = props.has('e') ? props.get('e') : '001'
@@ -259,9 +302,11 @@ export function WidgetSummary({
   preview?: boolean
 }) {
   const { name, props } = result
-  const image = name === 'Asset' && bot ? widgetImage(props, bot.images) : undefined
+  const image = name === 'Asset' && bot ? widgetImage(props, bot.images, bot.imagePack) : undefined
   const character = image && bot?.characters.find((person) => person.id === image.characterId)
-  const fields = [...props].filter(([key]) => !image || !['c', 'o', 'e'].includes(key))
+  const fields = [...(result.fields ?? props)].filter(
+    ([key]) => !image || !['c', 'o', 'e', 'src'].includes(key),
+  )
   return (
     <section className="echo-widget-summary">
       <div className="echo-widget-label">
@@ -306,7 +351,12 @@ function Widget({
           const script = await preparedScript(bot.id, registered)
           if (!active) return
           if (script) {
-            setResult({ kind: 'react', name: next.name, props: next.props, script })
+            setResult({
+              kind: 'react',
+              name: next.name,
+              props: next.props,
+              script,
+            })
             return
           }
         }
@@ -347,7 +397,15 @@ function Widget({
     )
   }
   if (result.kind === 'react' && bot)
-    return <ReactWidget script={result.script} name={result.name} inputs={result.props} images={bot.images} />
+    return (
+      <ReactWidget
+        script={result.script}
+        name={result.name}
+        inputs={result.props}
+        images={bot.images}
+        pack={bot.imagePack}
+      />
+    )
   if (result.kind === 'summary') return <WidgetSummary result={result} bot={bot} preview={preview} />
   return (
     <iframe
@@ -443,6 +501,7 @@ export const RichText = memo(function RichText({
               key={i}
               html={part.html ?? ''}
               images={bot.images}
+              pack={bot.imagePack}
               assets={assets}
               replies={rendered.replies}
               dialogue={dialogue}

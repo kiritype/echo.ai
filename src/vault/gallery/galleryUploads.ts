@@ -1,8 +1,8 @@
 import { galleryKey, imageFile, pathIssue, type Gallery } from '../../../shared/works/gallery.ts'
+import { uploadType } from '../../shared/api/files.ts'
 import { join } from './galleryPaths.ts'
 
 export type FileEntry = { file: File; path: string }
-export const imageTypes = 'image/jpeg,image/png,image/webp,image/gif,image/avif'
 
 // Read each directory until the browser returns an empty batch, including folders with 100+ files.
 export async function droppedFiles(data: DataTransfer): Promise<FileEntry[]> {
@@ -40,7 +40,7 @@ export function planFiles(gallery: Gallery, folder: string, files: FileEntry[]) 
   for (const { file, path } of files) {
     const reason =
       pathIssue(join(folder, path)) ||
-      (!imageFile.test(path) || !imageTypes.split(',').includes(file.type)
+      (!imageFile.test(path) || !uploadType(file)
         ? '지원하지 않는 형식'
         : !file.size || file.size > 10 * 1024 * 1024
           ? '파일은 비어 있지 않아야 하며 최대 10MB까지 가능합니다.'

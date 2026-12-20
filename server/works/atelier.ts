@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { posix } from 'node:path'
 import type { Bot } from '../../shared/types.ts'
 import { renderSelf } from '../../shared/characters/actors.ts'
-import { enabledLore } from '../../shared/works/lore.ts'
+import { enabledLore, loreSource } from '../../shared/works/lore.ts'
 import { botSchema } from '../storage/schema.ts'
 
 const tableName = '_keywords.md'
@@ -58,8 +58,10 @@ function manuscriptEntries(bot: Bot) {
   const lore = enabledLore(bot.lore, bot.characters)
   const profiles = new Map<string, Bot['lore'][number] | undefined>()
   for (const entry of lore) {
+    // A conditional source must remain lore. Character descriptions would
+    // bypass conditional evaluation after importing the manuscript.
     if (entry.characterId && !profiles.get(entry.characterId))
-      profiles.set(entry.characterId, entry.enabled ? entry : undefined)
+      profiles.set(entry.characterId, entry.enabled && !entry.conditional ? entry : undefined)
   }
   const people = bot.characters.flatMap((person) => {
     if (person.enabled === false) return []
@@ -113,7 +115,7 @@ export function exportManuscript(bot: Bot): Map<string, string> {
             ? renderSelf([item.role, item.description].filter(Boolean).join('\n'), name)
             : item.description,
         )
-      : add('세계관', name, item.content)
+      : add('세계관', name, loreSource(item))
     // AtelierX accepts codes of at most 32 characters. Echo editor IDs may be UUIDs.
     let id = item.id
     if (!/^[\w-]{1,32}$/.test(id) || ids.has(id)) {
