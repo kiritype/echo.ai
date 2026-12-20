@@ -1,11 +1,16 @@
 import { resolve } from 'node:path'
 import { createInterface } from 'node:readline'
-import { createSecureApp } from './security.ts'
-import { serveProduction } from './static.ts'
+import { createSecureApp } from './security/security.ts'
+import { serveProduction } from './http/static.ts'
 
 const port = Number(process.env.PORT || 3210)
 const folder = resolve(process.env.ECHO_DATA_DIR || 'data')
 const runtime = createSecureApp(folder)
+for (const signal of ['SIGINT', 'SIGTERM'] as const)
+  process.once(signal, () => {
+    runtime.stopRemote()
+    process.exit(0)
+  })
 const app = runtime.app
 if (process.argv.includes('--dev')) {
   const { createServer } = await import('vite')

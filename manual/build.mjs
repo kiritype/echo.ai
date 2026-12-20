@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
 import { Marked } from 'marked'
 import sharp from 'sharp'
+import { redirects } from './redirects.mjs'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import {
@@ -10,6 +11,9 @@ import {
   SlidersHorizontal,
   BookOpen,
   Compass,
+  ChevronDown,
+  LifeBuoy,
+  History,
   Images,
   MessageCircle,
   Users,
@@ -30,17 +34,18 @@ import {
 const dir = fileURLToPath(new URL('.', import.meta.url))
 const out = join(dir, 'dist')
 const menu = [
-  ['start', '시작하기', '첫 채팅 가이드', BookOpen],
-  ['library', '메뉴 안내', '대화 목록', Compass],
-  ['characters', '메뉴 안내', '캐릭터와 이미지', Images],
-  ['settings', '메뉴 안내', '전체 설정', Settings],
-  ['chat', '메뉴 안내', '채팅 화면', MessageCircle],
-  ['session', '메뉴 안내', '채팅방 설정', SlidersHorizontal],
-  ['memory', '메뉴 안내', '기억과 관계', Users],
-  ['studio', '제작하기', '작품 편집', WandSparkles],
-].map(([slug, group, label, symbol], i) => ({
+  ['start', '시작하기', BookOpen],
+  ['library', '대화', Compass],
+  ['characters', '보관함', Images],
+  ['chat', '채팅하기', MessageCircle],
+  ['session', '채팅방 설정', SlidersHorizontal],
+  ['memory', '기억과 관계', Users],
+  ['studio', '작품 편집', WandSparkles],
+  ['settings', '전체 설정', Settings],
+  ['troubleshooting', '문제 해결', LifeBuoy],
+  ['changelog', '변경 기록', History],
+].map(([slug, label, symbol], i) => ({
   slug,
-  group,
   label,
   symbol,
   file: i ? slug + '.html' : 'index.html',
@@ -55,7 +60,7 @@ const images = new Map(),
 for (const page of menu) {
   const source = (await readFile(join(dir, 'pages', page.slug + '.md'), 'utf8')).replaceAll('\r\n', '\n')
   const first = source.match(/^# ([^\n]+)\n\n/)
-  if (!first) throw Error(page.slug + ': 문서 제목이 필요합니다.')
+  if (first?.[1] !== page.label) throw Error(page.slug + ': 목차와 문서 제목을 확인하세요.')
   const toc = [],
     anchors = new Set()
   const compiler = new Marked({
@@ -65,7 +70,7 @@ for (const page of menu) {
         throw Error(page.slug + ': HTML 예제는 코드 블록 안에 넣어 주세요.')
       },
       heading({ text, depth, tokens }) {
-        if (depth < 2 || depth > 3) throw Error('지원하는 본문 제목은 ##, ###입니다.')
+        if (depth < 2 || depth > 4) throw Error('지원하는 본문 제목은 ##, ###, ####입니다.')
         const title = text.replace(/[*_`]/g, '')
         const id = title
           .toLowerCase()
@@ -73,8 +78,23 @@ for (const page of menu) {
           .replace(/^-|-$/g, '')
         if (!id || anchors.has(id)) throw Error(page.slug + ' 제목 확인 필요 ' + title)
         anchors.add(id)
-        if (depth === 2) toc.push({ title, id })
+        toc.push({ title, id, depth })
         return '<h' + depth + ' id="' + id + '">' + this.parser.parseInline(tokens) + '</h' + depth + '>\n'
+      },
+      table({ header, rows }) {
+        if (header.length < 3) return false
+        const labels = header.map((cell) => this.parser.parseInline(cell.tokens))
+        const head = labels.map((text) => `<th scope="col">${text}</th>`).join('')
+        const body = rows
+          .map((row) => {
+            const cells = row.map(
+              (cell, i) =>
+                `<td data-label="${escape(header[i].text)}"><span>${this.parser.parseInline(cell.tokens)}</span></td>`,
+            )
+            return '<tr>' + cells.join('') + '</tr>'
+          })
+          .join('')
+        return `<table class="multi"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>`
       },
       image({ href, text }) {
         const name = href.match(/^\.\.\/images\/([a-z0-9-]+\.jpg)$/)?.[1]
@@ -109,7 +129,7 @@ for (const page of menu) {
           const url = target.file + (anchor ? '#' + anchor : '')
           return '<a href="' + escape(url) + '">' + this.parser.parseInline(tokens) + '</a>'
         }
-        if (!/^https:\/\/|^http:\/\/127\.0\.0\.1:3210\//.test(href)) throw Error('링크 확인 필요 ' + href)
+        if (!/^https:\/\//.test(href)) throw Error('링크 확인 필요 ' + href)
         return (
           '<a href="' +
           escape(href) +
@@ -121,7 +141,8 @@ for (const page of menu) {
     },
   })
   const html = compiler.parse(source.slice(first[0].length))
-  if (!toc.length || html.includes('**')) throw Error(page.slug + ' 제목 또는 강조 표시 확인 필요')
+  if (toc[0]?.depth !== 2 || html.includes('**') || html.includes('<del>'))
+    throw Error(page.slug + ' 제목 또는 강조 표시 확인 필요')
   pages.push({ ...page, title: first[1], toc, html, anchors })
 }
 for (const { from, slug, anchor } of references) {
@@ -141,27 +162,51 @@ for (const name of images.keys()) {
 const search = []
 function renderPage(page, index) {
   const chapter = String(index + 1).padStart(2, '0')
-  const side = menu
-    .map(
-      (item, i) =>
-        (item.group !== menu[i - 1]?.group ? '<div class="group">' + item.group + '</div>' : '') +
-        '<a href="' +
-        item.file +
-        '" ' +
-        (item === menu[index] ? 'aria-current="page"' : '') +
-        '>' +
-        icon(item.symbol) +
-        item.label +
-        '</a>',
-    )
+  const side = pages
+    .map((item) => {
+      const current = item === page
+      const links = item.toc
+        .filter((h) => h.depth === 2)
+        .map((h) => `<a href="${current ? '' : item.file}#${h.id}">${escape(h.title)}</a>`)
+        .join('')
+      return `<div class="nav-chapter">
+      <div class="nav-row"><a href="${item.file}"${current ? ' aria-current="page"' : ''}>${icon(item.symbol)}${item.label}</a>
+      <button class="expand" aria-label="${item.label} 하위 목차" aria-controls="topics-${item.slug}" aria-expanded="${current}">${icon(ChevronDown, 16)}</button></div>
+      <div class="topics" id="topics-${item.slug}"${current ? '' : ' hidden'}>${links}</div></div>`
+    })
     .join('')
-  const toc = page.toc.map((h) => '<a href="#' + h.id + '">' + escape(h.title) + '</a>').join('')
-  const parts = page.html.split(/(?=<h2 id=")/g)
-  if (page.html.startsWith('<h2 ')) parts.unshift('')
+  const moved = Object.entries(redirects[page.slug] ?? {})
+    .map(([old, destination]) => {
+      const [slug, id] = destination.split('#')
+      const target = pages.find((item) => item.slug === slug)
+      if (page.anchors.has(old) || !target || (id && !target.anchors.has(id))) {
+        throw Error(page.slug + '#' + old + ' 이전 링크 확인 필요 ' + destination)
+      }
+      const url = (target === page ? '' : target.file) + (id ? '#' + id : '')
+      return `<a class="legacy" id="${old}" href="${url}">${target.label}에서 이어 보기 ${icon(ArrowRight, 16)}</a>`
+    })
+    .join('')
+  const toc = page.toc
+    .filter((h) => h.depth <= 3)
+    .map((h) => `<a href="#${h.id}" class="level-${h.depth}">${escape(h.title)}</a>`)
+    .join('')
+  const steps = index
+    ? ''
+    : '<div class="steps" aria-label="시작 순서">' +
+      page.toc
+        .filter((h) => h.depth === 2)
+        .map((h, i) => `<a href="#${h.id}"><span>${i + 1}</span>${escape(h.title)}</a>`)
+        .join('') +
+      '</div>'
+  const parts = page.html.split(/(?=<h[234] id=")/g)
+  if (page.html.startsWith('<h')) parts.unshift('')
+  let topic = ''
   parts.forEach((section, i) => {
     const h = page.toc[i - 1]
+    if (h?.depth === 2) topic = h.title
     search.push({
       page: page.label,
+      topic: h?.depth > 2 ? topic : '',
       title: h?.title ?? page.title,
       url: page.file + (h ? '#' + h.id : ''),
       text: section
@@ -176,7 +221,7 @@ function renderPage(page, index) {
       const { width, height } = images.get(name)
       return 'width="' + width + '" height="' + height + '"'
     })
-    .replaceAll('<table>', '<div class="scroll-table"><table>')
+    .replaceAll('<table', '<div class="scroll-table"><table')
     .replaceAll('</table>', '</table></div>')
     .replaceAll(
       '<pre>',
@@ -203,7 +248,7 @@ function renderPage(page, index) {
     '"><span><small>' +
     (next ? '다음' : '처음으로') +
     '</small>' +
-    (next?.label ?? '첫 채팅 가이드') +
+    (next?.label ?? menu[0].label) +
     '</span>' +
     icon(ArrowRight) +
     '</a>'
@@ -213,6 +258,7 @@ function renderPage(page, index) {
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${escape(page.title)} · Echo AI 사용 설명서</title>
 <link rel="icon" href="echo.svg"><link rel="stylesheet" href="manual.css">
+<link rel="license" href="icons-license.txt"><link rel="license" href="font-license.txt">
 <script src="search-data.js" defer></script><script src="manual.js" defer></script>
 </head>
 <body>
@@ -225,18 +271,29 @@ function renderPage(page, index) {
 <button id="theme" aria-label="테마 전환">${icon(Moon, 19)}${icon(Sun, 19)}</button>
 </div></header>
 <div class="layout">
-<nav id="nav" aria-label="설명서 목차">${side}</nav>
+<nav id="nav" aria-label="설명서 목차"><div class="group">사용 설명서</div>${side}</nav>
 <button id="shade" aria-label="목차 닫기"></button>
 <main id="content">
-<div class="chapter ${index ? '' : 'first'}"><div class="eyebrow">${page.group} <span>/</span> ${chapter}</div><h1>${escape(page.title)}</h1></div>
+${moved}
+<div class="chapter ${index ? '' : 'first'}"><div class="eyebrow"><a href="index.html">Echo AI</a> <span>/</span> ${chapter}</div><h1>${escape(page.title)}</h1></div>
+${steps}
 <details class="local-nav"><summary>이 페이지에서</summary>${toc}</details>
+${page.html.includes('class="shot"') ? `<button id="walkthrough" hidden>${icon(Images)}그림으로 따라하기 ${icon(ArrowRight, 16)}</button>` : ''}
 <article>${article}</article>
 <footer>${footer}</footer>
 </main>
 <aside aria-label="이 페이지에서"><strong>${icon(List, 16)}이 페이지에서</strong>${toc}</aside>
 </div>
 <dialog id="search" aria-label="설명서 검색"><div class="search-bar">${icon(Search)}<input type="search" aria-label="설명서 검색어" placeholder="제목이나 내용으로 검색" autocomplete="off"><button aria-label="검색 닫기">${icon(X)}</button></div><div id="results"></div></dialog>
-<dialog id="zoom" aria-label="화면 크게 보기"><button aria-label="확대 닫기">${icon(X, 22)}</button><img alt=""></dialog>
+<dialog id="zoom" aria-label="화면 크게 보기">
+<button aria-label="확대 닫기" class="close">${icon(X, 22)}</button>
+<div class="picture"><img alt="" tabindex="0" role="button" aria-label="원본 크기로 보기"></div>
+<div class="sequence">
+  <button id="previous" aria-label="이전 그림">${icon(ArrowLeft, 22)}</button>
+  <div aria-live="polite" aria-atomic="true"><strong id="position"></strong><p id="instruction"></p></div>
+  <button id="following" aria-label="다음 그림">${icon(ArrowRight, 22)}</button>
+</div>
+</dialog>
 </body></html>`
 }
 const output = pages.map(renderPage)
@@ -248,6 +305,7 @@ const assets = [
   ['../public/art/frequency.webp', 'radio.webp'],
   ['../node_modules/pretendard/dist/web/variable/woff2/PretendardVariable.woff2', 'font.woff2'],
   ['../node_modules/pretendard/dist/LICENSE.txt', 'font-license.txt'],
+  ['../node_modules/lucide-react/LICENSE', 'icons-license.txt'],
 ]
 // Fail closed on leftovers so removed chapters cannot be included in a published folder.
 const expected = new Set([

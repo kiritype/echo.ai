@@ -1,0 +1,530 @@
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import {
+  ArrowUpRight,
+  Ban,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  ChevronUp,
+  CirclePlus,
+  List,
+  Pin,
+  Search,
+  X,
+} from 'lucide-react'
+import {
+  characterNameKey,
+  maxOnceTurns,
+  type Memory,
+  type Room,
+  type Turn,
+  type TurnChunk,
+  type TurnRecallMode,
+} from '../../../shared/types.ts'
+
+type TurnSearchActions = {
+  start?: 'find' | 'list' | 'once'
+  onClose?: () => void
+  onMatch?: (index?: number) => void
+  onceIds?: string[]
+  onOnce?: (ids: string[]) => void
+  onTurnRecall?: (answerId: string, mode: TurnRecallMode | 'auto') => Promise<void>
+  onJump?: (inputIndex: number) => void
+}
+
+const filters = { all: '전체', pin: '고정', exclude: '검색 제외', once: '이번 응답만' }
+type Filter = keyof typeof filters
+const pageSize = 6
+
+// Use the same turn numbers as recall, but only expose complete exchanges.
+export function indexTurns(messages: Turn[], chunks: TurnChunk[] = [], facts: Memory['facts'] = []) {
+  const chunksByTurn = new Map(chunks.map((chunk) => [chunk.turn, chunk]))
+  const factsById = new Map(facts.map((fact) => [fact.id, fact]))
+  let turn = 0
+  return messages
+    .flatMap((message, inputIndex) => {
+      if (message.role !== 'user') return []
+      turn++
+      const answer = messages[inputIndex + 1]
+      if (answer?.role !== 'assistant') return []
+      const chunk = chunksByTurn.get(turn)
+      const memory = chunk && {
+        summary: chunk.summary,
+        source: chunk.source,
+        keywords: chunk.keywords.join(' · '),
+        characters: chunk.characters.join(' · '),
+        facts: chunk.factIds
+          .flatMap((id) => {
+            const fact = factsById.get(id)
+            if (!fact) return []
+            const state = fact.pending ? '확인 대기' : fact.validUntil !== undefined ? '종료' : ''
+            return [state ? `${fact.content} (${state})` : fact.content]
+          })
+          .join('\n'),
+        relations: chunk.relations
+          .map(({ from, to, label, detail }) =>
+            [`${from} → ${to}`, label, detail].filter(Boolean).join(' · '),
+          )
+          .join('\n'),
+      }
+      return [
+        {
+          turn,
+          inputIndex,
+          input: characterNameKey(message.content),
+          answer: characterNameKey(answer.content),
+          ...(memory && {
+            memory,
+            metadata: characterNameKey(
+              [memory.summary, memory.keywords, memory.characters, memory.facts, memory.relations].join('\n'),
+            ),
+          }),
+        },
+      ]
+    })
+    .reverse()
+}
+
+export function searchTurns(
+  index: ReturnType<typeof indexTurns>,
+  rules: Room['turnRecall'],
+  messageIds: Room['messageIds'],
+  onceIds: string[],
+  query: string,
+  filter: Filter,
+) {
+  const keywords = characterNameKey(query)
+  const number = /^(?:#\s*(\d+)|(\d+)\s*턴)$/.exec(keywords)
+  const terms = !keywords || number ? [] : [...new Set(keywords.split(' '))]
+  const counts = { all: 0, pin: 0, exclude: 0, once: 0 }
+  const results = index.flatMap(({ turn, inputIndex, input, answer, metadata, memory }) => {
+    if (number && turn !== Number(number[1] ?? number[2])) return []
+    if (
+      keywords !== String(turn) &&
+      !terms.every((term) => input.includes(term) || answer.includes(term) || metadata?.includes(term))
+    )
+      return []
+    const id = messageIds?.[inputIndex + 1]
+    const rule = id ? rules?.[id] : undefined
+    const once = !!id && onceIds.includes(id)
+    counts.all++
+    if (rule) counts[rule]++
+    if (once) counts.once++
+    if (filter !== 'all' && (filter === 'once' ? !once : rule !== filter)) return []
+    // Expand only when a transcript excerpt alone would hide why this turn matched.
+    const expand = terms.some(
+      (term) => !input.includes(term) && !answer.includes(term) && metadata?.includes(term),
+    )
+    return [{ turn, inputIndex, id, rule, once, ...(memory && { memory, expand }) }]
+  })
+  return { terms, results, counts }
+}
+
+// Only build excerpts for the visible page. Never interpret transcript markup or load remote media.
+export function TurnExcerpt({ content, terms, full }: { content: string; terms: string[]; full?: boolean }) {
+  const normalized = content.normalize('NFKC').trim()
+  const text = full ? normalized : normalized.replace(/\s+/gu, ' ')
+  let key = text.toLowerCase()
+  const parts: ReactNode[] = []
+  let start = 0
+  let end = full ? text.length : Math.min(text.length, 104)
+  while (terms.length && start < end) {
+    let hit = Infinity
+    let length = 0
+    for (const term of terms) {
+      const i = key.indexOf(term, start)
+      if (i >= 0 && (i < hit || (i === hit && term.length > length))) {
+        hit = i
+        length = term.length
+      }
+    }
+    if (!length) break
+    if (!full && !parts.length) {
+      start = Math.max(0, hit - 32)
+      end = Math.min(text.length, start + Math.max(104, length + 48))
+      if (start) parts.push('…')
+      // Subsequent hits need only scan the visible excerpt.
+      key = key.slice(0, end)
+    }
+    if (hit >= end) break
+    parts.push(text.slice(start, hit), <mark key={hit}>{text.slice(hit, hit + length)}</mark>)
+    start = hit + length
+  }
+  return (
+    <span>
+      {parts}
+      {text.slice(start, end)}
+      {end < text.length && '…'}
+    </span>
+  )
+}
+
+export function TurnSearch({
+  room,
+  external,
+  disabled,
+  start = 'list',
+  onMatch,
+  onClose,
+  onceIds = [],
+  onOnce,
+  onJump,
+  onTurnRecall,
+}: TurnSearchActions & { room: Room; external?: boolean; disabled?: boolean }) {
+  const [query, setQuery] = useState('')
+  const [filter, setFilter] = useState<Filter>(start === 'once' ? 'once' : 'all')
+  const [expanded, expandList] = useState(start !== 'find')
+  const [hit, move] = useState(0)
+  const [error, warn] = useState('')
+  const panel = useRef<HTMLDivElement>(null)
+  const [page, setPage] = useState(1)
+  const { messages, prefs, turnRecall, messageIds } = room
+  const index = useMemo(
+    () => indexTurns(messages, room.chunks, room.memory.facts),
+    [messages, room.chunks, room.memory.facts],
+  )
+  const { terms, results, counts } = useMemo(
+    () => searchTurns(index, turnRecall, messageIds, onceIds, query, filter),
+    [index, turnRecall, messageIds, onceIds, query, filter],
+  )
+  // First scenes and incomplete turns have no pair to pin, but are still searchable.
+  const standalone = useMemo(() => {
+    if (!terms.length || filter !== 'all') return []
+    return messages.flatMap((message, i) => {
+      const paired =
+        message.role === 'user' ? messages[i + 1]?.role === 'assistant' : messages[i - 1]?.role === 'user'
+      if (paired) return []
+      const text = characterNameKey(message.content)
+      return terms.every((term) => text.includes(term)) ? [i] : []
+    })
+  }, [messages, terms, filter])
+  const hits = useMemo(() => {
+    const key = characterNameKey(query)
+    if (!key) return []
+    const found = [...standalone]
+    for (const { inputIndex } of results) {
+      const input = characterNameKey(messages[inputIndex].content)
+      const answer = characterNameKey(messages[inputIndex + 1].content)
+      const inInput = input.includes(key)
+      const inAnswer = answer.includes(key)
+      if (inInput) found.push(inputIndex)
+      if (inAnswer) found.push(inputIndex + 1)
+      if (!inInput && !inAnswer) {
+        found.push(terms.length && terms.every((t) => answer.includes(t)) ? inputIndex + 1 : inputIndex)
+      }
+    }
+    return found.sort((a, b) => a - b)
+  }, [query, messages, results, terms, standalone])
+  const cursor = hits.length ? ((hit % hits.length) + hits.length) % hits.length : 0
+  const focused = hits[cursor]
+  useEffect(() => {
+    onMatch?.(expanded ? undefined : focused)
+  }, [focused, expanded, onMatch])
+  useEffect(() => () => onMatch?.(undefined), [onMatch])
+  useEffect(() => {
+    panel.current?.scrollTo(0, 0)
+  }, [query, filter, page])
+  async function change(id: string, mode: TurnRecallMode | 'auto') {
+    warn('')
+    try {
+      await onTurnRecall?.(id, mode)
+    } catch (e) {
+      warn(e instanceof Error ? e.message : '설정을 저장하지 못했습니다.')
+    }
+  }
+  const rows = useMemo(
+    () =>
+      standalone.length
+        ? [...results, ...standalone.map((inputIndex) => ({ inputIndex, turn: undefined }))].sort(
+            (a, b) => b.inputIndex - a.inputIndex,
+          )
+        : results,
+    [results, standalone],
+  )
+  const pages = Math.max(1, Math.ceil(rows.length / pageSize))
+  const current = Math.min(page, pages)
+  const off = !prefs.historyTurns
+
+  return (
+    <section className="turn-search stack" aria-label="이 방의 대화 검색">
+      <div className="turn-find row">
+        <label className="turn-query">
+          <Search size={17} />
+          <input
+            autoFocus
+            type="search"
+            aria-label="대화와 기억 검색"
+            placeholder="대화, 기억 또는 #턴 번호"
+            onKeyDown={(e) => {
+              if (e.nativeEvent.isComposing || e.key !== 'Enter' || !hits.length) return
+              e.preventDefault()
+              if (expanded) {
+                if (!disabled) onJump?.(hits[hits.length - 1])
+              } else move((n) => n + (e.shiftKey ? -1 : 1))
+            }}
+            value={query}
+            maxLength={160}
+            onChange={(e) => {
+              setQuery(e.target.value)
+              move(0)
+              setPage(1)
+            }}
+          />
+        </label>
+        {!expanded && (
+          <>
+            <small role="status">
+              {hits.length ? cursor + 1 : 0}/{hits.length}
+            </small>
+            <button className="icon" title="이전 결과" disabled={!hits.length} onClick={() => move(hit - 1)}>
+              <ChevronUp size={16} />
+            </button>
+            <button className="icon" title="다음 결과" disabled={!hits.length} onClick={() => move(hit + 1)}>
+              <ChevronDown size={16} />
+            </button>
+          </>
+        )}
+        <button
+          className="turn-list-toggle"
+          aria-expanded={expanded}
+          title="검색 결과 목록"
+          onClick={() => {
+            if (expanded) setFilter('all')
+            expandList(!expanded)
+          }}
+        >
+          <List size={16} />
+          {expanded ? '목록 접기' : '목록'}
+        </button>
+        {onClose && (
+          <button className="icon" title="검색 닫기" onClick={onClose}>
+            <X size={16} />
+          </button>
+        )}
+      </div>
+      {expanded && (
+        <div className="turn-list stack" ref={panel}>
+          <div className="turn-filters row" role="group" aria-label="검색 결과 필터">
+            {(Object.keys(filters) as Filter[]).map((f) => (
+              <button
+                key={f}
+                aria-pressed={filter === f}
+                onClick={() => {
+                  setFilter(f)
+                  move(0)
+                  setPage(1)
+                }}
+              >
+                {filters[f]} <span>{counts[f] + (f === 'all' ? standalone.length : 0)}</span>
+              </button>
+            ))}
+          </div>
+          {error && (
+            <div role="alert" className="error">
+              {error}
+            </div>
+          )}
+          <div className="hint">
+            <details>
+              <summary>대화 고정과 검색 제외 안내</summary>
+              <p>
+                고정한 턴은 입력과 답변 원문을 매번 한 번씩 보냅니다. 입력 한도가 부족하면 전송을 멈춥니다.
+              </p>
+              <p>
+                고정과 검색 제외는 이 방에 바로 저장됩니다. 설정을 바꾸면 해당 턴의 ‘이번 응답만’ 선택이
+                해제됩니다.
+              </p>
+              <p>
+                검색 제외는 청크 전문과 자동 검색에 적용됩니다. 최근 원문, 공통 메모와 현재 사실에는 내용이
+                남을 수 있습니다.
+              </p>
+              <p>
+                ‘이번 응답만’은 최근 원문 밖에서는 요약 기록을 사용합니다. 한도에 따라 일부만 반영되며, 선택한
+                턴을 포함할 수 없으면 전송을 멈춥니다.
+              </p>
+            </details>
+            {off && (
+              <strong>
+                ‘이번 응답만’을 사용하려면 최근 원문을 1턴 이상으로 맞추세요. 고정한 원문은 계속 전송됩니다.
+              </strong>
+            )}
+            {external && (
+              <p>
+                고정한 대화 원문과 선택한 기억은 응답을 생성할 때 외부 모델에 전송되며 비용이 늘 수 있습니다.
+              </p>
+            )}
+          </div>
+          {onceIds.length >= maxOnceTurns && (
+            <small role="status">
+              이번 응답에는 최대 {maxOnceTurns}턴까지 선택할 수 있습니다. 다른 턴을 선택하려면 먼저 선택을
+              해제하세요.
+            </small>
+          )}
+          {!index.length && !standalone.length ? (
+            <p className="panel hint">입력과 답변이 한 쌍으로 저장되면 이곳에서 검색할 수 있습니다.</p>
+          ) : (
+            <div className="turn-results row">
+              <small role="status">검색 결과 {rows.length}개 · 최신순</small>
+              {(query || filter !== 'all') && (
+                <button
+                  onClick={() => {
+                    setQuery('')
+                    setFilter('all')
+                    setPage(1)
+                  }}
+                >
+                  초기화
+                </button>
+              )}
+              {pages > 1 && (
+                <nav className="row" aria-label="검색 결과 페이지">
+                  <button
+                    className="icon"
+                    aria-label="이전 페이지"
+                    disabled={current === 1}
+                    onClick={() => setPage(current - 1)}
+                  >
+                    <ChevronLeft size={16} />
+                  </button>
+                  <small>
+                    {current} / {pages}
+                  </small>
+                  <button
+                    className="icon"
+                    aria-label="다음 페이지"
+                    disabled={current === pages}
+                    onClick={() => setPage(current + 1)}
+                  >
+                    <ChevronRight size={16} />
+                  </button>
+                </nav>
+              )}
+            </div>
+          )}
+          {!!index.length && !results.length && !standalone.length && (
+            <p className="panel hint">일치하는 대화가 없습니다. 검색어나 필터를 바꿔 보세요.</p>
+          )}
+          {rows.slice((current - 1) * pageSize, current * pageSize).map((row) => {
+            if (row.turn === undefined) {
+              const i = row.inputIndex
+              return (
+                <article className="turn-match panel" key={i}>
+                  <div className="row memory-between">
+                    <strong>{i === 0 && messages[i].role === 'assistant' ? '첫 장면' : '메시지'}</strong>
+                    <button disabled={disabled || !onJump} onClick={() => onJump?.(i)}>
+                      원문 이동 <ArrowUpRight size={15} />
+                    </button>
+                  </div>
+                  <TurnExcerpt content={messages[i].content} terms={terms} />
+                </article>
+              )
+            }
+            const { turn, inputIndex, id, rule, once, memory, expand } = row
+            const target =
+              hits.includes(inputIndex + 1) && !hits.includes(inputIndex) ? inputIndex + 1 : inputIndex
+            return (
+              <article className="turn-match panel" key={id || inputIndex} aria-label={`${turn}턴`}>
+                <div className="row memory-between">
+                  <strong>
+                    {turn}턴
+                    {memory && (
+                      <span className="memory-badge">
+                        {memory.source === 'model' ? '모델 요약' : '원문 발췌'}
+                      </span>
+                    )}
+                  </strong>
+                  <button disabled={disabled || !onJump} onClick={() => onJump?.(target)}>
+                    원문 이동 <ArrowUpRight size={15} />
+                  </button>
+                </div>
+                {memory && (
+                  <>
+                    <p className="turn-preview">
+                      <b>요약</b>
+                      <TurnExcerpt content={memory.summary} terms={terms} />
+                    </p>
+                    <details className="turn-chunk" open={expand}>
+                      <summary>청크 상세</summary>
+                      {[
+                        ['요약', memory.summary],
+                        ['키워드', memory.keywords],
+                        ['인물', memory.characters],
+                        ['사실', memory.facts],
+                        ['관계 변화', memory.relations],
+                      ].map(([label, content]) => (
+                        <p key={label}>
+                          <b>{label}</b>
+                          {content ? <TurnExcerpt content={content} terms={terms} full /> : <span>없음</span>}
+                        </p>
+                      ))}
+                    </details>
+                  </>
+                )}
+                {(!memory || !!terms.length) && (
+                  <>
+                    <p>
+                      <b>입력</b>
+                      <TurnExcerpt content={messages[inputIndex].content} terms={terms} />
+                    </p>
+                    <p>
+                      <b>답변</b>
+                      <TurnExcerpt content={messages[inputIndex + 1].content} terms={terms} />
+                    </p>
+                  </>
+                )}
+                {id ? (
+                  <div className="turn-buttons row">
+                    {onTurnRecall && (
+                      <>
+                        <button
+                          aria-pressed={rule === 'pin'}
+                          disabled={disabled}
+                          onClick={() => change(id, rule === 'pin' ? 'auto' : 'pin')}
+                        >
+                          <Pin size={14} />
+                          {rule === 'pin' ? '고정 해제' : '기억 고정'}
+                        </button>
+                        <button
+                          aria-pressed={rule === 'exclude'}
+                          disabled={disabled}
+                          onClick={() => change(id, rule === 'exclude' ? 'auto' : 'exclude')}
+                        >
+                          <Ban size={14} />
+                          검색 제외
+                        </button>
+                      </>
+                    )}
+                    <button
+                      aria-pressed={once}
+                      disabled={
+                        disabled ||
+                        !onOnce ||
+                        (!once && (rule === 'pin' || onceIds.length >= maxOnceTurns || off))
+                      }
+                      title={rule === 'pin' ? '이미 고정된 턴입니다.' : undefined}
+                      onClick={() =>
+                        onOnce?.(once ? onceIds.filter((item) => item !== id) : [...onceIds, id])
+                      }
+                    >
+                      <CirclePlus size={14} />
+                      이번 응답만
+                    </button>
+                  </div>
+                ) : (
+                  <small>메시지 ID가 없어 원문만 볼 수 있습니다.</small>
+                )}
+                {rule === 'exclude' && (
+                  <small>
+                    {once
+                      ? '이번 응답에만 포함하고 이후에는 다시 제외합니다.'
+                      : '청크 참조에서 제외합니다. 최근 원문은 그대로 사용합니다.'}
+                  </small>
+                )}
+              </article>
+            )
+          })}
+        </div>
+      )}
+    </section>
+  )
+}

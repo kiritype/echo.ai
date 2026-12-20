@@ -15,11 +15,12 @@ import {
 } from 'node:fs'
 import { test, type TestContext } from 'node:test'
 import { randomBytes, randomUUID } from 'node:crypto'
-import { Store } from '../server/store.ts'
-import { createSecureApp } from '../server/security.ts'
-import { keyMask } from '../shared.ts'
-import { openBox, seal } from '../server/cryptoBox.ts'
-import { readProfile } from '../server/protection.ts'
+import { Store } from '../server/storage/store.ts'
+import { createSecureApp } from '../server/security/security.ts'
+import { createUpdater } from '../packaging/windows/updates.ts'
+import { keyMask } from '../shared/types.ts'
+import { openBox, seal } from '../server/security/cryptoBox.ts'
+import { readProfile } from '../server/security/protection.ts'
 
 const cleaners = new WeakMap<TestContext, Array<() => Promise<void>>>()
 function project(t: TestContext) {
@@ -32,9 +33,9 @@ function project(t: TestContext) {
   })
   return root
 }
-async function serve(t: TestContext, root: string) {
+async function serve(t: TestContext, root: string, desktop?: Parameters<typeof createSecureApp>[2]) {
   let now = Date.now()
-  const runtime = createSecureApp(root, () => now)
+  const runtime = createSecureApp(root, () => now, desktop)
   const server = createServer(runtime.app).listen(0, '127.0.0.1')
   await once(server, 'listening')
   const address = server.address()
@@ -96,6 +97,51 @@ function assertNotStored(root: string, values: string[]) {
   }
 }
 
+test('program settings only expose the data root to an unlocked app and source runs have no launcher actions', async (t) => {
+  const root = project(t)
+  const { api, enter } = await serve(t, root)
+  await api('security/program', undefined, 401)
+  assert.equal((await enter()).bundledManual, false)
+  await api('security/program', undefined, 423)
+  await api('security/setup', master(secret()))
+  assert.deepEqual(await api('security/program'), { folder: root })
+  await api('security/program', { action: 'open-data' }, 403)
+  await api('security/lock', {})
+  await api('security/program', undefined, 423)
+  await api('security/program', { action: 'check' }, 423)
+})
+
+test('desktop and app menu share a single release check and only accept fixed local actions', async (t) => {
+  const folder = project(t)
+  let release!: (response: Response) => void
+  const gate = new Promise<Response>((resolve) => {
+    release = resolve
+  })
+  const requests: string[] = []
+  const updater = createUpdater('0.1.0', join(folder, 'updates'), async (url) => {
+    requests.push(String(url))
+    return gate
+  })
+  const { api, enter } = await serve(t, folder, updater.program)
+  const path = 'security/program'
+  const expired = await api('security/session', { ticket: 'expired' }, 401)
+  assert.match(expired.error, /알림 영역.*브라우저 열기/)
+  await api(path, { action: 'check' }, 401)
+  assert.equal((await enter()).bundledManual, true)
+  await api('security/setup', { mode: 'session' })
+  await api(path, { action: 'open-data', path: 'arbitrary' }, 400)
+  await api(path, { action: 'stop' }, 400)
+  await api(path, { action: 'check' }, 403, { origin: 'https://example.org' })
+  assert.deepEqual(requests, [])
+  assert.equal((await api(path)).desktop.state, 'idle')
+  assert.equal((await api(path, { action: 'check' })).desktop.state, 'checking')
+  assert.equal(updater.command('update-check'), 'checking')
+  assert.deepEqual(requests, ['https://api.github.com/repos/kiritype/echo.ai/releases/latest'])
+  release(new Response(null, { status: 404 }))
+  assert.equal((await api(path)).desktop.state, 'none')
+  assert.equal(updater.command('update-status'), 'none')
+})
+
 test('tickets are one-use, expire and are required even for loopback reads, assets and event streams', async (t) => {
   const root = project(t)
   const { api, enter, advance, runtime, origin, cookie } = await serve(t, root)
@@ -105,7 +151,7 @@ test('tickets are one-use, expire and are required even for loopback reads, asse
   await api('security/setup', { mode: 'session' }, 401)
   const ticket = runtime.createTicket()
   advance(300001)
-  await api('security/session', { ticket }, 401)
+  assert.match((await api('security/session', { ticket }, 401)).error, /터미널/)
   const fresh = runtime.createTicket()
   assert.equal((await api('security/session', { ticket: fresh })).state, 'setup')
   await api('security/session', { ticket: fresh }, 401)
@@ -323,6 +369,76 @@ test('real settings connection IDs keep separate keys, usage includes no credent
   await api('security/lock', {})
   await api('security/unlock', { password })
   assert.deepEqual((await api('security/usage')).entries, [])
+})
+
+test('a saved Google Gemini key survives as AI Studio, stays masked and never follows an edited URL', async (t) => {
+  const root = project(t)
+  const { api, enter } = await serve(t, root)
+  const password = secret()
+  const key = secret()
+  await enter()
+  await api('security/setup', master(password))
+  const { settings, defaults } = await api('library')
+  const connection = {
+    id: 'gemini',
+    name: 'Google Gemini',
+    provider: 'google',
+    baseUrl: defaults.google,
+    apiKey: key,
+  }
+  const slot = {
+    ...settings.chat,
+    connectionId: connection.id,
+    provider: 'google',
+    model: 'gemini-test',
+    baseUrl: defaults.google,
+  }
+  await api('settings', { ...settings, connections: [connection], chat: slot, memory: slot })
+  await api('security/lock', {})
+  assert.equal((await api('security/unlock', { password })).storedKeys, 1)
+  const saved = (await api('library')).settings
+  assert.equal(saved.connections[0].apiKey, keyMask)
+  assert.ok(!JSON.stringify(saved).includes(key))
+  assertNotStored(root, [key])
+  const local = globalThis.fetch
+  let calls = 0
+  const publicRequests: { url: string; credentials: boolean; redirect?: string }[] = []
+  t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+    if (String(url).startsWith('http://127.0.0.1:')) return local(url, init)
+    if (String(url).startsWith('https://aistudio.google.com/docs/')) {
+      const headers = new Headers(init.headers)
+      publicRequests.push({
+        url: String(url),
+        credentials:
+          init.credentials !== 'omit' ||
+          headers.has('x-goog-api-key') ||
+          headers.has('authorization') ||
+          headers.has('cookie'),
+        redirect: init.redirect,
+      })
+      return new Response(null, { status: 503 })
+    }
+    calls++
+    assert.equal(url, 'https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000')
+    assert.ok(new Headers(init.headers).get('x-goog-api-key') === key)
+    return Response.json({
+      models: [{ name: 'models/gemini-test', supportedGenerationMethods: ['generateContent'] }],
+    })
+  })
+  const inspect = { slot: 'chat', inspect: true, config: saved.chat }
+  const inspected = await api('models', inspect)
+  assert.deepEqual(inspected.models, ['gemini-test'])
+  assert.equal(inspected.partial, true)
+  const baseUrl = 'https://example.org/v1beta'
+  await api('models', { ...inspect, config: { ...saved.chat, baseUrl } }, 400)
+  await api('settings', { ...saved, connections: [{ ...connection, baseUrl }] }, 400)
+  assert.equal(calls, 1)
+  assert.deepEqual(publicRequests.map((request) => request.url).sort(), [
+    'https://aistudio.google.com/docs/flex-inference.md',
+    'https://aistudio.google.com/docs/pricing.md',
+  ])
+  assert.ok(publicRequests.every((request) => !request.credentials && request.redirect === 'error'))
+  assert.ok(!JSON.stringify(await api('security/usage')).includes(key))
 })
 
 test(

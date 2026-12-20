@@ -1,14 +1,21 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import test, { type TestContext } from 'node:test'
-import type { Memory, Turn } from '../shared.ts'
-import { relationTimeline } from '../server/relations.ts'
-import { seeds } from '../server/seeds.ts'
-import { Store } from '../server/store.ts'
+import type { Memory, Turn } from '../shared/types.ts'
+import { relationTimeline } from '../server/memory/relations.ts'
+import { seeds } from '../server/storage/seeds.ts'
+import { Store } from '../server/storage/store.ts'
 
-const meeting = { id: randomUUID(), from: '유진', to: '이루나', label: '낯선 사람', detail: '첫 방송' }
+const meeting = {
+  id: randomUUID(),
+  from: '유진',
+  to: '이루나',
+  toId: 'lead',
+  label: '낯선 사람',
+  detail: '첫 방송',
+}
 const trusted = { ...meeting, label: '친구', detail: '함께 비밀을 지켰다.' }
-const reverse = { id: randomUUID(), from: '이루나', to: '유진', label: '청취자', detail: '' }
+const reverse = { id: randomUUID(), from: '이루나', fromId: 'lead', to: '유진', label: '청취자', detail: '' }
 const exchange: Turn[] = [
   { role: 'user', content: '안녕' },
   { role: 'assistant', content: '반가워' },
@@ -63,7 +70,8 @@ test('rename, direction swap and deletion preserve identity, including before th
   record([meeting], 0)
   store.replaceAfter(id, 0, exchange)
   const renamed = { ...meeting, from: '이안' }
-  const swapped = { ...renamed, from: renamed.to, to: renamed.from }
+  const { toId, ...edge } = renamed
+  const swapped = { ...edge, from: renamed.to, fromId: toId, to: renamed.from }
   record([renamed], 1, 'model')
   record([swapped], 1)
   record([], 1)

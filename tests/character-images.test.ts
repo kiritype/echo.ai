@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { createServer } from 'vite'
-import type { Bot } from '../shared.ts'
+import type { Bot } from '../shared/types.ts'
 
 test('character images stay scoped while reference keys remain unique across the bot', async (t) => {
   const vite = await createServer({
@@ -12,7 +12,7 @@ test('character images stay scoped while reference keys remain unique across the
     optimizeDeps: { noDiscovery: true },
   })
   t.after(() => vite.close())
-  const { CharacterImages, uniqueImageKey } = await vite.ssrLoadModule('/src/CharacterImages.tsx')
+  const { CharacterImages, uniqueImageKey } = await vite.ssrLoadModule('/src/shared/ui/CharacterImages.tsx')
   const images: Bot['images'] = [
     { id: '1', name: '밝은_미소', url: '/art/one.webp', characterId: 'a', description: '오랜만에 만날 때' },
     { id: '2', name: '밝은_미소_2', url: '/art/two.webp', characterId: 'b' },

@@ -3,13 +3,13 @@ import { after, before, test } from 'node:test'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { createServer, type ViteDevServer } from 'vite'
-import { renderWidget, widgetInputs } from '../src/component.ts'
-import { widgetCall } from '../widgetCall.ts'
-import { widgetKey } from '../widgetKey.ts'
+import { renderWidget, widgetInputs } from '../src/widgets/component.ts'
+import { widgetCall } from '../shared/widgets/widgetCall.ts'
+import { widgetKey } from '../shared/widgets/widgetKey.ts'
 
 let vite: ViteDevServer
-let rich: typeof import('../src/RichText.tsx')
-let runtime: typeof import('../src/ReactWidget.tsx')
+let rich: typeof import('../src/shared/ui/RichText.tsx')
+let runtime: typeof import('../src/widgets/ReactWidget.tsx')
 
 before(async () => {
   vite = await createServer({
@@ -17,8 +17,8 @@ before(async () => {
     server: { middlewareMode: true, hmr: false, ws: false, watch: null },
     optimizeDeps: { noDiscovery: true },
   })
-  rich = (await vite.ssrLoadModule('/src/RichText.tsx')) as typeof rich
-  runtime = (await vite.ssrLoadModule('/src/ReactWidget.tsx')) as typeof runtime
+  rich = (await vite.ssrLoadModule('/src/shared/ui/RichText.tsx')) as typeof rich
+  runtime = (await vite.ssrLoadModule('/src/widgets/ReactWidget.tsx')) as typeof runtime
 })
 after(() => vite?.close())
 

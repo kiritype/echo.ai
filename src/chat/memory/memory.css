@@ -1,0 +1,253 @@
+.memory-panel {
+  overflow-wrap: anywhere;
+  container-type: inline-size;
+}
+
+.memory-panel .memory-between {
+  justify-content: space-between;
+}
+
+.memory-panel .secondary {
+  max-width: 100%;
+  white-space: normal;
+}
+
+.memory-latest.stack {
+  gap: 9px;
+}
+
+.memory-latest .fact-highlight {
+  min-height: 30px;
+  border-radius: 8px;
+  padding: 0 9px;
+  font-size: 13px;
+}
+
+.memory-latest p {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  overflow: hidden;
+  line-height: 1.6;
+  white-space: pre-wrap;
+}
+
+.memory-latest p + .row {
+  border-top: 1px solid var(--line);
+  padding-top: 10px;
+}
+
+.memory-between > button {
+  flex: none;
+}
+
+.memory-version summary,
+.fact-keys summary {
+  cursor: pointer;
+}
+
+.memory-badge {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 2px 7px;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  background: var(--tint);
+  color: var(--accent);
+}
+
+.memory-panel .fact-suggestions article {
+  background: var(--surface);
+  border-color: var(--accent);
+  line-height: 1.55;
+}
+
+.memory-panel .fact-actions {
+  flex-wrap: wrap;
+  gap: 6px;
+  justify-content: flex-end;
+}
+
+.memory-panel .fact-actions .secondary {
+  padding: 0 12px;
+  min-height: 34px;
+  font-size: 13px;
+}
+
+.memory-panel .fact-highlight {
+  color: var(--accent);
+  font-weight: 650;
+}
+
+.memory-panel button.fact-highlight {
+  background: var(--tint);
+}
+
+.fact-keys {
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+}
+
+.fact-keys summary {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.fact-keys .fields {
+  margin: 12px 0 8px;
+}
+
+.memory-version > div {
+  margin-top: 16px;
+  white-space: pre-wrap;
+}
+
+.memory-panel .memory-edge {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(60px, 0.85fr) minmax(0, 1fr) 16px;
+  gap: 12px;
+  align-items: center;
+  padding: 0;
+  width: 100%;
+  background: transparent;
+  border: none;
+  color: inherit;
+  white-space: normal;
+}
+
+.memory-edge[aria-expanded='true'] > svg {
+  transform: rotate(180deg);
+}
+
+.memory-person {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+}
+
+.memory-person img,
+.memory-person > span {
+  display: grid;
+  place-items: center;
+  flex: none;
+  border-radius: 50%;
+  width: 40px;
+  height: 40px;
+  object-fit: cover;
+  object-position: 73% center;
+  background: var(--tint);
+  color: var(--accent);
+  font-weight: 600;
+}
+.timeline {
+  margin-left: 6px;
+  padding-left: 21px;
+  border-left: 1px solid var(--line);
+}
+.timeline section {
+  position: relative;
+  padding: 2px 0 24px;
+  line-height: 1.7;
+}
+.timeline section::before {
+  content: '';
+  position: absolute;
+  top: 9px;
+  left: -26px;
+  background: var(--accent);
+  width: 9px;
+  height: 9px;
+  box-shadow: 0 0 0 4px var(--tint);
+  border-radius: 50%;
+}
+.timeline .row b,
+.timeline strong {
+  color: var(--accent);
+}
+.timeline h3 {
+  font-size: 16px;
+  margin: 7px 0 3px;
+}
+.timeline del,
+.timeline summary,
+.timeline p span {
+  color: var(--muted);
+  font-weight: 400;
+}
+.timeline details {
+  margin-top: 7px;
+  font-size: 13px;
+}
+.timeline summary {
+  cursor: pointer;
+}
+.timeline .panel {
+  margin-top: 6px;
+}
+.memory-panel .actions {
+  position: sticky;
+  bottom: -24px;
+  background: var(--surface);
+  padding: 14px 0;
+}
+
+.memory-link {
+  position: relative;
+  color: var(--accent);
+  font-size: 13px;
+  text-align: center;
+  padding-bottom: 10px;
+  border-bottom: 1px solid;
+}
+
+.memory-link::after {
+  content: '';
+  position: absolute;
+  right: 0;
+  bottom: -4px;
+  width: 7px;
+  height: 7px;
+  border: solid currentColor;
+  border-width: 1px 1px 0 0;
+  transform: rotate(45deg);
+}
+
+.memory-names {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  gap: 8px;
+  align-items: end;
+}
+
+@container (max-width: 480px) {
+  .memory-person {
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .memory-panel .memory-between {
+    flex-wrap: wrap;
+  }
+}
+
+@media (max-width: 780px) {
+  .remote-session .dialog-content:has(> .memory-panel) {
+    padding-bottom: 0;
+    scroll-padding-bottom: calc(60px + env(safe-area-inset-bottom));
+  }
+
+  .remote-session .memory-panel .actions {
+    bottom: 0;
+    padding-block: 10px max(10px, env(safe-area-inset-bottom));
+  }
+
+  .remote-session .memory-panel :is(.fact-actions button, .memory-latest button, .memory-names button) {
+    min-height: 40px;
+  }
+
+  .remote-session .memory-panel .icon {
+    width: 40px;
+  }
+}

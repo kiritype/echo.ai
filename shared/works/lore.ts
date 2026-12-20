@@ -1,0 +1,111 @@
+import type { Bot } from '../types.ts'
+
+type Lore = Bot['lore'][number]
+
+// The room may disable a character without changing the stored work.
+export function enabledLore(lore: Lore[], characters: Bot['characters']) {
+  const enabled = new Set(characters.filter((c) => c.enabled !== false).map((c) => c.id))
+  return lore.filter((item) => !item.characterId || enabled.has(item.characterId))
+}
+
+// Preserve the text and dependencies on deletion. Don't silently make the
+// former profile a standalone lore item or bind it to a namesake.
+export function releaseCharacterLore(lore: Lore[], characterId: string) {
+  return lore.map((item) => {
+    if (item.characterId !== characterId) return item
+    const { characterId: removed, ...rest } = item
+    return { ...rest, enabled: false }
+  })
+}
+
+// Link by ID, not title. Walk iteratively so a long imported dependency chain
+// can't overflow the stack during validation or preview.
+function dependencies(lore: Lore[]) {
+  const remaining = new Map<string, number>()
+  const children = new Map<string, Lore[]>()
+  for (const item of lore) {
+    remaining.set(item.id, item.dependsOn?.length ?? 0)
+    for (const id of item.dependsOn ?? []) {
+      const list = children.get(id) ?? []
+      list.push(item)
+      children.set(id, list)
+    }
+  }
+  return {
+    remaining,
+    release(id: string) {
+      const ready: Lore[] = []
+      for (const child of children.get(id) ?? []) {
+        const count = remaining.get(child.id)! - 1
+        remaining.set(child.id, count)
+        if (!count) ready.push(child)
+      }
+      return ready
+    },
+  }
+}
+
+export function loreDependencyIssue(lore: Lore[]) {
+  const { remaining, release } = dependencies(lore)
+  for (const item of lore) {
+    if (!item.dependsOn?.length) continue
+    if (item.dependsOn.some((id) => !remaining.has(id))) return '의존하는 로어북 항목을 찾을 수 없습니다.'
+    if (new Set(item.dependsOn).size !== item.dependsOn.length) return '중복된 로어북 의존성이 있습니다.'
+  }
+  const ready = lore.filter((item) => !item.dependsOn?.length)
+  for (const item of ready) for (const child of release(item.id)) ready.push(child)
+  if (ready.length !== lore.length) return '로어북 의존성이 순환합니다. 연결을 확인하세요.'
+}
+
+// A score of zero means no keyword matched. Only a successful insertion
+// consumes a group slot or satisfies prerequisites for another entry.
+export function selectLore(
+  lore: Lore[],
+  relevance: (item: Lore) => number,
+  insert: (item: Lore, score: number) => boolean = () => true,
+  skipped?: (item: Lore, reason: 'empty' | 'group' | 'dependency') => void,
+) {
+  const score = (item: Lore) => {
+    if (!item.enabled) return 0
+    if (item.always) return Infinity
+    if (!item.keywords.some((key) => key.trim())) return 0
+    const hit = relevance(item)
+    return item.inverse ? (hit ? 0 : 1) : hit
+  }
+  const ranked = lore
+    .map((item, order) => ({ item, order, score: score(item) }))
+    .filter(({ item, score }) => {
+      if (!(score > 0)) return false
+      if (item.content.trim()) return true
+      skipped?.(item, 'empty')
+      return false
+    })
+  const byId = new Map(ranked.map((r) => [r.item.id, r]))
+  const { remaining, release } = dependencies(ranked.map((r) => r.item))
+  const ready = ranked.filter((r) => !r.item.dependsOn?.length)
+  const groups = new Set<string>()
+  const active: string[] = []
+  // The highest priority currently eligible item comes off the end first.
+  const rank = (a: (typeof ranked)[number], b: (typeof ranked)[number]) =>
+    a.score - b.score || b.order - a.order
+  ready.sort(rank)
+  while (ready.length) {
+    const { item, score } = ready.pop()!
+    const group = item.group?.trim()
+    if (group && groups.has(group)) {
+      skipped?.(item, 'group')
+      continue
+    }
+    if (!insert(item, score)) continue
+    if (group) groups.add(group)
+    active.push(item.id)
+    const unlocked = release(item.id)
+    if (unlocked.length) {
+      for (const child of unlocked) ready.push(byId.get(child.id)!)
+      ready.sort(rank)
+    }
+  }
+  // A missing or rejected prerequisite never released these candidates.
+  if (skipped) for (const { item } of ranked) if (remaining.get(item.id)) skipped(item, 'dependency')
+  return active
+}

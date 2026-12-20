@@ -1,0 +1,270 @@
+/* Keep the transcript, dialogs and their layout in place during revalidation. */
+:root[data-curtain] #root > :not(.session-reconnect),
+:root[data-curtain] dialog {
+  visibility: hidden;
+}
+:root[data-curtain] dialog::backdrop {
+  background: transparent;
+  backdrop-filter: none;
+}
+.session-reconnect {
+  display: none;
+}
+:root[data-curtain='checking'] .session-reconnect {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  padding: 24px;
+  gap: 10px;
+  text-align: center;
+  background: var(--bg);
+  z-index: 100;
+}
+.session-reconnect > svg {
+  color: var(--accent);
+}
+.session-reconnect small {
+  max-width: 32ch;
+  line-height: 1.6;
+  word-break: keep-all;
+  color: var(--muted);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .session-reconnect > * {
+    animation: show-reconnect 140ms ease-out 250ms backwards;
+  }
+  @keyframes show-reconnect {
+    from {
+      opacity: 0;
+    }
+  }
+}
+.secure-gate {
+  display: flex;
+  height: 100dvh;
+  padding: clamp(12px, 3vh, 42px) 14px;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+.secure-box {
+  width: min(100%, 420px);
+  margin: auto;
+  padding: clamp(20px, 4vw, 34px);
+  border: 1px solid var(--line);
+  border-radius: 22px;
+  background: var(--surface);
+  box-shadow: 0 18px 60px var(--shadow);
+  gap: 22px;
+}
+.secure-box.setup {
+  width: min(100%, 560px);
+}
+.secure-box .brand {
+  display: flex;
+  align-items: center;
+  font-size: 22px;
+  gap: 6px;
+}
+.secure-box .brand img {
+  width: 25px;
+}
+.secure-box .secure-help {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: auto;
+  padding-block: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: normal;
+  color: var(--muted);
+  text-decoration: none;
+}
+.secure-box .secure-help:hover {
+  color: var(--accent);
+  text-decoration: underline;
+}
+.secure-intro {
+  display: grid;
+  gap: 7px;
+}
+.secure-intro > svg {
+  color: var(--accent);
+}
+.secure-intro h1 {
+  line-height: 1.3;
+  font-size: clamp(20px, 3.5vw, 24px);
+  letter-spacing: -0.04em;
+}
+.secure-fields {
+  padding: 0;
+  margin: 0;
+  border: 0;
+  min-inline-size: 0;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+.secure-options,
+.secure-checks {
+  display: grid;
+  gap: 9px;
+}
+.secure-choice {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 13px;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  cursor: pointer;
+  transition:
+    border-color 0.15s,
+    background 0.15s;
+}
+.secure-choice.selected {
+  background: color-mix(in srgb, var(--tint) 55%, var(--surface));
+  border-color: var(--accent);
+}
+.secure-choice:hover,
+.secure-choice:focus-within {
+  border-color: var(--accent);
+}
+.secure-choice input {
+  margin: 0;
+  order: 2;
+  inline-size: 16px;
+  block-size: 16px;
+}
+.secure-icon {
+  display: grid;
+  place-items: center;
+  background: var(--soft);
+  color: var(--muted);
+  width: 38px;
+  height: 38px;
+  border-radius: 12px;
+}
+.secure-choice.selected .secure-icon {
+  background: var(--tint);
+  color: var(--accent);
+}
+.secure-choice small,
+.secure-item small,
+.secure-history small,
+.secure-limits small {
+  display: block;
+  margin-top: 4px;
+  line-height: 1.45;
+}
+.secure-label {
+  margin-left: 7px;
+  color: var(--accent);
+  font-weight: 650;
+  font-size: 12px;
+}
+.secure-box .primary,
+.secure-fields .primary {
+  min-height: 44px;
+}
+.secure-checks {
+  line-height: 1.5;
+  padding: 2px;
+}
+.secure-fields .ai-line {
+  justify-content: space-between;
+}
+.secure-idle {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  white-space: nowrap;
+  font-size: 13px;
+  font-weight: 600;
+}
+.secure-idle select {
+  width: auto;
+  font-size: 13px;
+  padding: 7px 10px;
+}
+.ai-page.secure-panel {
+  max-width: 865px;
+  padding-bottom: 30px;
+  word-break: keep-all;
+}
+.secure-panel .secondary {
+  font-size: 13px;
+  min-height: 34px;
+  padding-inline: 10px;
+}
+.secure-item,
+.secure-history li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+}
+.secure-item svg {
+  color: var(--muted);
+}
+.secure-history {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 320px;
+  overflow: auto;
+}
+.secure-history li {
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  font-size: 13px;
+  padding-block: 10px;
+}
+.secure-limits {
+  margin-bottom: 12px;
+}
+.secure-limits summary {
+  width: fit-content;
+  cursor: pointer;
+  color: var(--accent);
+  font-size: 13px;
+  font-weight: 600;
+}
+.secure-limits .fields {
+  margin: 10px 0 6px;
+}
+@container (max-width:480px) {
+  .secure-history li {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 4px;
+  }
+  .secure-history li > small {
+    grid-column: 1 / -1;
+  }
+}
+@media (max-width: 520px) {
+  .secure-box {
+    padding: 18px;
+    gap: 17px;
+  }
+  .secure-choice {
+    padding: 12px;
+    gap: 9px;
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .secure-icon {
+    display: none;
+  }
+  .secure-fields .ai-check {
+    font-size: 12px;
+  }
+}
+@media (max-width: 375px) {
+  .workspace .top:has(.secure-lock) {
+    gap: 4px;
+    padding-inline: 7px;
+  }
+}

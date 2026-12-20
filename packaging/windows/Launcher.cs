@@ -17,21 +17,10 @@ internal static class Launcher
     private static readonly string Root = AppDomain.CurrentDomain.BaseDirectory;
     private static readonly string Runtime = Path.Combine(Root, "runtime");
 
-    internal static void Open(string address)
+    private static void Open(string address)
     {
         try { Process.Start(new ProcessStartInfo(address) { UseShellExecute = true }); }
         catch { MessageBox.Show("기본 브라우저 설정을 확인한 뒤 다시 열어 주세요.", "Echo AI"); }
-    }
-
-    internal static Button ActionButton(string label, int x, int width, EventHandler handler)
-    {
-        var button = new Button {
-            Text = label, Location = new Point(x, 126), Size = new Size(width, 38),
-            FlatStyle = FlatStyle.Flat, BackColor = Color.White, Cursor = Cursors.Hand
-        };
-        button.FlatAppearance.BorderColor = Color.FromArgb(219, 212, 206);
-        button.Click += handler;
-        return button;
     }
 
     // Serialize the session-lock notification with commands from the UI thread.
@@ -69,62 +58,54 @@ internal static class Launcher
 
     private static bool RequestStop(Process child)
     {
-        if (child.HasExited || Request(child, "status") == "idle") return true;
-        return MessageBox.Show(
-            "작업이 진행 중이거나 서버의 응답이 늦습니다.\n지금 종료하면 작성 중인 답변이나 기억 갱신이 중단될 수 있습니다. 종료할까요?",
-            "Echo AI", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2
-        ) == DialogResult.Yes;
+        if (child.HasExited) return true;
+        string state = Request(child, "status");
+        if (state == "idle" || child.HasExited) return true;
+        string warning;
+        if (state == "downloading")
+            warning = "업데이트를 받는 중입니다. 다운로드를 취소하고 종료할까요?";
+        else if (state == "busy")
+            warning = "진행 중인 작업이 있습니다. 지금 종료하면 답변 작성이나 기억 갱신이 중단될 수 있습니다. 종료할까요?";
+        else
+            warning = "지금 종료하면 진행 중인 작업이나 업데이트 다운로드가 중단될 수 있습니다. 종료할까요?";
+        return MessageBox.Show(warning, "Echo AI", MessageBoxButtons.YesNo,
+            MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) == DialogResult.Yes;
     }
 
-    private static void Show(Process child, EventWaitHandle again, string address, string home)
+    private static void RunTray(Process child, EventWaitHandle again, string address, bool firstSetup)
     {
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
-        var form = new Form {
-            Text = "Echo AI  ·  " + Application.ProductVersion,
-            ClientSize = new Size(428, 314), MaximizeBox = false,
-            StartPosition = FormStartPosition.CenterScreen, FormBorderStyle = FormBorderStyle.FixedSingle,
-            BackColor = Color.FromArgb(251, 249, 247), ForeColor = Color.FromArgb(49, 45, 44),
-            Font = new Font("Malgun Gothic", 9.5f), Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath)
-        };
-        form.Controls.Add(new Label {
-            AutoSize = true, Location = new Point(21, 14), Font = new Font("Segoe UI", 18, FontStyle.Bold),
-            Text = "echo.ai", ForeColor = Color.FromArgb(190, 61, 34)
-        });
-        form.Controls.Add(new Label { AutoSize = true, Location = new Point(23, 57), Text = address + "   ·   로컬 실행 중" });
-        form.Controls.Add(new Label { AutoSize = true, Location = new Point(23, 84), Text = "이 창을 닫으면 서버가 종료되고 임시 키가 사라집니다." });
-        var browser = ActionButton("브라우저 열기", 24, 134, delegate { OpenApp(child, address); });
-        browser.BackColor = Color.FromArgb(193, 65, 35);
-        browser.ForeColor = Color.White;
-        browser.FlatAppearance.BorderSize = 0;
-        form.Controls.Add(browser);
-        form.Controls.Add(ActionButton("사용 설명서", 167, 119, delegate { Open(address + "manual/"); }));
-        form.Controls.Add(ActionButton("종료", 295, 109, delegate { form.Close(); }));
-        var updates = new UpdatePanel(home, command => Request(child, command, 100));
-        form.Controls.Add(updates);
+        using (var icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath))
+        using (var context = new TrayContext(icon ?? SystemIcons.Application,
+            () => OpenApp(child, address), () => RequestStop(child)))
         using (var timer = new System.Windows.Forms.Timer { Interval = 500 }) {
+            var tray = context.Tray;
+            tray.Visible = true;
+            if (firstSetup)
+                tray.ShowBalloonTip(6000, "Echo AI를 시작했습니다",
+                    "알림 영역의 Echo AI 아이콘을 오른쪽 클릭하고 ‘브라우저 열기’를 선택하세요.", ToolTipIcon.Info);
+
+            // The browser handles manual checks and downloads. Only watch the startup check.
+            string initial = Request(child, "update-start", 100);
+            bool watching = initial == null || initial == "checking";
             timer.Tick += delegate {
+                if (context.Handling) return;
                 if (child.HasExited) {
                     timer.Stop();
+                    tray.Visible = false;
                     MessageBox.Show("로컬 서버가 중단되었습니다. Echo를 다시 실행해 주세요.", "Echo AI");
-                    form.Close();
+                    context.ExitThread();
                 } else if (again.WaitOne(0)) {
-                    form.WindowState = FormWindowState.Normal;
-                    form.Activate();
-                    OpenApp(child, address);
-                } else updates.Poll();
-            };
-            form.Shown += delegate {
-                timer.Start();
-                OpenApp(child, address);
-                updates.Start();
-            };
-            form.FormClosing += delegate(object sender, FormClosingEventArgs e) {
-                timer.Stop();
-                if (e.CloseReason == CloseReason.UserClosing && !child.HasExited &&
-                    (!updates.ConfirmClose() || !RequestStop(child))) {
-                    e.Cancel = true;
-                    timer.Start();
+                    context.OpenBrowser();
+                } else if (watching) {
+                    string reply = Request(child, "update-status", 100);
+                    if (reply == null || reply == "checking") return;
+                    watching = false;
+                    var fields = reply.Split('\t');
+                    if (fields.Length >= 2 && fields[0] == "available")
+                        tray.ShowBalloonTip(8000, "Echo AI " + fields[1],
+                            "브라우저의 ⋯ 앱 메뉴에서 새 버전을 받을 수 있습니다.", ToolTipIcon.Info);
                 }
             };
             SessionSwitchEventHandler onSwitch = delegate(object sender, SessionSwitchEventArgs e) {
@@ -134,8 +115,13 @@ internal static class Launcher
                 catch (InvalidOperationException) {}
             };
             SystemEvents.SessionSwitch += onSwitch;
-            try { Application.Run(form); }
-            finally { SystemEvents.SessionSwitch -= onSwitch; }
+            try {
+                timer.Start();
+                Application.Run(context);
+            } finally {
+                timer.Stop();
+                SystemEvents.SessionSwitch -= onSwitch;
+            }
         }
     }
 
@@ -184,7 +170,7 @@ internal static class Launcher
                         Console.WriteLine(reply);
                         if (reply == "stopping") break;
                     }
-                } else Show(child, again, address, Path.GetDirectoryName(data));
+                } else RunTray(child, again, address, !File.Exists(Path.Combine(data, "security.json")));
             } finally {
                 child.StandardInput.Close();
                 if (!child.WaitForExit(10000)) {
