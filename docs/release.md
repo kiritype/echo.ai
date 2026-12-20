@@ -1,5 +1,18 @@
 # Echo AI 릴리스 운영
 
+## 이슈에서 정식 배포까지
+
+이슈별로 작업 브랜치를 만들고 작은 단위로 커밋합니다. [기여 안내](../CONTRIBUTING.md#이슈-관리)에 따라 PR마다 이슈를 연결하세요. 모든 병합은 **Create a merge commit**으로 진행합니다.
+
+| 시점 | 자동으로 하는 일 | 다음 단계로 가기 전 확인 |
+| --- | --- | --- |
+| 작업 브랜치 → `dev` PR | 브랜치·제목·커밋 검사, Linux 테스트와 빌드, 매뉴얼 사전 검사, Windows 패키징과 실행 검사 | 최신 `dev` 반영, 개별 커밋과 이슈의 완료 조건 검토 |
+| `dev` → `staging` PR | 위 세 검사와 시험 병합 결과의 파일 비교 | 병합 후 `staging` 푸시로 만든 Windows ZIP과 커밋 SHA 확인 |
+| `staging` → `main` PR | 같은 검사와 파일 비교. 병합 후 Workers Builds가 [웹 매뉴얼](https://echoai.cftm.net/) 게시 | 후보에서 확인한 이슈만 닫기, 공개 매뉴얼과 `main` CI 확인 |
+| `main` 병합 커밋에 새 `vX.Y.Z` 태그 푸시 | 버전과 이력 확인, Linux·Windows 재검증, GitHub Release와 ZIP·체크섬 게시 | 공개 ZIP 다운로드와 검증, 이슈에 배포 버전과 링크 기록 |
+
+승격할 때는 앞선 병합 때문에 커밋 SHA가 달라도 괜찮습니다. **Echo policy**는 PR의 출발 브랜치와 GitHub가 만든 시험 병합 커밋의 파일을 비교합니다. 차이가 있다면 승격을 멈추고 어떤 변경이 빠졌는지 확인한 뒤 `dev` PR부터 반영하세요.
+
 ## GitHub 보호 규칙 확인과 최초 등록
 
 `kiritype/echo.ai`의 기본 브랜치는 `main`입니다. `main`, `staging`, `dev`에 보호 규칙이 적용되어 있습니다. 관리자는 GitHub CLI에 로그인한 뒤 `npm run github:setup -- --check`로 세 브랜치와 규칙을 확인하세요.
@@ -31,19 +44,23 @@ npm run package:windows
 npm run smoke:windows
 ```
 
-`release/`에 `Echo-AI-windows-x64.zip`과 같은 이름의 `.sha256` 파일이 생깁니다. 압축을 모두 풀고 `Echo.exe`를 열면 됩니다. 실행 환경과 사용 설명서가 들어 있으며, 모델과 사용자 DB는 포함되지 않습니다. 실행 파일에 코드 서명은 적용하지 않습니다.
+`release/`에 `Echo-AI-windows-x64.zip`과 같은 이름의 `.sha256` 파일이 생깁니다. 압축을 모두 풀고 `Echo.exe`를 열면 됩니다. 실행 환경, 사용 설명서, 기억 검색용 multilingual-e5-small INT8과 CPU용 ONNX Runtime이 들어 있습니다. 대화 생성 모델과 사용자 DB는 포함되지 않습니다. 실행 파일에 코드 서명은 적용하지 않습니다.
+
+`npm run package:windows`는 빌드 전에 [고정 버전과 SHA-256](../server/embeddings/embeddingModel.ts)을 확인하고 빠진 모델 파일을 공개 저장소에서 받습니다. 오프라인 빌드 시에는 먼저 `npm run embeddings:prepare -- "모델 파일 폴더"`로 세 파일을 준비하세요. 앱은 실행 중에 모델을 다운로드하지 않습니다. 스모크 테스트는 ZIP에 포함된 모델로 한국어 의역 검색을 검증합니다.
 
 스모크 테스트는 임시 경로에 압축을 풀고 PATH에서 Node.js를 제외합니다. 별도 DB로 실행 파일의 시작, 포트 충돌, 중복 실행, 일회용 링크와 세션, 이미지 처리, 모의 대화와 기억, 종료 및 재시작을 확인합니다. 개인 PC 모드로 전환한 뒤 재시작해서 키 복원과 삭제를 검사하고, 비밀번호 모드에서 Windows 잠금 알림을 모의로 보내 잠금과 해제를 확인합니다.
 
-배포 전에는 기본 브라우저 자동 열기, 실행 창의 **브라우저 열기**와 **사용 설명서**, 실제 Windows 잠금과 **종료**, 새 버전에서 기존 자료 읽기도 별도로 확인하세요. 암호화한 DB는 실행 중 메모리에서 사용하며 변경 사항을 AES-256-GCM으로 암호화한 스냅샷으로 교체합니다. 이전 버전으로 돌아가야 한다면 서버를 종료하고 해당 버전에서 백업해 둔 데이터 폴더 전체를 복원하세요.
+배포 전에 별도 Windows 환경에서 다음 동작을 직접 확인하세요.
+
+1. `Echo.exe`를 시작하면 실행 창이나 브라우저가 뜨지 않고 알림 영역에 **Echo AI** 아이콘이 하나만 나타납니다. 숨겨진 아이콘도 확인하세요.
+2. 트레이 아이콘 우클릭 메뉴에는 **브라우저 열기**와 **종료**만 있습니다. **브라우저 열기**, 아이콘 더블클릭, `Echo.exe` 재실행으로 각각 새 일회용 링크가 열리고 서버는 하나만 실행됩니다.
+3. 브라우저 오른쪽 위 **⋯ → 사용 설명서**로 동봉한 문서가 새 탭에 열립니다. **업데이트 확인**과 **프로그램 설정**도 같은 메뉴에서 확인하세요.
+4. Windows를 실제로 잠갔다가 다시 열어 자동 잠금 설정대로 동작하는지 확인하세요. 브라우저 탭을 닫으면 서버가 유지되고 트레이의 **종료**를 누르면 서버와 아이콘이 사라집니다.
+5. 이전 형식의 테스트 자료를 새 버전에서 읽고 재시작한 뒤에도 그대로 유지되는지 확인하세요.
+
+암호화한 DB는 실행 중 메모리에서 사용하며 변경 사항을 AES-256-GCM으로 암호화한 스냅샷으로 교체합니다. 이전 버전으로 돌아가야 한다면 서버를 종료하고 해당 버전에서 백업해 둔 데이터 폴더 전체를 복원하세요.
 
 ## 배포 후보와 정식 버전
-
-| 단계 | 확인할 대상 | 배포 범위 |
-| --- | --- | --- |
-| 개발 통합 | `dev` PR의 필수 검사와 변경 내용 | 개발자 |
-| 배포 후보(RC) | `staging` 푸시로 생성한 `echo-windows-x64` 아티팩트와 커밋 SHA | 후보를 검증하는 사람 |
-| 정식 버전 | 후보와 파일이 같은 `main` 병합 커밋의 `vX.Y.Z` 태그 | GitHub Releases와 Windows 업데이트 확인 |
 
 현재 배포 후보는 `staging`의 커밋 SHA로 구분합니다. 수정이 필요하면 작업 브랜치에서 시작해 다시 승격하고 새 후보를 검증하세요. 후보와 정식 패키지는 각각 빌드하므로 ZIP의 SHA-256은 달라질 수 있습니다. 각 빌드에 동봉한 체크섬을 사용하세요.
 
@@ -51,36 +68,35 @@ npm run smoke:windows
 
 ## GitHub Releases
 
-`Echo.exe`는 시작할 때 [GitHub 최신 릴리스 API](https://docs.github.com/en/rest/releases/releases#get-the-latest-release)에서 `kiritype/echo.ai`의 정식 릴리스 하나를 조회합니다. 현재 버전은 빌드 시 `package.json`에서 실행 창과 내장 서버에 함께 넣습니다. 숫자로 비교해 더 큰 `vX.Y.Z`만 다운로드 대상으로 표시하므로 같은 버전의 파일을 교체해도 업데이트로 표시되지 않습니다.
+`Echo.exe`는 **시작할 때 자동 확인**이 켜져 있으면 시작할 때 [GitHub 최신 릴리스 API](https://docs.github.com/en/rest/releases/releases#get-the-latest-release)에서 `kiritype/echo.ai`의 정식 릴리스 하나를 조회합니다. 현재 버전은 빌드 시 `package.json`에서 실행 파일과 내장 서버에 함께 넣습니다. 숫자로 비교해 더 큰 `vX.Y.Z`만 다운로드 대상으로 표시하므로 같은 버전의 파일을 교체해도 업데이트로 표시되지 않습니다.
 
 릴리스에는 `Echo-AI-windows-x64.zip`(최대 512 MiB)과 `Echo-AI-windows-x64.zip.sha256`이 각각 하나씩 필요합니다. 사용자가 **ZIP 받기**를 누르면 조회한 [파일 ID로 다운로드](https://docs.github.com/en/rest/releases/assets#get-a-release-asset)합니다. ZIP의 크기와 SHA-256을 검사하며 GitHub에서 제공하는 ZIP의 `digest`가 있다면 이 값도 일치해야 합니다. 해시 검사는 코드 서명을 대신하지 않습니다. 실행 중인 파일을 덮어쓰거나 새 버전을 자동 실행하지 않습니다.
 
-`npm test`는 모의 GitHub 응답으로 버전 판정, 다운로드, 취소, 오류와 검증을 검사합니다. `npm run smoke:windows`의 `--probe` 모드에서는 자동 조회가 꺼집니다. 배포 후 이전 버전의 실제 실행 창에서 **업데이트 확인 → ZIP 받기 → 폴더 열기**로 새 버전을 확인하세요.
-
-![실행 창의 ZIP 받기 버튼. 새 버전 0.1.1과 용량은 테스트용 예시입니다.](windows-update-example.png)
+`npm test`는 모의 GitHub 응답으로 버전 판정, 다운로드, 취소, 오류와 검증을 검사합니다. `npm run smoke:windows`의 `--probe` 모드에서는 자동 조회가 꺼집니다. 배포 후 이전 버전에서 [브라우저 오른쪽 위 앱 메뉴](../manual/images/app-menu.jpg)를 열고 **업데이트 확인 → ZIP 받기 → 폴더 열기**로 새 버전을 확인하세요. 같은 버전을 쓰고 있었다면 GitHub Releases에서 ZIP을 직접 받으세요.
 
 배포 전에는 [이슈 관리 절차](../CONTRIBUTING.md#이슈-관리)에 따라 릴리스 대상 이슈를 같은 버전의 마일스톤에 묶습니다. 기존 자료를 읽지 못하거나 대화를 잃는 문제, 개인 자료 유출, 앱 시작 실패가 남아 있으면 공개를 보류하세요. 배포 후보에서 예시 작품과 기존 형식의 테스트 DB로 재현 순서를 확인하고, 방 전용 인물과 표정이 재시작 후 유지되며 작품 ZIP에는 포함되지 않는지도 점검합니다.
 
-1. `dev`에서 만든 작업 브랜치에서 `npm version 0.1.0 --no-git-tag-version`처럼 배포할 버전으로 `package.json`과 `package-lock.json`을 맞춥니다. 이미 버전이 맞으면 건너뜁니다. 변경은 PR로 통합합니다.
-2. `dev → staging` PR 병합 후 Actions 실행의 `echo-windows-x64` 아티팩트로 배포 후보를 점검합니다. 브랜치 푸시와 수동 실행에서 생성하는 아티팩트는 14일간 보관합니다.
-3. `staging → main` PR을 병합한 후 `main`의 CI 결과와 병합 SHA를 확인합니다. 검증한 후보와 커밋의 파일이 일치하고 같은 태그가 없을 때만 다음 단계로 진행합니다. 아래의 `v0.1.0`은 예시이므로 매번 새 버전으로 바꾸세요.
+1. `dev`에서 만든 작업 브랜치에서 `npm version 0.1.1 --no-git-tag-version`처럼 배포할 버전으로 `package.json`과 `package-lock.json`을 맞춥니다. 이미 버전이 맞으면 건너뜁니다. 변경은 PR로 통합합니다.
+2. `dev → staging` PR 병합 후 [Echo CI](https://github.com/kiritype/echo.ai/actions/workflows/ci.yml)의 `staging` 푸시 실행에서 `echo-windows-x64` 아티팩트를 받습니다. 안에 든 ZIP과 체크섬을 확인하고 위의 Windows 검사를 진행하세요. 아티팩트는 14일간 보관합니다. 검증한 SHA와 실행 링크는 `staging → main` PR에 남기세요. 검증 중 `staging`이 바뀌면 새 후보로 다시 확인합니다.
+3. `staging → main` PR을 병합한 후 `main`의 CI 결과와 병합 SHA를 확인합니다. 아래의 `v0.1.1`은 예시이므로 매번 새 버전으로 바꾸세요.
 
 ```sh
 git fetch origin main staging --tags
+git log -1 --oneline origin/staging
 git log -1 --oneline origin/main
 git diff --exit-code origin/staging origin/main
-git ls-remote --tags origin refs/tags/v0.1.0
+git ls-remote --tags origin refs/tags/v0.1.1
 ```
 
-출력된 커밋이 검증한 병합 커밋과 같고, 파일 차이와 기존 태그가 모두 없으면 해당 태그 하나만 푸시합니다.
+출력된 `staging` 커밋이 검증한 후보와 같고 `main` 커밋이 확인한 병합 결과와 일치해야 합니다. 파일 차이와 기존 태그가 모두 없으면 해당 태그 하나만 푸시합니다.
 
 ```sh
-git tag -a v0.1.0 origin/main -m "Echo AI v0.1.0"
-git push origin refs/tags/v0.1.0
+git tag -a v0.1.1 origin/main -m "Echo AI v0.1.1"
+git push origin refs/tags/v0.1.1
 ```
 
 버전 태그를 새로 푸시하면 [Echo CI](../.github/workflows/ci.yml)가 태그 형식, npm 버전, `main` 포함 여부를 검사합니다. Linux에서 테스트·앱 빌드·Worker 배포 사전 검사를 실행하고 Windows에서 테스트·패키징·실행 검사를 진행합니다. 두 작업이 모두 통과하면 테스트한 ZIP과 SHA-256을 받아 해시와 태그 커밋을 다시 확인하고 [GitHub Release](https://cli.github.com/manual/gh_release_create)를 생성합니다.
 
 공개 작업만 `contents: write` 권한을 사용합니다. PR이나 일반 브랜치 푸시, 수동 실행에서는 릴리스를 게시하지 않습니다. 일시적인 실패는 원인을 확인하고 같은 태그의 실행을 재시도하세요. 이미 공개한 태그를 이동하거나 파일을 교체하지 마세요. 코드나 배포 파일을 고칠 때는 새 버전으로 배포합니다. 예를 들어 `0.1.0`의 호환되는 오류 수정은 `0.1.1`, 기능 추가는 `0.2.0`으로 구분합니다.
 
-`main`에 푸시하면 [Workers Builds](../manual/README.md#cloudflare-workers-builds-연결)가 [웹 매뉴얼](https://echoai.cftm.net/)을 빌드해 게시합니다. Windows 배포 태그는 필요하지 않습니다. 운영자는 필요할 때 [직접 게시](../manual/README.md#cloudflare에-직접-게시하기)할 수도 있습니다.
+`main`에 푸시하면 [Workers Builds](../manual/README.md#cloudflare-workers-builds-연결)가 [웹 매뉴얼](https://echoai.cftm.net/)을 빌드해 게시합니다. Windows 배포 태그는 필요하지 않습니다. GitHub Actions는 Wrangler의 사전 검사만 실행하므로 게시 결과는 Cloudflare에서 별도로 확인하세요. 시작하기와 채팅하기에서 검색·링크·캡처 확대가 되는지 점검합니다. 운영자는 필요할 때 [직접 게시](../manual/README.md#cloudflare에-직접-게시하기)할 수도 있습니다.
