@@ -123,6 +123,7 @@ export async function generateForRoom(
     const commit = () => {
       save(text, receipt)
       answerId = db.saveReceipt(roomId, receipt)
+      return answerId
     }
     if (memory) db.transaction(commit)
     else work.commitAnswer(commit)

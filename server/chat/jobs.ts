@@ -44,7 +44,7 @@ class LocalQueue {
 export type Work = {
   signal: AbortSignal
   delta: (part: string) => void
-  commitAnswer: (save: () => void) => void
+  commitAnswer: (save: () => string | undefined | void) => void
   run: <T>(stage: 'answer' | 'memory', config: ModelConfig, fn: () => Promise<T>) => Promise<T>
 }
 type StreamEvent =
@@ -85,7 +85,7 @@ export class JobManager {
     }
   }
   private record(job: Job) {
-    const { prompt: _prompt, text: _text, ...metadata } = job
+    const { prompt: _prompt, text: _text, imageId: _image, replyId: _reply, ...metadata } = job
     this.store.write(() =>
       this.store.db
         .prepare(
@@ -97,7 +97,20 @@ export class JobManager {
   get busy() {
     return this.active.size !== 0
   }
+  private media = new AbortController()
+  get mediaSignal() {
+    return this.media.signal
+  }
+  streamingReply(id: string) {
+    // job.id can be supplied by the client. Only accept our own fresh ID.
+    for (const { job, controller } of this.active.values()) {
+      if (job.imageId === id && !controller.signal.aborted) return { job, signal: controller.signal }
+    }
+  }
   disconnect() {
+    this.media.abort()
+    this.media = new AbortController()
+    for (const { job } of this.active.values()) if (job.imageId) job.imageId = randomUUID()
     for (const res of this.clients) res.end()
     this.clients.clear()
   }
@@ -171,6 +184,7 @@ export class JobManager {
       kind,
       prompt,
       text: '',
+      ...(kind !== 'summary' && room.prefs.externalImages !== false ? { imageId: randomUUID() } : {}),
       baseCount: room.count,
       stage: kind === 'summary' ? 'memory' : 'answer',
       queued: false,
@@ -208,10 +222,12 @@ export class JobManager {
     const work: Work = {
       signal,
       commitAnswer: (save) => {
-        this.store.transaction(() => {
-          save()
+        const replyId = this.store.transaction(() => {
+          const id = save()
           this.record({ ...job, saved: true })
+          return id
         })
+        if (replyId) job.replyId = replyId
         job.saved = true
       },
       delta: (delta) => {
@@ -283,6 +299,7 @@ export class JobManager {
         }
       } finally {
         this.active.delete(room.id)
+        if (!job.saved) controller.abort()
         job.ended = Date.now()
         job.queued = false
         delete job.text

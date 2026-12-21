@@ -15,6 +15,9 @@ export type Job = {
   requested?: ('answer' | 'memory')[]
   prompt?: string
   text?: string
+  // Server-issued, transient relay ID, followed by the actual saved answer ID.
+  imageId?: string
+  replyId?: string
   issue?: string
 }
 export type JobEvent =
