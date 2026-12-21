@@ -60,10 +60,10 @@ GitHub Actions는 PR과 주요 브랜치에서 `npm run manual:check`로 검증�
 | [대화](pages/library.md) | `menu-library` · `chat-navigation` · `home` · `menu-mobile` · `mobile-sessions` · `library-search` · `rooms` · `favorites` · `details` · `menu-scenes` · `mobile-start` · `menu-jobs` |
 | [보관함](pages/characters.md) | `mobile-vault` · `actor-new` · `actor-markdown` · `actor-activation` · `image-library` · `image-details` · `image-insert` · `image-template` · `cast-room` · `menu-profile` · `menu-user-notes` |
 | [채팅하기](pages/chat.md) | `conversation` · `composer` · `mobile-chat` · `chat-tools` · `chat-edit` · `chat-retry` · `turn-find` · `turn-results` · `turn-menu` · `chat-branch` · `token-receipt` · `recall-receipt` · `rename-session` |
-| [채팅방 설정](pages/session.md) | `mobile-settings` · `cast-room` · `output` · `output-options` · `persona` · `chunk-memory` · `pinned-turns` · `recall` · `prompt-override` · `notes` · `room` · `session-export` · `export-ready` |
+| [채팅방 설정](pages/session.md) | `mobile-settings` · `cast-room` · `output` · `output-options` · `persona` · `chunk-memory` · `pinned-turns` · `recall` · `prompt-override` · `notes` · `room` · `speaker-format` · `speaker-bubbles` · `session-export` · `export-ready` |
 | [기억과 관계](pages/memory.md) | `context` · `extraction` · `memory` · `facts` · `fact-new` · `relations` · `timeline` · `memory-history` |
 | [작품 편집](pages/studio.md) | `studio` · `studio-new` · `mobile-editor` · `menu-basic` · `menu-cast` · `cast-groups` · `gallery` · `menu-opening` · `menu-prompt` · `menu-lore` · `lore-test` · `menu-assets` · `menu-jsx` · `menu-versions` · `work-export` · `work-import` |
-| [전체 설정](pages/settings.md) | `menu-models` · `model-limits` · `model-cost` · `menu-connect` · `menu-defaults` · `program` · `menu-security-settings` · `security-lock` · `security-remote` · `mobile-login` · `labs` |
+| [전체 설정](pages/settings.md) | `menu-models` · `model-limits` · `model-cost` · `menu-connect` · `menu-defaults` · `program` · `menu-security-settings` · `security-lock` · `security-remote` · `mobile-login` · `labs` · `settings-transfer` |
 | [문제 해결](pages/troubleshooting.md) | `menu-connect` · `menu-jobs` · `program` · `studio-card` |
 
 **그림으로 따라하기**의 순서는 각 장의 그림 배치 순서를 따릅니다. 첫 화면에서 시작해 이전·다음 버튼과 좌우 방향키로 끝까지 이동하고, 각 단계의 설명만 읽어도 어느 버튼을 눌러야 하는지 확인하세요. 그림을 다시 누르면 원본 크기로 볼 수 있습니다. 사진을 공유하는 장에서는 그 장의 작업에 맞게 설명을 따로 적으세요.
@@ -77,6 +77,8 @@ GitHub Actions는 PR과 주요 브랜치에서 `npm run manual:check`로 검증�
 보안 및 프로그램 화면은 임시 데이터 폴더와 예시 계정 정보로 촬영하세요. `security-start`는 첫 실행 화면, `menu-security-settings`는 비밀번호 보호를 선택한 뒤 보안 및 개인정보 화면입니다. 입력한 비밀번호나 실행 링크가 사진에 노출되지 않도록 확인하세요.
 
 캐릭터·이미지 화면은 별도 촬영용 데이터에서 **별빛 서고의 밤**을 사용합니다. 예제 인물 이슬의 `이슬/1` 폴더에 `94.png`와 `95.png`를 준비하고 [마크다운 예시](pages/characters.md)를 사용하세요. `cast-room`은 95번 그림이 대사 위에 나온 대화에서 **등장인물**을 고정하고 이슬과 백연을 켜고 카엘을 끈 화면입니다. 기본 촬영 모드와 다른 예제입니다.
+
+`speaker-format`과 `speaker-bubbles`는 **자정의 주파수**의 가상 채팅방을 390 × 844에서 촬영합니다. 이루나의 대사 인식용 별칭에 `루나`를 넣고 방의 페르소나 사진과 이름을 지정합니다. 한 답변의 두 줄을 각각 `**루나 |**`와 `**제로 |**`로 시작하고 일반 설정에서 `**NPC |**`를 선택합니다.
 
 1. `npm run manual:demo`로 촬영용 앱을 시작하세요. `menu-cast`, `cast-groups`는 `npm run manual:demo -- --cast`로 시작하면 방송국 그룹과 제로를 끈 상태가 준비됩니다. [demo.ts](demo.ts)는 실행할 때마다 `tmp/` 아래에 별도 DB를 만들고 예시 작품과 대화, 두 시점의 기억과 관계를 넣습니다. 실제 데이터 폴더를 사용하지 않습니다.
 2. 라이트 모드에서 1280 × 800 이상으로 창을 열고 **자정의 주파수**를 엽니다. 대화 도구는 **최근 세션**에서 방을 열고, 작품 편집은 **대화 목록 → 작품 카드 아래 편집**에서 확인하세요. 예시 모델 목록과 컨텍스트 미리보기는 사용할 수 있습니다. 모델 호출과 저장은 차단되며 대화, 모델 이름과 답변은 설명용입니다.
