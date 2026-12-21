@@ -8,6 +8,7 @@ import { conditionalLoreSchema, roomVariablesSchema } from '../../shared/works/c
 import { widgetTupleSchema } from '../../shared/widgets/widgetTuple.ts'
 import { relationPair, sameEndpoint } from '../../shared/characters/characterNames.ts'
 import { defaultPrompts } from '../../shared/types.ts'
+import { isSpeakerFormat, speakerFormatHint } from '../../shared/chat/speakers.ts'
 import { maxRecallTurns } from '../../shared/defaults.ts'
 import { labIds, roomLabIds } from '../../labs/registry.ts'
 import type { Bot, MemorySnapshot, ModelConfig, Prefs, Settings } from '../../shared/types.ts'
@@ -18,6 +19,8 @@ export { vaultCommandSchema } from '../../shared/vault.ts'
 
 export const idSchema = z.string().regex(/^[\w-]{1,100}$/, '유효하지 않은 ID입니다.')
 const text = z.string().max(100000)
+const speakerFormat = z.string().refine(isSpeakerFormat, speakerFormatHint).optional()
+export const speakerAliases = z.array(titleSchema.regex(/^[^\r\n]+$/)).max(50).optional()
 const uniqueIds = (items: { id: string }[]) => new Set(items.map((i) => i.id)).size === items.length
 const uniqueNames = (items: { name: string }[]) => new Set(items.map((i) => i.name)).size === items.length
 const duplicateId = '중복된 항목 ID가 있습니다.'
@@ -52,6 +55,7 @@ const importedBotSchema = z
     title: titleSchema,
     description: text,
     prompt: text,
+    speakerFormat,
     roomDefaults: roomDefaults.optional(),
     loreIncludeOpening: z.boolean().optional(),
     preferLongerNames: z.boolean().optional(),
@@ -85,6 +89,7 @@ const importedBotSchema = z
           always: z.boolean().optional(),
           includeName: z.boolean().optional(),
           keywords: z.array(titleSchema).optional(),
+          speakerAliases,
           scanTurns: z.int().min(1).max(20).optional(),
           includeOpening: z.boolean().optional(),
         }),
@@ -388,6 +393,7 @@ export const prefsSchema = z.object({
   paragraphSpacing: z.number().min(0.4).max(2).multipleOf(0.2).optional(),
   textColors: z.object({ text: readingColor, dialogue: readingColor, thought: readingColor }).optional(),
   dialogue: z.boolean(),
+  speakerFormat,
   externalImages: z.boolean().optional(),
 }) satisfies z.ZodType<Prefs>
 

@@ -1,5 +1,6 @@
 import { actorProfile, type ActorCard, type Expression } from '../../../shared/characters/actors.ts'
 import { newActivation } from '../../../shared/types.ts'
+import { invalidAliases, speakerAliasesHint } from '../../../shared/chat/speakers.ts'
 import { galleryKey, resolveAssets, type Gallery } from '../../../shared/works/gallery.ts'
 
 export type Edit = (patch: Partial<ActorCard>) => void
@@ -61,5 +62,5 @@ export function validateDraft(card: ActorCard | undefined, links: Links | undefi
           : missing >= 0
             ? `${missing + 1}번째 이미지에 표정이나 의상을 입력하세요.`
             : ''
-  return { keywords, issue }
+  return { keywords, issue: issue || (invalidAliases(card?.speakerAliases) ? speakerAliasesHint : '') }
 }

@@ -1,5 +1,12 @@
 import type { Bot } from '../../shared/types.ts'
 import { defaultLoreBudget } from '../../shared/defaults.ts'
+import {
+  cleanAliases,
+  invalidAliases,
+  isSpeakerFormat,
+  speakerAliasesHint,
+  speakerFormatHint,
+} from '../../shared/chat/speakers.ts'
 import { scopedWorkAssets } from '../../shared/works/workAssets.ts'
 import { loreDependencyIssue } from '../../shared/works/lore.ts'
 import { widgetTupleSchema } from '../../shared/widgets/widgetTuple.ts'
@@ -24,6 +31,7 @@ export function validateDraft(draft: Bot, activeImages: Bot['images']) {
     return { section, message, id, sceneId }
   }
   if (!draft.title.trim()) return invalid('기본 정보', '제목을 입력하세요.')
+  if (!isSpeakerFormat(draft.speakerFormat ?? '')) return invalid('기본 정보', speakerFormatHint)
   if (clean(draft.tags).some((t) => t.length > 100))
     return invalid('기본 정보', '태그는 각각 100자 이내로 입력하세요.')
   for (const opening of openings) {
@@ -36,6 +44,7 @@ export function validateDraft(draft: Bot, activeImages: Bot['images']) {
     if (!c.name.trim()) return invalid('등장인물', '등장인물의 이름을 입력하세요.', c.id)
     if (castIds.has(c.id)) return invalid('등장인물', '등장인물 ID가 중복됩니다.', c.id)
     castIds.add(c.id)
+    if (invalidAliases(c.speakerAliases)) return invalid('등장인물', speakerAliasesHint, c.id)
     if (c.keywords?.some((k) => k.trim().length > 100))
       return invalid('등장인물', '키워드는 각각 100자 이내로 입력하세요.', c.id)
   }
@@ -102,6 +111,7 @@ export function prepareDraft(bot: Bot, draft: Bot) {
     description: draft.description,
     cover: draft.cover,
     prompt: draft.prompt,
+    speakerFormat: draft.speakerFormat || undefined,
     imagePack: bot.imagePack,
     autoImageKeys: draft.autoImageKeys,
     assets: draft.assets,
@@ -123,6 +133,7 @@ export function prepareDraft(bot: Bot, draft: Bot) {
     characters: characters.map((c) => ({
       ...c,
       name: c.name.trim(),
+      speakerAliases: cleanAliases(c.speakerAliases),
       keywords: c.keywords && clean(c.keywords),
     })),
     lore: lore.map(cleanLore),

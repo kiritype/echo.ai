@@ -2,6 +2,7 @@ import { Plus, Trash2 } from 'lucide-react'
 import type { Bot } from '../../../shared/types.ts'
 import type { DraftProps } from '../editorDraft.ts'
 import type { EditorFields } from '../EditorFields.tsx'
+import { SpeakerFormat } from '../../shared/ui/SpeakerFields.tsx'
 
 export function BasicsSection({ draft, edit, portrait }: DraftProps & Pick<EditorFields, 'portrait'>) {
   return (
@@ -37,6 +38,7 @@ export function BasicsSection({ draft, edit, portrait }: DraftProps & Pick<Edito
           />
           <span className="hint">쉼표로 구분해 주세요.</span>
         </label>
+        <SpeakerFormat value={draft.speakerFormat} change={(speakerFormat) => edit({ speakerFormat })} />
       </div>
     </div>
   )

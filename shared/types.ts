@@ -30,6 +30,7 @@ export type Character = {
   // Missing on legacy characters whose name was always an implicit trigger.
   includeName?: boolean
   keywords?: string[]
+  speakerAliases?: string[]
   scanTurns?: number
   includeOpening?: boolean
 }
@@ -68,6 +69,7 @@ export type Bot = {
   title: string
   description: string
   prompt: string
+  speakerFormat?: string
   roomDefaults?: { loreBudget: number; summaryGuide: string }
   loreIncludeOpening?: boolean
   preferLongerNames?: boolean
@@ -314,6 +316,8 @@ export type Prefs = {
   textColors?: { text?: string; dialogue?: string; thought?: string }
   // Preserve the appearance of rooms saved with highlighting disabled.
   dialogue: boolean
+  // Omitted follows the work. An empty string explicitly disables speech bubbles.
+  speakerFormat?: string
   externalImages?: boolean
 }
 export type TurnRecallMode = 'pin' | 'exclude'
