@@ -32,6 +32,7 @@ import { LabsPanel } from './labs/LabsPanel.tsx'
 import { ProgramSettings } from '../app/Program.tsx'
 import { useSecurity } from './security/Security.tsx'
 import { SettingsNavigation, tabs, type SettingsTab } from './SettingsNavigation.tsx'
+import { SettingsTransfer } from './SettingsTransfer.tsx'
 
 type Notice = { error?: string; message?: string }
 
@@ -411,6 +412,13 @@ export function SettingsPanel({
               </div>
               {tab === 'models' ? (
                 <CostDisplayProvider value={draft.costDisplay}>
+                  <SettingsTransfer
+                    scope="global"
+                    settings={draft}
+                    catalogs={registry.catalogs}
+                    edit={edit}
+                    disabled={saving || loadingPrices}
+                  />
                   <ModelAssignments
                     {...{ saved, draft, edit, registry }}
                     connect={(id) => {

@@ -1,24 +1,17 @@
 import { activeModel, runsLocally } from '../../../shared/models/modelRoutes.ts'
+import { completedTurns } from '../../../shared/types.ts'
 import {
-  completedTurns,
   defaultChunkTurns,
-  defaultHistoryTurns,
   defaultRecall,
+  defaultSearchMode,
   defaultSensitivity,
-} from '../../../shared/types.ts'
+  maxOnceTurns,
+  maxRecallTurns,
+  recallPresets,
+} from '../../../shared/defaults.ts'
 import { Slider } from './SessionControls.tsx'
 import type { RoomSettingsEditor } from './sessionTypes.ts'
 
-const presets = [
-  { historyTurns: 5, chunkTurns: 10, sensitivity: 25, limit: 3 },
-  {
-    historyTurns: defaultHistoryTurns,
-    chunkTurns: defaultChunkTurns,
-    sensitivity: defaultSensitivity,
-    limit: defaultRecall.limit,
-  },
-  { historyTurns: 20, chunkTurns: 40, sensitivity: 75, limit: 10 },
-]
 const searchModes = [
   ['off', '사용 안 함'],
   ['keyword', '키워드'],
@@ -40,15 +33,18 @@ export function RecallSettings({ room, prefs, settings, edit }: Omit<RoomSetting
   const previous = turns - prefs.historyTurns
   const older = previous - chunkTurns
   const paused = prefs.historyTurns === 0
-  const searchMode = paused || !recall.enabled ? 'off' : (prefs.searchMode ?? 'hybrid')
+  const searchMode = paused || !recall.enabled ? 'off' : (prefs.searchMode ?? defaultSearchMode)
+  // Turning automatic search off must not overwrite its stored limit.
+  const maxResults = recall.enabled ? maxRecallTurns : maxOnceTurns
+  const results = Math.min(recall.limit, maxResults)
   const model = activeModel(settings, 'chat')
   return (
     <>
       <div className="sp-options" role="group" aria-label="기억 범위와 검색 감도">
-        {presets.map(({ historyTurns, chunkTurns: chunks, sensitivity: level, limit }, i) => (
+        {recallPresets.map(({ label, historyTurns, chunkTurns: chunks, sensitivity: level, limit }) => (
           <button
             type="button"
-            key={i}
+            key={label}
             aria-pressed={
               prefs.historyTurns === historyTurns &&
               chunkTurns === chunks &&
@@ -59,7 +55,7 @@ export function RecallSettings({ room, prefs, settings, edit }: Omit<RoomSetting
               edit({ historyTurns, chunkTurns: chunks, sensitivity: level, recall: { ...recall, limit } })
             }
           >
-            {['간결하게', '기본', '넉넉하게'][i]}
+            {label}
           </button>
         ))}
       </div>
@@ -120,10 +116,10 @@ export function RecallSettings({ room, prefs, settings, edit }: Omit<RoomSetting
         {!paused && (
           <Slider
             label={recall.enabled ? '검색 결과' : '직접 선택'}
-            value={recall.limit}
+            value={results}
             min={1}
-            max={10}
-            display={`최대 ${recall.limit}턴`}
+            max={maxResults}
+            display={`최대 ${results}턴`}
             detail={
               !recall.enabled ? '이번 응답만' : older > 0 ? rangeLabel(older, older) + ' 중' : '해당 턴 없음'
             }

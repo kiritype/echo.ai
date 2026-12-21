@@ -3,7 +3,7 @@ import { z } from 'zod'
 import { actorProfile, retireExpression, type ActorLibrary } from '../../shared/characters/actors.ts'
 import { combinedBot } from '../../shared/characters/cast.ts'
 import { characterNameKey, type Bot, type Prefs } from '../../shared/types.ts'
-import { asset, bindings, botSchema, portrait, titleSchema, uuidSchema } from '../storage/schema.ts'
+import { asset, bindings, botSchema, portrait, speakerAliases, titleSchema, uuidSchema } from '../storage/schema.ts'
 import { checkAssetConflicts, resolveAssets } from '../../shared/works/gallery.ts'
 
 const distinct = (rows: { id: string }[]) => new Set(rows.map((row) => row.id)).size === rows.length
@@ -33,6 +33,7 @@ const card = z.object({
   examples: detail,
   includeName: z.boolean().optional(),
   keywords: z.array(titleSchema).max(50),
+  speakerAliases,
   always: z.boolean(),
   scanTurns: z.int().min(1).max(20),
   includeOpening: z.boolean(),

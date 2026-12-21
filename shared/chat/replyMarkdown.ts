@@ -1,19 +1,22 @@
 import { Marked, type Token } from 'marked'
 import { matchWidget, widgetSources } from '../widgets/widgetCall.ts'
 import { isImageKey } from '../works/imageKeys.ts'
+import { angleLabel, speakerMatcher } from './speakerLine.ts'
 
 export function richBlocks(
   content: string,
   components: { name: string }[],
   onImage?: (href: string) => string,
+  speakerFormat?: string,
 ) {
   // Markdown must not introduce paragraphs or image slots inside an HTML document.
-  const output: { html?: string; jsx?: string }[] = []
+  const output: { html?: string; jsx?: string; speaker?: string }[] = []
   if (/^\s*(?:<!doctype\s+html\b[^>]*>\s*)?<html\b/i.test(content) && /<\/html>\s*$/i.test(content)) {
     output.push({ html: content })
     return output
   }
   const names = new Set(components.map((c) => c.name))
+  const speech = speakerMatcher(speakerFormat)
   // Recognize a registered invocation before Markdown consumes it and the
   // following lines as a raw HTML block. Let the lexer handle code fences.
   const markdown = new Marked({
@@ -28,6 +31,16 @@ export function richBlocks(
       },
     },
     extensions: [
+      {
+        name: 'angleLabel',
+        level: 'inline',
+        start: (src) => src.indexOf('<<'),
+        tokenizer(src) {
+          if (this.lexer.state.inRawBlock) return
+          const raw = angleLabel.exec(src)?.[0]
+          if (raw) return { type: 'text', raw, text: raw }
+        },
+      },
       {
         name: 'packImage',
         level: 'inline',
@@ -96,25 +109,48 @@ export function richBlocks(
       flush()
       if (lang === 'html') output.push({ html: token.text })
       else for (const jsx of widgetSources(token.text, names)) output.push({ jsx })
-    } else if (token.type === 'paragraph' && token.tokens && names.size) {
+    } else if (token.type === 'paragraph' && token.tokens && (names.size || speech)) {
       // A line following prose without a blank separator stays in that
       // paragraph. Only split on actual line breaks, never inside code spans.
       const inline: Token[] = token.tokens
       let start = 0
-      for (let i = 0; i < inline.length; i++) {
-        const item = inline[i]
-        if (
-          (item.type !== 'html' && item.type !== 'text') ||
-          (i && inline[i - 1].type !== 'br') ||
-          (inline[i + 1] && inline[i + 1].type !== 'br')
-        )
+      let line = 0
+      let htmlDepth = 0
+      for (let i = 0; i <= inline.length; i++) {
+        if (i < inline.length && inline[i].type !== 'br') {
+          // Inline HTML can wrap multiple lines in the same paragraph.
+          // Keep its opening tag, contents and closing tag in a single block.
+          if (speech && inline[i].type === 'html') {
+            const tag = inline[i].raw
+            if (tag.startsWith('</')) htmlDepth = Math.max(0, htmlDepth - 1)
+            else if (
+              /^<[a-z]/i.test(tag) &&
+              !tag.endsWith('/>') &&
+              !/^<(?:area|base|br|col|embed|hr|img|input|link|meta|param|source|track|wbr)\b/i.test(tag)
+            )
+              htmlDepth++
+          }
           continue
-        const match = matchWidget(item.raw)
-        if (!match || match.raw !== item.raw || !names.has(match.name)) continue
-        if (i > start + 1) pending.push({ ...token, tokens: inline.slice(start, i - 1) })
+        }
+        const from = line
+        line = i + 1
+        const item = inline[from]
+        const match =
+          names.size && i === from + 1 && (item.type === 'html' || item.type === 'text')
+            ? matchWidget(item.raw)
+            : undefined
+        const jsx = match && match.raw === item.raw && names.has(match.name) ? match.jsx : undefined
+        const bubble = !jsx && !htmlDepth && speech?.(inline.slice(from, i))
+        if (!jsx && !bubble) continue
+        if (from > start + 1) pending.push({ ...token, tokens: inline.slice(start, from - 1) })
         flush()
-        output.push({ jsx: match.jsx })
-        start = i + 2
+        if (bubble) {
+          output.push({
+            speaker: bubble.speaker,
+            html: markdown.parser([{ ...token, tokens: bubble.body }]),
+          })
+        } else output.push({ jsx })
+        start = line
       }
       if (start < inline.length) pending.push({ ...token, tokens: inline.slice(start) })
     } else {

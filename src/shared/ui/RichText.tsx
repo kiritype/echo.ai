@@ -1,5 +1,8 @@
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { StreamImageContext, type ReplyImage, type StreamImages } from './streamImages.ts'
 import { richBlocks } from '../../../shared/chat/replyMarkdown.ts'
+import type { SpeakerDisplay } from '../../../shared/chat/speakers.ts'
+import { SpeakerLabel } from './SpeakerLabel.tsx'
 import DOMPurify from 'dompurify'
 import type { Bot } from '../../../shared/types.ts'
 import {
@@ -77,12 +80,12 @@ export function resolveLocalImage(
   return images.find((item) => item.name === name && localImageUrl.test(item.url))
 }
 
-function mountReplyImage(img: HTMLImageElement, path: string) {
+function mountReplyImage(img: HTMLImageElement, path: string, lease: ReturnType<StreamImages['acquire']>) {
   img.loading = 'lazy'
   img.decoding = 'async'
   img.referrerPolicy = 'no-referrer'
   img.alt ||= '외부 이미지'
-  img.onerror = () => {
+  const failed = () => {
     const retry = document.createElement('button')
     retry.type = 'button'
     retry.className = 'secondary reply-image-retry'
@@ -93,7 +96,21 @@ function mountReplyImage(img: HTMLImageElement, path: string) {
     }
     img.replaceWith(retry)
   }
-  img.src = path
+  img.onerror = failed
+  if (!lease || lease.url) img.src = lease?.url ?? path
+  else {
+    img.removeAttribute('src')
+    lease.pending.then(
+      (url) => {
+        if (img.isConnected) img.src = url
+      },
+      () => {
+        if (!img.isConnected) return
+        if (lease.retrySaved) img.src = path
+        else failed()
+      },
+    )
+  }
 }
 
 // Export reads this detached tree without attaching image handlers or mounting it.
@@ -118,7 +135,9 @@ function sanitize(
   html: string,
   images: Bot['images'],
   assets: AssetBinding[],
-  replies: Map<string, string>,
+  replies: Map<string, ReplyImage>,
+  pool: StreamImages | undefined,
+  release: (() => void)[],
   pack?: string,
 ) {
   // Parse off-screen in an inert document so even rejected image URLs stay inert.
@@ -134,25 +153,30 @@ function sanitize(
   }
   const framed = !!body || !!template.content.querySelector('style,[style]')
   const fragment = cleanMarkup(template.content, framed)
-  const frameImages = new Map<HTMLImageElement, string>()
+  const frameImages = new Map<HTMLImageElement, string | Promise<string | undefined>>()
   // Never mount a URL supplied by a message as an image, even a local one.
   for (const img of fragment.querySelectorAll('img')) {
     const src = img.getAttribute('src') ?? ''
     const reply = replies.get(src)
     const asset = reply ? undefined : resolveLocalImage(src, images, assets, pack)
-    const path = reply ?? asset?.url
+    const path = reply?.path ?? asset?.url
+    const lease = reply && pool?.acquire(reply)
+    if (lease) release.push(lease.release)
     if (framed && path) {
       img.removeAttribute('src')
       img.alt ||= asset?.name ?? '외부 이미지'
-      frameImages.set(img, path)
+      frameImages.set(img, lease ? lease.pending.catch(() => (lease.retrySaved ? path : undefined)) : path)
     } else if (reply) {
-      mountReplyImage(img, reply)
+      mountReplyImage(img, reply.path, lease)
     } else if (asset) {
       img.loading = 'lazy'
       if (isImagePackUrl(asset.url)) {
         img.onerror = async () => {
           if (!img.isConnected) return
-          const status = await localFetch(asset.url, { method: 'HEAD', redirect: 'error' }).then(
+          const status = await localFetch(asset.url, {
+            method: 'HEAD',
+            redirect: 'error',
+          }).then(
             (r) => r.status,
             () => 0,
           )
@@ -178,6 +202,8 @@ function sanitize(
 
 function Markup({
   html,
+  speaker,
+  portrait,
   images,
   pack,
   assets,
@@ -185,22 +211,46 @@ function Markup({
   dialogue,
 }: {
   html: string
+  speaker?: string
+  portrait?: string
   images: Bot['images']
   pack?: string
   assets: AssetBinding[]
-  replies: Map<string, string>
+  replies: Map<string, ReplyImage>
   dialogue: boolean
 }) {
+  const pool = useContext(StreamImageContext)
   const container = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
     const host = container.current
     if (!host) return
-    const { fragment, framed, frameImages, body } = sanitize(html, images, assets, replies, pack)
+    const releases: (() => void)[] = []
+    const { fragment, framed, frameImages, body } = sanitize(
+      html,
+      images,
+      assets,
+      replies,
+      pool,
+      releases,
+      pack,
+    )
     if (dialogue) highlightDialogue(fragment)
-    if (framed) return mountHtmlFrame(host, fragment, frameImages, body)
-    host.replaceChildren(fragment)
-  }, [html, images, assets, replies, dialogue, pack])
-  return <div ref={container} className="echo-rich-markup" />
+    const cleanup = framed ? mountHtmlFrame(host, fragment, frameImages, body) : undefined
+    if (!framed) host.replaceChildren(fragment)
+    return () => {
+      cleanup?.()
+      for (const release of releases) release()
+    }
+  }, [html, images, assets, replies, dialogue, pack, pool])
+  const body = <div ref={container} className="echo-rich-markup" />
+  return speaker ? (
+    <div className="speaker-bubble">
+      <SpeakerLabel kind="character" name={speaker} image={portrait} />
+      {body}
+    </div>
+  ) : (
+    body
+  )
 }
 
 // This fixed script only reports dimensions and button indices. The frame's
@@ -464,32 +514,40 @@ export const RichText = memo(function RichText({
   bot,
   snapshot,
   replyId,
+  streaming = false,
+  speakers,
   dialogue = true,
 }: {
   content: string
   bot: Bot
   snapshot?: AssetBinding[]
   replyId?: string
+  streaming?: boolean
+  speakers?: SpeakerDisplay
   dialogue?: boolean
 }) {
   const assets = useMemo(() => snapshot ?? displayAssets(bot), [bot, snapshot])
   const rendered = useMemo(() => {
     try {
       // Marked creates these opaque placeholders only for Markdown images.
-      // The server re-reads the saved reply and accepts no target URL from the client.
-      const replies = new Map<string, string>()
+      // The server re-reads its own draft or saved reply, never a URL from the client.
+      const replies = new Map<string, ReplyImage>()
       const image = replyId
-        ? () => {
+        ? (href: string) => {
             const ref = 'asset:reply-' + crypto.randomUUID()
-            replies.set(ref, '/api/reply-images/' + encodeURIComponent(replyId) + '/' + replies.size)
+            const path = '/api/reply-images/' + encodeURIComponent(replyId) + '/' + replies.size
+            replies.set(ref, { id: replyId, href, path, streaming })
             return ref
           }
         : undefined
-      return { parts: richBlocks(content, bot.components, image), replies }
+      return {
+        parts: richBlocks(content, bot.components, image, speakers?.format),
+        replies,
+      }
     } catch {
       return null
     }
-  }, [content, bot.components, replyId])
+  }, [content, bot.components, replyId, speakers?.format, streaming])
   return (
     <div className="echo-rich">
       {rendered ? (
@@ -500,6 +558,8 @@ export const RichText = memo(function RichText({
             <Markup
               key={i}
               html={part.html ?? ''}
+              speaker={part.speaker}
+              portrait={part.speaker ? speakers?.portrait(part.speaker) : undefined}
               images={bot.images}
               pack={bot.imagePack}
               assets={assets}

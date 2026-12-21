@@ -210,6 +210,9 @@ async function check(phase) {
     }
     const { bots, rooms, settings } = await api('library')
     assert.equal(settings.contextSize, 100_000)
+    assert.equal(settings.chat.maxTokens, 8000)
+    assert.equal(settings.memorySize, 8192)
+    assert.equal(settings.memory.maxTokens, 1536)
     assert.equal(settings.platformPrompt, defaultPrompts.platformPrompt)
     assert.doesNotMatch(settings.platformPrompt, /상대의 반응부터|명시하거나 위임하지 않은|사용자 차례가 오면/)
     const costDisplay = { currency: 'KRW', exchangeRate: 1412.54, extraPercent: 3.42 }
@@ -376,7 +379,10 @@ async function check(phase) {
         // Exercise the bundled server against a separate fixture in smoke-data.
         const sample = await api('bots/' + id + '/rooms', {})
         const path = 'rooms/' + sample.id
-        assert.equal(sample.prefs.historyTurns, 10)
+        assert.equal(sample.prefs.maxTokens, 8000)
+        assert.equal(sample.prefs.historyTurns, 6)
+        assert.equal(sample.prefs.chunkTurns, 6)
+        assert.equal(sample.prefs.recall.limit, 8)
         const draft = { content: '회중시계' }
         assert.match((await api(path + '/context', draft)).system, /\[사칭 방지\]/)
         await api(path + '/prefs', {
@@ -397,15 +403,27 @@ async function check(phase) {
         assert.equal(requests, 14)
         const [receipt] = await api(path + '/receipts')
         assert.equal(receipt.inputLimit, 100_000)
-        assert.equal(receipt.historyIncluded, 10)
-        assert.equal(receipt.recallReport.included[0].source, 'chunk')
-        assert.deepEqual(receipt.recallReport.included.map((hit) => hit.turn), [1])
+        assert.equal(receipt.maxTokens, 8000)
+        assert.equal(receipt.historyIncluded, 6)
+        assert.ok(receipt.recallReport.included.every((hit) => hit.source === 'chunk'))
+        assert.deepEqual(receipt.recallReport.included.map((hit) => hit.turn), [1, 2, 3, 4, 5])
         assert.ok(receipt.inputParts.recall > 0)
         assert.doesNotMatch(JSON.stringify(receipt), /회중시계|비취 보관함/)
         const context = await api(path + '/context', { content: '회중시계' })
         assert.match(context.system, /비취 보관함/)
-        assert.equal(context.messages.length, 21)
-        assert.deepEqual(context.recallReport.included.map((hit) => hit.turn), [1, 2])
+        assert.equal(context.messages.length, 13)
+        assert.deepEqual(context.recallReport.included.map((hit) => hit.turn), [1, 2, 3, 4, 5, 6])
+        const wide = await api(path + '/prefs', {
+          title: sample.title,
+          prefs: {
+            ...sample.prefs, memoryInterval: 0, historyTurns: 10, chunkTurns: 10, sensitivity: 75,
+            recall: { ...sample.prefs.recall, limit: 12 },
+          },
+        })
+        assert.equal(wide.prefs.recall.limit, 12)
+        const expanded = await api(path + '/context', draft)
+        assert.equal(expanded.historyIncluded, 10)
+        assert.deepEqual(expanded.recallReport.included.map((hit) => hit.turn), [1, 2])
         const currentSample = await api(path + '/prefs', {
           title: sample.title,
           prefs: { ...sample.prefs, memoryInterval: 0, chunkTurns: 0, sensitivity: 100, searchMode: 'hybrid' },
@@ -448,7 +466,7 @@ async function check(phase) {
         assert.equal(requests, 14)
         console.log('Bundled exclusion, one-off override and full original pinned pair verified')
         await api(path + '/delete', {})
-        console.log('Bundled ten-turn history and older keyword recall verified')
+        console.log('Bundled default 6/6/8, wider 10/10/12 and older keyword recall verified')
         const original = await api('rooms/' + room.id)
         assert.equal(original.memory.facts[0].validFrom, 1)
         replies[requests] = '열쇠를 옮겼다.'

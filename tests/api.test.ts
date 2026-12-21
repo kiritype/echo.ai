@@ -1007,6 +1007,7 @@ test('separate chat and recording routes preserve prices, limits and per-answer 
     interval: 1,
     contextSize: 6000,
     memorySize: 4096,
+    chat: { ...settings.chat, maxTokens: 3072 },
     connections: [...settings.connections, endpoint],
     memory: {
       ...settings.memory,
@@ -1284,7 +1285,7 @@ test('guided retry preview rewinds the answer and summary and the instruction is
 
 test('batched memory stores a chunk per pair, remaps fact links on branches and invalidates stale summaries', async (t) => {
   const { api, path, initial, send, replies } = await setup(t)
-  assert.equal(initial.prefs.chunkTurns, 20)
+  assert.equal(initial.prefs.chunkTurns, 6)
   assert.equal(initial.prefs.sensitivity, 50)
   const prefs = { ...initial.prefs, historyTurns: 1, chunkTurns: 1, memoryInterval: 2 }
   await api(path + '/prefs', { title: initial.title, prefs })
@@ -1347,9 +1348,10 @@ test('batched memory stores a chunk per pair, remaps fact links on branches and 
   assert.deepEqual((await api('rooms/' + branch.id)).chunks, branch.chunks)
 })
 
-test('recall keeps ten full pairs, searches older turns and only sends those chunks to the writer', async (t) => {
+test('recall keeps six full pairs, searches older turns and only sends those chunks to the writer', async (t) => {
   const { api, path, initial, send, replies, calls } = await setup(t)
-  assert.equal(initial.prefs.historyTurns, 10)
+  assert.equal(initial.prefs.historyTurns, 6)
+  assert.equal(initial.prefs.recall?.limit, 8)
   await api(path + '/prefs', {
     title: initial.title,
     prefs: { ...initial.prefs, chunkTurns: 0, sensitivity: 100, searchMode: 'keyword' },
@@ -1357,7 +1359,7 @@ test('recall keeps ten full pairs, searches older turns and only sends those chu
   const pairs = [
     ['기상관측소 도착', '칠보단추 발견'],
     ['회중시계 수리', '자개함에 보관'],
-    ...Array.from({ length: 9 }, (_, i) => ['산책 ' + i, '바람이 잔잔하다 ' + i]),
+    ...Array.from({ length: 5 }, (_, i) => ['산책 ' + i, '바람이 잔잔하다 ' + i]),
     ['언덕에 올랐다', '멀리 기상관측소 건물이 보인다'],
   ]
   for (const [i, [input, answer]] of pairs.entries()) {
@@ -1369,10 +1371,10 @@ test('recall keeps ten full pairs, searches older turns and only sends those chu
   const room = await api(path)
   const content = '회중시계 어디 있어?'
   const preview = await api<Context>(path + '/context', { content })
-  assert.equal(preview.turnNumber, 13)
-  assert.equal(preview.historyAvailable, 12)
-  assert.equal(preview.historyIncluded, 10)
-  assert.deepEqual(preview.messages, [...room.messages.slice(-20), { role: 'user', content }])
+  assert.equal(preview.turnNumber, 9)
+  assert.equal(preview.historyAvailable, 8)
+  assert.equal(preview.historyIncluded, 6)
+  assert.deepEqual(preview.messages, [...room.messages.slice(-12), { role: 'user', content }])
   const report = preview.recallReport
   assert.ok(report?.enabled)
   assert.equal(report.matches, 2)
@@ -1749,7 +1751,7 @@ test('a missing last exchange requires confirmation before a send or retry start
   }
 })
 
-test('a first chat has a 100,000-token input limit in the preview and receipt', async (t) => {
+test('a first chat uses 100,000 input and 8,000 total output in the preview, request and receipt', async (t) => {
   const prompt = '가'.repeat(40_000)
   const { api, path, initial, send, replies, calls } = await setup(t, [{ ...seeds[0], prompt }])
   const draft = '나'.repeat(4096)
@@ -1758,12 +1760,16 @@ test('a first chat has a 100,000-token input limit in the preview and receipt', 
   assert.match(preview.system, /\[첫 대사\]/)
   assert.deepEqual(preview.messages, [{ role: 'user', content: draft }])
   assert.equal(preview.inputLimit, 100_000)
+  assert.equal(preview.route?.maxTokens, 8000)
   assert.ok(preview.estimatedTokens <= preview.inputLimit)
   replies.push('시작합니다.', '{"summary":"시작","facts":[],"relations":[]}')
   assert.ok((await send(initial.count, draft)).at(-1)?.done)
   assert.deepEqual(calls[0].messages, [{ role: 'system', content: preview.system }, ...preview.messages])
+  assert.equal(calls[0].max_tokens, 8000)
+  assert.equal(calls[1].max_tokens, 1536)
   const receipts = await api<TokenReceipt[]>(path + '/receipts')
   assert.equal(receipts.find((r) => r.kind === 'chat')?.inputLimit, 100_000)
+  assert.equal(receipts.find((r) => r.kind === 'chat')?.maxTokens, 8000)
   assert.equal(receipts.find((r) => r.kind === 'memory')?.inputLimit, 8192)
 })
 

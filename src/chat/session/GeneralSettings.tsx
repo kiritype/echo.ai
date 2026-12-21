@@ -35,8 +35,9 @@ export function GeneralSettings({
   settings,
   edit,
   link,
+  workFormat,
   exportBook,
-}: RoomSettingsEditor & { title: string; exportBook?: (format: 'pdf' | 'epub') => void }) {
+}: RoomSettingsEditor & { title: string; workFormat?: string; exportBook?: (format: 'pdf' | 'epub') => void }) {
   return (
     <>
       <div className="sp-label">채팅방 이름</div>
@@ -71,11 +72,11 @@ export function GeneralSettings({
       <Toggle
         label="답변의 외부 이미지 표시"
         checked={prefs.externalImages !== false}
-        hint="저장된 답변의 HTTPS 이미지를 불러옵니다. 이미지 서버에 접속 IP와 요청한 이미지 주소가 전달됩니다."
+        hint="답변을 생성하는 중에도 HTTPS 이미지를 불러옵니다. 이미지 서버에 접속 IP와 요청한 이미지 주소가 전달됩니다."
         change={(externalImages) => edit({ externalImages })}
       />
       <Disclosure title="채팅방 설정" icon={<Palette size={16} />} expanded>
-        <ReadingSettings prefs={prefs} edit={edit} />
+        <ReadingSettings prefs={prefs} edit={edit} workFormat={workFormat} />
       </Disclosure>
       {link('context', '입력 컨텍스트 미리보기', <FlaskConical size={16} />)}
       <Disclosure title="대화 내보내기" icon={<Download size={16} />}>
