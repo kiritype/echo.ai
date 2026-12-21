@@ -37,10 +37,11 @@ import { SettingsTransfer } from './SettingsTransfer.tsx'
 type Notice = { error?: string; message?: string }
 
 type Props = {
-  library: Library
-  onSave: (settings: Settings) => Promise<void>
+  library: Pick<Library, 'settings' | 'defaults' | 'settingsRevision'>
+  onSave: (settings: Settings, baseRevision?: string) => Promise<void>
   onTabChange: (tab: SettingsTab) => void
   onDirty?: (dirty: boolean) => void
+  onSaving?: (saving: boolean) => void
   tab: SettingsTab
   initialProvider?: QuickProvider
   pending?: boolean
@@ -103,7 +104,7 @@ function PromptFields({ draft, edit }: { draft: Settings; edit: (patch: Partial<
         />
         <div className="ai-line">
           <small>
-            {'{{user}} 내 이름 · {{char}} 대표 인물'}
+            {'{{user}} 방의 페르소나 이름 · {{char}} 작품 제목'}
             {index !== 0 && ' · {{length}} 요약 글자 수'}
           </small>
           <span className="spacer" />
@@ -135,6 +136,7 @@ export function SettingsPanel({
   onSave,
   onTabChange,
   onDirty,
+  onSaving,
   tab: requestedTab,
   initialProvider,
   pending = false,
@@ -142,7 +144,7 @@ export function SettingsPanel({
   const security = useSecurity()
   const remote = !!security.status.remote
   const tab = remote && requestedTab === 'security' ? 'models' : requestedTab
-  const saved = connectedSettings(library.settings)
+  const saved = { ...connectedSettings(library.settings), baseRevision: library.settingsRevision }
   const canAdd = (provider: Provider) => !remote || ['lmstudio', 'strata', 'custom'].includes(provider)
   // A draft must not be able to change the credentials of a saved connection.
   function canEdit(id: string) {
@@ -163,7 +165,7 @@ export function SettingsPanel({
     const extra = newConnection(initialProvider, saved.connections, library.defaults)
     return { id: extra.id, extra }
   })
-  const [edits, setEdits] = useState<ConnectedSettings | undefined>(
+  const [edits, setEdits] = useState<typeof saved | undefined>(
     landing?.extra ? { ...saved, connections: [...saved.connections, landing.extra] } : undefined,
   )
   const [saving, setSaving] = useState(false)
@@ -176,6 +178,7 @@ export function SettingsPanel({
   const [connection, open] = useState(landing?.id ?? '')
   const viewport = useRef<HTMLDivElement>(null)
   const draft = edits ?? saved
+  const stale = draft.baseRevision !== library.settingsRevision
   const registry = useCatalogs(canInspect, draft, () => {
     setEdits((previous) => previous ?? saved)
     report(undefined)
@@ -190,6 +193,7 @@ export function SettingsPanel({
   const needsConsent = !!scope && scope !== draft.externalConsent
   const dirty = !!edits
   useLayoutEffect(() => onDirty?.(dirty), [onDirty, dirty])
+  useLayoutEffect(() => onSaving?.(saving), [onSaving, saving])
   useEffect(() => {
     viewport.current?.scrollTo(0, 0)
     viewport.current?.parentElement
@@ -258,7 +262,7 @@ export function SettingsPanel({
   }
 
   async function save() {
-    if (saving || loadingPrices) return
+    if (saving || loadingPrices || stale) return
     if (costIssue) {
       go('models', { error: costIssue })
       return
@@ -334,14 +338,18 @@ export function SettingsPanel({
               '토큰 이하로 조정하세요.',
           )
       }
-      await onSave({
-        ...draft,
-        modelCatalog,
-        userName: library.settings.userName,
-        persona: library.settings.persona,
-        chat: { ...draft.chat, apiKey: '' },
-        memory: { ...draft.memory, apiKey: '' },
-      })
+      const { baseRevision, ...values } = draft
+      await onSave(
+        {
+          ...values,
+          modelCatalog,
+          userName: library.settings.userName,
+          persona: library.settings.persona,
+          chat: { ...draft.chat, apiKey: '' },
+          memory: { ...draft.memory, apiKey: '' },
+        },
+        baseRevision,
+      )
       setEdits(undefined)
       report({
         tab,
@@ -447,7 +455,14 @@ export function SettingsPanel({
               )}
             </fieldset>
             <div className="ai-footer">
-              {error ? (
+              {stale ? (
+                <p className="error" role="alert">
+                  다른 창에서 설정을 변경했습니다. 이 화면에 초안을 유지했습니다.{' '}
+                  <a href={'#settings/' + tab} target="_blank" rel="noopener noreferrer">
+                    새 탭에서 최신 설정 보기
+                  </a>
+                </p>
+              ) : error ? (
                 <p className="error" role="alert">
                   {error}
                 </p>
@@ -486,18 +501,19 @@ export function SettingsPanel({
                 type="button"
                 disabled={!edits || saving}
                 onClick={() => {
+                  if (stale && !confirm('이 화면의 초안을 버리고 최신 설정을 불러올까요?')) return
                   report(undefined)
                   for (const item of draft.connections) registry.reset(item.id)
                   setEdits(undefined)
                   open('')
                 }}
               >
-                되돌리기
+                {stale ? '최신 설정 불러오기' : '되돌리기'}
               </button>
               <button
                 className="primary"
                 type="submit"
-                disabled={saving || loadingPrices || !edits || (tab === 'models' && needsConsent)}
+                disabled={saving || stale || loadingPrices || !edits || (tab === 'models' && needsConsent)}
               >
                 <Check size={16} />
                 {saving ? '저장 중…' : tab === 'models' ? '설정 적용' : '저장'}

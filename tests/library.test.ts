@@ -4,8 +4,10 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { createServer } from 'vite'
 import { seeds } from '../server/storage/seeds.ts'
+import { Store } from '../server/storage/store.ts'
 import type { Card, RoomInfo } from '../shared/types.ts'
 import { libraryView } from '../src/library/libraryView.ts'
+import { lastPreview } from '../shared/chat/preview.ts'
 
 const bots: Card[] = seeds.slice(0, 3).map((bot, i) => ({
   ...bot,
@@ -26,6 +28,68 @@ const rooms: RoomInfo[] = [0, 1, 0].map((index, i) => ({
 }))
 const library = { bots, rooms }
 const all = { query: '', group: '', stars: false, studio: false }
+
+test('preview keeps prose after code and nested image instructions before taking a safe prefix', () => {
+  for (const fence of ['```', '~~~~']) {
+    const code = fence + 'js\r\n' + 'x'.repeat(400) + '\r\n' + fence
+    assert.equal(lastPreview('도입\r\n' + code + '\r\n**결말**'), '도입 결말')
+    assert.equal(lastPreview('도입\n' + fence + 'txt\n숨김'), '도입')
+  }
+  assert.equal(
+    lastPreview('{{img::{{char}}_{{user}}}} [달빛](https://example.org/' + 'x'.repeat(400) + ')'),
+    '달빛',
+  )
+  assert.equal(lastPreview('가'.repeat(159) + '🌟'), '가'.repeat(159))
+})
+
+test('home previews preserve literal names in a regular message and in a saved opening', () => {
+  const title = '**별**_도서관'
+  const userName = '<Status /> {{char}}'
+  const expected = userName + ' · ' + title
+  assert.equal(lastPreview('{{user}} · {{CHAR}}', { title, userName }), expected)
+  assert.equal(
+    lastPreview(expected, { title: '바뀐 제목' }, [
+      [0, userName.length],
+      [userName.length + 3, expected.length],
+    ]),
+    expected,
+  )
+})
+
+test('a compact library searches the cast and cleaned preview without sending work bodies', (t) => {
+  const db = new Store(':memory:')
+  t.after(() => db.db.close())
+  for (const bot of bots) db.saveBot({ ...bot, prompt: '별'.repeat(50000) })
+  const room = db.start(db.bot(bots[0].id))
+  db.replaceAfter(room.id, room.count, [
+    { role: 'user', content: '질문' },
+    { role: 'assistant', content: '![그림](https://example.org/' + 'x'.repeat(300) + ') **달맞이꽃**' },
+  ])
+  const compact = db.library(true)
+  assert.ok(JSON.stringify(compact).length < JSON.stringify(db.library()).length / 5)
+  assert.equal(compact.rooms[0].last, '달맞이꽃')
+  for (const query of ['달맞이꽃', bots[0].characters[0].name, '#미스터리'])
+    assert.equal(libraryView(compact, { ...all, query }).sessions[0].id, room.id)
+  assert.equal(
+    compact.bots.some((b) => 'prompt' in b || 'lore' in b),
+    false,
+  )
+  const original = db.workCard(room.botId)
+  assert.equal(original.prompt.length, 50000)
+  db.favorite(original.id)
+  assert.notEqual(db.library(true).bots.find((b) => b.id === original.id)?.favorite, original.favorite)
+  db.saveBot({ ...original, title: '새 제목' })
+  assert.equal(db.library(true).bots.find((b) => b.id === original.id)?.title, '새 제목')
+  db.replaceAfter(room.id, room.count + 1, [{ role: 'assistant', content: '{{user}} {{char}}' }])
+  assert.equal(db.library(true).rooms[0].last, room.prefs.userName + ' 새 제목')
+  db.saveBot({ ...original, title: '둘째 제목' })
+  assert.equal(db.library(true).rooms[0].last, room.prefs.userName + ' 둘째 제목')
+  assert.equal(db.room(room.id).messages.at(-1)?.content, '{{user}} {{char}}')
+  assert.deepEqual(structuredClone(db.libraryVersions(room.id)), {
+    bots: [{ id: original.id, updated: db.workCard(original.id).updated }],
+    rooms: [{ id: room.id, botId: original.id, updated: db.recentRoom(room.id).updated }],
+  })
+})
 
 test('selecting a cover only filters sessions and keeps works with no rooms in the gallery', () => {
   const first = libraryView(library, all)

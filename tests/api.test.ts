@@ -1232,6 +1232,47 @@ test('a retry keeps the original cost, marks estimates, and does not charge a ne
   assert.deepEqual(await api(path + '/receipts'), [])
 })
 
+test('context, send, recording and retry use this persona and work, while pins and storage keep source', async (t) => {
+  const { api, initial, path, request, send, replies, calls } = await setup(t)
+  const { settings } = await api<Library>('library')
+  await api('settings', { ...settings, interval: 0 })
+  await api(path + '/prefs', {
+    title: '방 제목',
+    prefs: { ...initial.prefs, userName: '아침', note: '방 노트 {{user}} · {{char}}' },
+  })
+  const input = '안녕, {{User}}. {{CHAR}}'
+  const answer = '{{char}}의 {{user}}'
+  const preview = await api<Context>(path + '/context', { content: input })
+  assert.deepEqual(preview.messages, [{ role: 'user', content: '안녕, 아침. 자정의 주파수' }])
+  assert.match(preview.system, /방 노트 아침 · 자정의 주파수/)
+  replies.push(answer, '다시 쓴 답변')
+  await send(initial.count, input)
+  assert.deepEqual(calls[0].messages, [{ role: 'system', content: preview.system }, ...preview.messages])
+  const saved = await api(path)
+  assert.deepEqual(saved.messages.slice(-2).map((m) => m.content), [input, answer])
+  const memory = await api<MemoryContext>(path + '/memory-context')
+  assert.deepEqual(JSON.parse(memory.messages[0].content).turns.slice(-2), [
+    ...preview.messages,
+    { role: 'assistant', content: '자정의 주파수의 아침' },
+  ])
+  const history = await api<Context>(path + '/context', { content: '계속' })
+  assert.deepEqual(history.messages.slice(0, 2), JSON.parse(memory.messages[0].content).turns.slice(-2))
+  const pinned = await api(path + '/turn-recall', {
+    mode: 'pin',
+    answerId: saved.messageIds!.at(-1),
+    baseUpdated: saved.updated,
+  })
+  const next = await api<Context>(path + '/context', { content: '계속 {{user}}' })
+  assert.deepEqual(next.messages, [...saved.messages.slice(-2), { role: 'user', content: '계속 아침' }])
+  const retry = { retry: true, count: pinned.count, content: '', retryGuidance: '{{USER}} · {{char}}' }
+  const spec = await api<Context>(path + '/context', retry)
+  assert.match(spec.system, /"아침 · 자정의 주파수"/)
+  assert.deepEqual(spec.messages, preview.messages)
+  assert.match(await (await request(path + '/send', retry)).text(), /"done":true/)
+  assert.deepEqual(calls[1].messages, [{ role: 'system', content: spec.system }, ...spec.messages])
+  assert.equal((await api(path)).messages.at(-2)?.content, input)
+})
+
 test('guided retry preview rewinds the answer and summary and the instruction is used only once', async (t) => {
   const { api, initial, path, request, send, replies, calls } = await setup(t)
   replies.push('교체될 답변', '{"summary":"교체될 요약"}', '새 답변', '{"summary":"새 요약"}')
@@ -1821,7 +1862,7 @@ test('global prompt overrides apply to existing rooms, in order, only on the int
   await api('settings', changes)
   assert.deepEqual((await api<Library>('library')).settings, changes)
   const preview = await api<Context>(path + '/context', { content: '안녕' })
-  assert.ok(preview.system.startsWith('공통 지침 여행자와 이루나\n\n몰입감 있는'))
+  assert.ok(preview.system.startsWith('공통 지침 여행자와 자정의 주파수\n\n몰입감 있는'))
   assert.match(preview.system, /\[사칭 방지\] 여행자 역할은 사용자 전용/)
   assert.doesNotMatch(preview.system, /약속을 500자|신뢰를 얻은 근거|이전 기록과 첫 대사/)
   replies.push('어서 와', '{"summary":"인사를 나눴다.","facts":[],"relations":[]}')
@@ -1830,7 +1871,7 @@ test('global prompt overrides apply to existing rooms, in order, only on the int
   const recording = await api<MemoryContext>(path + '/memory-context')
   assert.equal(recording.consumed, 3)
   assert.equal(calls.length, 1)
-  assert.match(recording.system, /^여행자의 약속을 300자 내로 요약.\n이루나가 신뢰를 얻은 근거만 기록./)
+  assert.match(recording.system, /^여행자의 약속을 300자 내로 요약.\n자정의 주파수가 신뢰를 얻은 근거만 기록./)
   assert.doesNotMatch(recording.system, /공통 지침|몰입감 있는|\[누적 줄거리\]|\[관계 기록\]|사칭 방지/)
   await api(path + '/summarize', {})
   assert.equal(
@@ -2122,7 +2163,7 @@ test('room memory and relationship instructions independently override, suppress
   const memory = '개별 기억 · {{user}} · {{length}}자'
   const relation = '개별 관계 · {{char}}'
   const roomMemory = '개별 기억 · 서하 · 200자'
-  const roomRelation = '개별 관계 · 이루나'
+  const roomRelation = '개별 관계 · 자정의 주파수'
   await api('settings', { ...settings, memoryPrompt: '기본 기억', relationPrompt: '기본 관계' })
   const mixed = await edit(memory, null)
   assert.match((await preview()).system, /^개별 기억 · 서하 · 200자\n기본 관계\n/)
@@ -2199,11 +2240,14 @@ test('the selected opening survives the first send and regeneration, even after 
   const { settings, bots } = await api<Library>('library')
   await api('settings', { ...settings, interval: 0 })
   const bot = bots.find((b) => b.id === initial.botId)!
-  const content = '첫 대사 · 여기는 송신탑.\n\n<Signal />'
-  await api('bots', { ...bot, openings: [{ id: 'tower', title: '옥상', content }] })
+  const template = '첫 대사 · 여기는 송신탑. {{USER}} · {{CHAR}}\n\n<Signal />'
+  await api('bots', { ...bot, openings: [{ id: 'tower', title: '옥상', content: template }] })
   const room = await api('bots/' + bot.id + '/rooms', { openingId: 'tower' })
-  await api('bots', { ...bot, greeting: '변경한 기본 장면' })
+  const content = '첫 대사 · 여기는 송신탑. ' + room.prefs.userName + ' · ' + bot.title + '\n\n<Signal />'
+  assert.equal(room.messages[0].content, content)
+  await api('bots', { ...bot, title: '새 작품명', greeting: '변경한 기본 장면' })
   const path = 'rooms/' + room.id
+  await api(path + '/prefs', { title: '바뀐 방 이름', prefs: { ...room.prefs, userName: '새 이름' } })
   replies.push('답변', '새 답변')
   for (const [retry, reply] of [
     [false, '답변'],
@@ -2212,7 +2256,7 @@ test('the selected opening survives the first send and regeneration, even after 
     const events = await send(retry ? 3 : 1, '누구세요?', retry, path)
     assert.ok(events.at(-1)?.done)
     const opening = calls.at(-1)!.messages[0].content
-    assert.match(opening, /첫 대사 · 여기는 송신탑/)
+    assert.ok(opening.includes('[첫 대사] ' + JSON.stringify(content)))
     assert.doesNotMatch(opening, /변경한 기본 장면/)
     assert.deepEqual((await api(path)).messages, [
       { role: 'assistant', content },
@@ -2235,7 +2279,7 @@ test('alternate openings belong to a single room and remain in the transcript af
   const saved = await api<Library>('bots', { ...bot, openings })
   assert.deepEqual(saved.bots.find((b) => b.id === bot.id)?.openings, openings)
   const night = await api(path, { openingId: 'night' })
-  assert.deepEqual(night.messages, [{ role: 'assistant', content: '**이루나** | "하늘, 잘 들려?"' }])
+  assert.deepEqual(night.messages, [{ role: 'assistant', content: '**자정의 주파수** | "하늘, 잘 들려?"' }])
   assert.equal(night.last, night.messages[0].content)
   assert.equal((await api(path, { openingId: 'morning' })).last, '동이 튼다.')
   assert.equal((await api(path, {})).last, bot.greeting.replaceAll('{{user}}', '하늘').slice(0, 160))
@@ -2525,7 +2569,7 @@ test('namesakes in works and rooms retain independent relationships through chan
   assert.deepEqual(restored.memory, changed.memory)
 })
 
-test('character activation validates image links, resolves the enabled lead and survives room creation', async (t) => {
+test('character activation validates image links and keeps the work title in the opening', async (t) => {
   const { api, request, initial } = await setup(t)
   const source = (await api<Library>('library')).bots.find((b) => b.id === initial.botId)!
   const lead = { id: 'guide', name: '연', description: '안내자', avatar: '' }
@@ -2556,7 +2600,7 @@ test('character activation validates image links, resolves the enabled lead and 
   assert.deepEqual(saved.characters, story.characters)
   assert.deepEqual(saved.images, story.images)
   const room = await api('bots/' + story.id + '/rooms', {})
-  assert.equal(room.last, '연, 선장이 왔어.')
+  assert.equal(room.last, source.title + ', 선장이 왔어.')
   const preview = (content: string) => api<Context>('rooms/' + room.id + '/context', { content })
   const quiet = await preview('안녕')
   assert.deepEqual(quiet.activatedCharacters, ['guide'])
@@ -2612,7 +2656,7 @@ test('room cast switches affect both prompts and generated relations without edi
   assert.deepEqual(off.disabledCharacterIds, [lead.id])
   assert.ok(off.updated > first.updated)
   const single = await preview()
-  assert.ok(single.system.includes('진행자는 ' + guest.name))
+  assert.ok(single.system.includes('진행자는 ' + story.title))
   assert.doesNotMatch(single.system, /교대 약속|asset:진행석/)
   assert.ok(!single.activatedCharacters.includes(lead.id))
   for (const bad of [

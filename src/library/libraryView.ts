@@ -1,4 +1,4 @@
-import type { Library } from '../../shared/types.ts'
+import type { Catalog } from '../../shared/types.ts'
 import { matches } from '../shared/works.ts'
 
 export type LibraryTab = 'works' | 'rooms'
@@ -6,7 +6,7 @@ export type LibraryTab = 'works' | 'rooms'
 // Search both lists together. Selecting a cover only narrows the sessions, and the
 // count on a cover always describes the whole work, even for a single matching room.
 export function libraryView(
-  { bots, rooms }: Pick<Library, 'bots' | 'rooms'>,
+  { bots, rooms }: Pick<Catalog, 'bots' | 'rooms'>,
   { query, group, stars, studio }: { query: string; group: string; stars: boolean; studio: boolean },
 ) {
   const needle = query.trim().toLowerCase()

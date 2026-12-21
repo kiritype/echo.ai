@@ -33,7 +33,13 @@ export function RoomTier({ prefs, settings, edit }: Pick<RoomSettingsEditor, 'pr
   return (
     <>
       <div className="sp-label">처리 등급</div>
-      <div className="sp-card sp-tier">
+      <div
+        className="sp-card sp-tier"
+        data-option="tier"
+        tabIndex={-1}
+        role="group"
+        aria-label="처리 등급 설정"
+      >
         {choices.map(({ role, label, route, target, selected, quote, checkedAt, unavailable }) => {
           function select(useFlex: boolean) {
             if ((!unavailable && selected === useFlex) || (useFlex && !target)) return

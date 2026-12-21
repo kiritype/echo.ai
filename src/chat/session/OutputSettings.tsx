@@ -28,7 +28,23 @@ export function outputLimits(room: Room, prefs: Prefs, settings: Settings) {
     inputEdited &&
     (!Number.isSafeInteger(customInput) || customInput < 1024 || customInput > effective)
   const roomOutputMax = roomCaps.maxOutput ?? Math.max(32768, prefs.maxTokens)
-  return { model, info, roomCaps, customInput, desired, effective, inputEdited, invalidInput, roomOutputMax }
+  // A global model switch can make a previously valid room limit too large.
+  // Keep that saved value intact on unrelated edits, just as the prefs API does.
+  const invalidOutput =
+    (inputEdited || room.prefs.maxTokens !== prefs.maxTokens) &&
+    (!Number.isSafeInteger(prefs.maxTokens) || prefs.maxTokens < 128 || prefs.maxTokens > roomOutputMax)
+  return {
+    model,
+    info,
+    roomCaps,
+    customInput,
+    desired,
+    effective,
+    inputEdited,
+    invalidInput,
+    roomOutputMax,
+    invalidOutput,
+  }
 }
 
 type Props = RoomSettingsEditor & {

@@ -4,7 +4,7 @@ export function* quotedText(text: string) {
     /"[^"\n]+"|“[^“”\n]+”|(?<![\p{Script=Latin}\d])'(?:(?<=[\p{Script=Latin}\d])'(?=[\p{Script=Latin}\d])|[^'\n])+'(?![\p{Script=Latin}\d])|‘(?:’(?=[\p{Script=Latin}\d])|[^‘’\n])+’/gu
   for (const match of text.matchAll(pattern)) {
     const [value] = match
-    const kind = value.startsWith("'") || value.startsWith('‘') ? 'thought' : 'dialogue'
+    const kind: 'thought' | 'dialogue' = value.startsWith("'") || value.startsWith('‘') ? 'thought' : 'dialogue'
     yield { start: match.index, end: match.index + value.length, kind }
   }
 }

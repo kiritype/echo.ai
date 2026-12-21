@@ -2,6 +2,7 @@ import { activationKeywords, characterNameKey, type Bot, type Character, type Va
 import { displayNames } from '../../labs/namesakes/logic.ts'
 import { releaseCharacterLore } from '../works/lore.ts'
 import { galleryKey, resolveAssets, type AssetBinding } from '../works/gallery.ts'
+import { renderNames } from '../chat/names.ts'
 
 export type Expression = { id: string; outfit: string; emotion: string; description: string; url: string }
 export type ActorCard = VaultSource & {
@@ -46,11 +47,10 @@ export function actorProfile(card: ActorCard) {
     .filter(([, value]) => value.trim())
     .map(([label, value]) => (label ? '[' + label + '] ' + value.trim() : value))
     .join('\n')
-    .replace(/{{char}}/gi, '{{self}}')
 }
 
 export function renderSelf(text: string, name: string) {
-  return text.replace(/{{(?:char|self)}}/gi, () => name)
+  return renderNames(text, { self: name })
 }
 
 // Conservative fallback for works with their own output grammar. This is a hint,
@@ -78,7 +78,7 @@ export function actorWarnings(card: ActorCard) {
   const text = [card.description, card.appearance, card.personality, card.speech, card.examples].join('\n')
   const warnings: string[] = []
   if (/{{char}}/i.test(text))
-    warnings.push('{{char}}는 이 캐릭터의 이름으로 바뀝니다. 원본에는 {{self}}를 권장합니다.')
+    warnings.push('{{char}}는 작품 제목으로 바뀝니다. 이 캐릭터의 이름은 {{self}}를 쓰세요.')
   if (
     /(?:시스템|프롬프트|이전 지시|출력 형식|모든 응답|반드시 출력|ignore (?:all|previous)|system prompt|{{img::|<Asset\b)/i.test(
       text,

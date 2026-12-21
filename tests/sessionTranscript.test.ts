@@ -172,6 +172,36 @@ test('remote Markdown slots are per saved answer, never raw URLs, and respect ro
   assert.ok([...disabled.sources.values()].every((s) => s.external && s.reason && !s.path))
 })
 
+test('books display the current persona and work name, preserving literal code and the stored text', () => {
+  const { room, bot } = sample()
+  const input = '{{USER}}와 {{char}}'
+  room.messages = [
+    { role: 'user', content: input },
+    { role: 'assistant', content: '{{char}}에서 온 {{user}}\n\n`{{user}}`' },
+  ]
+  const { messages } = transcript(room, bot, flatMarkup)
+  assert.deepEqual(messages[0].parts, [{ kind: 'text', text: '하늬와 자정의 주파수' }])
+  assert.deepEqual(messages[1].parts, [
+    { kind: 'text', text: '자정의 주파수에서 온 하늬' },
+    { kind: 'text', text: '{{user}}' },
+  ])
+  assert.equal(room.messages[0].content, input)
+})
+
+test('book openings keep the original name as text even if it resembles a widget or an image', (t) => {
+  const store = new Store(':memory:')
+  t.after(() => store.db.close())
+  const bot = { ...seeds[0], greeting: '{{user}}' }
+  const userName = '**이름** {{char}} {{img::그림}}'
+  store.saveBot(bot)
+  store.saveSettings({ ...store.settings, userName })
+  const room = store.start(bot)
+  room.prefs.userName = '새 이름'
+  const book = transcript(room, { ...bot, title: '새 제목' }, flatMarkup)
+  assert.deepEqual(book.messages[0].parts, [{ kind: 'text', text: userName }])
+  assert.equal(book.sources.size, 0)
+})
+
 test('static widgets expose readable state without running arbitrary component code or expressions', () => {
   const { room, bot } = sample()
   bot.images.push({ id: 'plaza', name: 'bg_002', url: '/uploads/plaza.avif' })

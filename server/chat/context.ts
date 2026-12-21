@@ -26,7 +26,7 @@ import { inputQuote, requestBudget } from '../../shared/models/modelCatalog.ts'
 import type { RecordingOwners } from '../memory/facts.ts'
 import { buildContext } from '../memory/memory.ts'
 import { extractionPrompt } from '../memory/extraction.ts'
-import { participantDirectory } from '../memory/prompt.ts'
+import { participantDirectory, template } from '../memory/prompt.ts'
 import { tokens } from './transcript.ts'
 
 export function config(room: Room, s: Settings) {
@@ -96,16 +96,20 @@ export async function compose(
   const budget = requestBudget(s, 'chat', p.maxTokens, p.inputLimit)
   const searchChat = p.searchChat && supportsSearchChat(s.chat)
   const distinguishNamesakes = labEnabled(s, 'namesakes', p)
+  const render = template(bot, p.userName)
   const chunks = contextChunks(
     room.chunks ?? [],
     room.memory,
     completedTurns(messages),
     participantDirectory(bot, p.userName, undefined, true),
     distinguishNamesakes,
+    render,
   )
-  const { semantic, fallback } = await semanticSearch(engine, p, chunks, messages, selection)
+  const query = messages.slice(-1).map((m) => ({ ...m, content: render(m.content) }))
+  const { semantic, fallback } = await semanticSearch(engine, p, chunks, query, selection)
   const result = buildContext({ ...bot, prompt: bot.prompt || bot.title }, room.memory, messages, {
     ...p,
+    openingNames: room.openingNames,
     emptyDraft: messages.at(-1)?.role !== 'user',
     distinguishNamesakes,
     selection,
@@ -170,6 +174,7 @@ export function recordingContext(
     budget.info.flex,
   )
   const spec = extractionPrompt(bot, room.memory, pending, p.userName, budget.input, {
+    openingNames: room.processed === overlap ? room.openingNames : undefined,
     summaryLength: p.summaryLength,
     outputLimit: budget.output,
     summaryGuide: p.summaryGuide,

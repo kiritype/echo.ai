@@ -112,7 +112,7 @@ test('custom image rules survive editing and reach the serialized provider reque
 test('the mandatory rule table evaluates named variables without leaking unhandled directives', () => {
   const prompt =
     '@@depth 0\n{{#when::{{or::{{equal::{{getvar::a}}::1}}::{{equal::{{getvar::b}}::1}}}}}}' +
-    '{{user}}와 {{char}}\n' +
+    '{{USER}}와 {{ChAr}}\n' +
     table +
     '{{/when}}'
   const work = { ...bot, prompt, autoImageKeys: false }

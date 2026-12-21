@@ -5,6 +5,10 @@ import { dirname, join } from 'node:path'
 import type {
   Bot,
   Card,
+  CardSummary,
+  Catalog,
+  Library,
+  LibraryVersions,
   MemorySnapshot,
   Prefs,
   Revision,
@@ -16,12 +20,9 @@ import type {
   TurnRecallMode,
 } from '../../shared/types.ts'
 import { loreCounts, type TokenReceipt } from '../../shared/chat/tokenReceipt.ts'
-import {
-  completedTurns,
-  defaultPrompts,
-  primaryCharacter,
-  type RoomSelection,
-} from '../../shared/types.ts'
+import { renderNames, type NameRange } from '../../shared/chat/names.ts'
+import { lastPreview } from '../../shared/chat/preview.ts'
+import { completedTurns, defaultPrompts, type RoomSelection } from '../../shared/types.ts'
 import {
   chatDefaults,
   defaultChunkTurns,
@@ -58,7 +59,12 @@ import { buildContext } from '../memory/memory.ts'
 import { backupBeforeUpgrade, initializeDatabase } from './database.ts'
 import { importedBot, readMemory, snapshotMapper, writeMemory } from './records.ts'
 import { copyChunks, readChunks, recordChunks, type ChunkRow } from '../memory/chunks.ts'
-import { latest as latestPage, pageMessages, type RecentRoom, type TranscriptPage } from '../../shared/chat/transcriptPage.ts'
+import {
+  latest as latestPage,
+  pageMessages,
+  type RecentRoom,
+  type TranscriptPage,
+} from '../../shared/chat/transcriptPage.ts'
 import { sceneStatus } from '../../shared/chat/sceneStatus.ts'
 import { widgetInputs } from '../../shared/widgets/widgetParser.ts'
 import { linkAnswer, roomReceipts } from '../chat/turnReceipts.ts'
@@ -214,6 +220,36 @@ function initialSettings(library: Bot[]): Settings {
   return { ...defaults, contextSize }
 }
 
+function readPrefs(raw: string): Pick<Room, 'prefs' | 'openingNames'> {
+  // Keep first-message offsets in the existing JSON envelope on disk, but
+  // never include them in preferences that users can copy or export.
+  const { model: _legacyModel, openingNames, ...saved } = JSON.parse(raw)
+  if (saved.labs) {
+    const labs = roomOverrides(saved.labs)
+    if (labs) saved.labs = labs
+    else delete saved.labs
+  }
+  // Upgrade only the old preset in memory. Once saved, even an explicit 8 is preserved.
+  if (!saved.recall) {
+    if (saved.historyTurns === 8) saved.historyTurns = defaultHistoryTurns
+    saved.recall = { ...defaultRecall }
+  }
+  const prefs: Prefs = {
+    persona: '',
+    avatar: '',
+    note: '',
+    notes: [],
+    memoryPromptOverride: null,
+    relationPromptOverride: null,
+    // Do not start sending earlier chunks in a room that opted out of retrieval before this setting existed.
+    chunkTurns: saved.recall.enabled ? defaultChunkTurns : 0,
+    sensitivity: defaultSensitivity,
+    searchMode: defaultSearchMode,
+    ...saved,
+  }
+  return { prefs, ...(openingNames && { openingNames }) }
+}
+
 function initialPrefs(
   s: Settings,
   db: DatabaseSync,
@@ -254,7 +290,11 @@ function initialMemory(bot?: Bot): MemorySnapshot {
 const stringify = JSON.stringify
 type TurnScope = { copied?: Room['turnAssets']; available?: AssetBinding[] }
 
+export class SaveConflict extends Error {}
+
 export class Store {
+  private summaries = new Map<string, CardSummary>()
+  private previews = new Map<string, { updated: number; title: string; last: string }>()
   // The provider's links and suggestion UI are transient display data. Do not
   // put them in turns, backups, receipts, exported works or model prompts.
   private sources = new Map<string, Map<string, SearchAttribution>>()
@@ -267,6 +307,8 @@ export class Store {
   }
   clearSources() {
     this.sources.clear()
+    this.summaries.clear()
+    this.previews.clear()
   }
   db: DatabaseSync
   settings: Settings
@@ -356,28 +398,99 @@ export class Store {
       return result
     })
   }
-  library() {
-    const bots: Card[] = this.db
-      .prepare('SELECT * FROM bots ORDER BY updated DESC')
+  workCard(id: string): Card {
+    const row = this.db.prepare('SELECT body,updated,favorite FROM bots WHERE id=?').get(id)
+    if (!row) throw new Error('작품을 찾을 수 없습니다.')
+    return { ...JSON.parse(String(row.body)), updated: Number(row.updated), favorite: Boolean(row.favorite) }
+  }
+  libraryVersions(roomId: string): LibraryVersions {
+    const rooms = this.db.prepare('SELECT id,bot_id AS botId,updated FROM rooms WHERE id=?').all(roomId)
+    const bots = rooms.length
+      ? this.db.prepare('SELECT id,updated FROM bots WHERE id=?').all(rooms[0].botId)
+      : []
+    return { rooms, bots } as LibraryVersions
+  }
+  private cards(fullId?: string) {
+    return this.db
+      .prepare('SELECT id,updated,favorite FROM bots ORDER BY updated DESC')
       .all()
-      .map((row) => ({
-        ...JSON.parse(String(row.body)),
-        favorite: Boolean(row.favorite),
-        updated: Number(row.updated),
-      }))
+      .map((row) => {
+        const id = String(row.id)
+        if (id === fullId) return this.workCard(id)
+        let summary = this.summaries.get(id)
+        if (!summary || summary.updated !== row.updated) {
+          const { title, description, cover, tags, characters, updated, favorite } = this.workCard(id)
+          summary = {
+            id,
+            title,
+            description,
+            cover,
+            tags,
+            updated,
+            favorite,
+            characters: characters.map(({ name, enabled }) => ({ name, enabled })),
+          }
+          this.summaries.set(id, summary)
+        }
+        return { ...summary, favorite: Boolean(row.favorite) }
+      })
+  }
+  library(): Library
+  library(compact: boolean, fullId?: string): Catalog
+  library(compact = false, fullId?: string): Catalog {
+    const bots = compact
+      ? this.cards(fullId)
+      : this.db
+          .prepare('SELECT * FROM bots ORDER BY updated DESC')
+          .all()
+          .map((row): Card => ({
+            ...JSON.parse(String(row.body)),
+            favorite: Boolean(row.favorite),
+            updated: Number(row.updated),
+          }))
     const rooms = this.db
       .prepare(`SELECT ${roomColumns} FROM rooms ORDER BY updated DESC`)
       .all() as RoomInfo[]
+    if (compact) {
+      const titles = new Map(bots.map((bot) => [bot.id, bot.title]))
+      // Read the whole last message only if the stored prefix may have cut off markup.
+      const last = this.db.prepare('SELECT content FROM turns WHERE room_id=? AND position=?')
+      const persona = this.db.prepare(
+        "SELECT json_extract(prefs,'$.userName') AS name, json_extract(prefs,'$.openingNames') AS spans FROM rooms WHERE id=?",
+      )
+      for (const room of rooms) {
+        const title = titles.get(room.botId) ?? ''
+        const cached = this.previews.get(room.id)
+        if (cached?.updated === room.updated && cached.title === title) {
+          room.last = cached.last
+          continue
+        }
+        const raw =
+          room.last.length >= 160 ? String(last.get(room.id, room.count - 1)?.content ?? '') : room.last
+        const info = raw.includes('{{') || room.count === 1 ? persona.get(room.id) : undefined
+        const userName = info ? String(info.name) : undefined
+        const spans = room.count === 1 && info?.spans ? JSON.parse(String(info.spans)) : undefined
+        room.last = lastPreview(raw, { title, userName }, spans)
+        this.previews.set(room.id, { updated: room.updated, title, last: room.last })
+      }
+    }
     return { bots, rooms, settings: forStorage(this.settings, true), defaults: DEFAULT_URLS }
   }
-  bot(id: string): Bot {
-    const row = this.db.prepare('SELECT body FROM bots WHERE id=?').get(id)
+  bot(id: string, workUpdated?: number): Bot {
+    const row = this.db.prepare('SELECT body,updated FROM bots WHERE id=?').get(id)
+    if (workUpdated !== undefined && row?.updated !== workUpdated)
+      throw new SaveConflict('작품이 변경되거나 삭제되었습니다. 작품과 첫 장면을 다시 확인해 주세요.')
     if (!row) throw new Error('캐릭터를 찾을 수 없습니다.')
     return JSON.parse(String(row.body))
   }
-  saveBot(bot: Bot, updated = Date.now()) {
+  saveBot(bot: Bot, updated = Date.now(), baseUpdated?: number | null) {
     this.write(() => {
-      const current = this.db.prepare('SELECT source_id,body FROM bots WHERE id=?').get(bot.id)
+      const current = this.db.prepare('SELECT source_id,body,updated FROM bots WHERE id=?').get(bot.id)
+      // null marks a new draft. A deleted work must not be recreated by an older editor.
+      if (baseUpdated !== undefined && baseUpdated !== (current?.updated ?? null))
+        throw new SaveConflict(
+          '다른 창에서 작품을 변경하거나 삭제했습니다. 이 화면에 초안을 유지했습니다. 변경 이력에서 최신본과 비교하세요.',
+        )
       const sourceId = current ? current.source_id : (bot.sourceId ?? null)
       const record = scopedWorkAssets({ ...bot, sourceId: sourceId == null ? undefined : String(sourceId) })
       checkAssetConflicts([record.assets, ...record.characters.map((c) => c.assets)])
@@ -399,7 +512,12 @@ export class Store {
         .prepare(
           'INSERT INTO bots(id,source_id,body,updated) VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET body=excluded.body,updated=excluded.updated',
         )
-        .run(bot.id, sourceId, stringify(record), updated)
+        .run(
+          bot.id,
+          sourceId,
+          stringify(record),
+          current ? Math.max(updated, Number(current.updated) + 1) : updated,
+        )
       this.version('bot:' + bot.id, bot.title, record)
     })
   }
@@ -412,11 +530,13 @@ export class Store {
       this.db.prepare('DELETE FROM rooms WHERE id=?').run(id)
     })
     this.sources.delete(id)
+    this.previews.delete(id)
   }
   deleteBot(id: string) {
     if (this.db.prepare('SELECT 1 FROM rooms WHERE bot_id=?').get(id))
       throw new Error('대화가 있는 캐릭터입니다. 채팅방을 먼저 정리해 주세요.')
     this.db.prepare('DELETE FROM bots WHERE id=?').run(id)
+    this.summaries.delete(id)
   }
   version(owner: string, note: string, value: unknown, pos = 0) {
     const saved = this.db
@@ -467,7 +587,8 @@ export class Store {
       .all(id, start, end) as (ChunkRow & { assets: string | null })[]
     const snapshots = rows.flatMap((row, i) => (row.assets ? [[start + i, JSON.parse(row.assets)]] : []))
     const stored = this.sources.get(id)
-    const sources = stored && rows.flatMap((row) => (stored.has(row.id) ? [[row.id, stored.get(row.id)]] : []))
+    const sources =
+      stored && rows.flatMap((row) => (stored.has(row.id) ? [[row.id, stored.get(row.id)]] : []))
     const page = {
       messages: rows.map(({ role, content }) => ({ role, content })),
       messageIds: rows.map((row) => row.id),
@@ -477,13 +598,12 @@ export class Store {
     return { rows, page }
   }
   roomPage(id: string, updated: number, start: number, end: number): TranscriptPage {
-    if (start < 0 || end <= start || end - start > pageMessages + 1)
-      throw Error('대화 범위를 확인해 주세요.')
+    if (start < 0 || end <= start || end - start > pageMessages + 1) throw Error('대화 범위를 확인해 주세요.')
     const { page } = this.transcript(id, start, end)
     if (page.messages.length !== end - start) throw Error('대화 범위를 확인해 주세요.')
     return { id, updated, start, ...page }
   }
-  private previousScene(id: string, botId: string, start: number, messages: Turn[]) {
+  private previousScene(id: string, botId: string, start: number, messages: Turn[], openingNames?: NameRange[]) {
     const { components, stateWidget } = this.bot(botId)
     const name = stateWidget?.name ?? 'Status'
     if (!components.some((c) => c.name === name) || sceneStatus(messages, components, name, widgetInputs))
@@ -495,8 +615,19 @@ export class Store {
     )
     for (const row of candidates.iterate(id, start, '<' + name)) {
       const content = String(row.content)
-      if (sceneStatus([{ role: 'assistant', content }], components, name, widgetInputs))
+      const ranges = row.position === 0 ? openingNames : undefined
+      if (sceneStatus([{ role: 'assistant', content }], components, name, widgetInputs, ranges))
         return { index: Number(row.position), content }
+    }
+  }
+  roomSettings(id: string) {
+    const row = this.db.prepare('SELECT bot_id,updated,prefs FROM rooms WHERE id=?').get(id)
+    if (!row) throw new Error('채팅방을 찾을 수 없습니다.')
+    return {
+      id,
+      botId: String(row.bot_id),
+      updated: Number(row.updated),
+      ...readPrefs(String(row.prefs)),
     }
   }
   private readRoom(id: string, recent: boolean): RecentRoom {
@@ -506,12 +637,17 @@ export class Store {
     if (!row) throw new Error('채팅방을 찾을 수 없습니다.')
     const { summary, prefs, ...info } = row
     // Read roles without pulling earlier transcript text, snapshots or chunk bodies into JS.
-    const roles = recent && row.count > pageMessages
-      ? String(this.db.prepare(
-          `SELECT group_concat(substr(role,1,1),'') AS roles
+    const roles =
+      recent && row.count > pageMessages
+        ? String(
+            this.db
+              .prepare(
+                `SELECT group_concat(substr(role,1,1),'') AS roles
            FROM (SELECT role FROM turns WHERE room_id=? ORDER BY position)`,
-        ).get(id)?.roles ?? '')
-      : ''
+              )
+              .get(id)?.roles ?? '',
+          )
+        : ''
     const start = roles ? latestPage(row.count, roles.startsWith('a'), roles.endsWith('u')).start : 0
     const earlierRoles = roles.slice(0, start)
     const { rows, page } = this.transcript(id, start, row.count)
@@ -521,17 +657,7 @@ export class Store {
     const revision = this.db
       .prepare('SELECT pos FROM versions WHERE owner=? AND pos>=0 ORDER BY id DESC LIMIT 1')
       .get('room:' + id)
-    const { model: _legacyModel, ...savedPrefs } = JSON.parse(String(prefs))
-    if (savedPrefs.labs) {
-      const labs = roomOverrides(savedPrefs.labs)
-      if (labs) savedPrefs.labs = labs
-      else delete savedPrefs.labs
-    }
-    // Upgrade only the old preset in memory. Once saved, even an explicit 8 is preserved.
-    if (!savedPrefs.recall) {
-      if (savedPrefs.historyTurns === 8) savedPrefs.historyTurns = defaultHistoryTurns
-      savedPrefs.recall = { ...defaultRecall }
-    }
+    const saved = readPrefs(String(prefs))
     const latest = this.db
       .prepare(
         `SELECT body FROM token_receipts
@@ -544,7 +670,9 @@ export class Store {
     const visible = receipt?.usage.visible ?? receipt?.estimatedVisible
     const last = rows.at(-1)
     const memory = readMemory(this.db, id, String(summary))
-    const previousScene = start ? this.previousScene(id, row.botId, start, page.messages) : undefined
+    const previousScene = start
+      ? this.previousScene(id, row.botId, start, page.messages, saved.openingNames)
+      : undefined
     return {
       ...info,
       ...page,
@@ -560,20 +688,8 @@ export class Store {
         ? {}
         : { lastAnswerTokens: { count: visible, estimated: receipt?.usage.visible === undefined } }),
       memory,
-      chunks: readChunks(rows, memory, savedPrefs.summaryLength, earlierRoles.split('u').length - 1),
-      prefs: {
-        persona: '',
-        avatar: '',
-        note: '',
-        notes: [],
-        memoryPromptOverride: null,
-        relationPromptOverride: null,
-        // Do not start sending earlier chunks in a room that opted out of retrieval before this setting existed.
-        chunkTurns: savedPrefs.recall.enabled ? defaultChunkTurns : 0,
-        sensitivity: defaultSensitivity,
-        searchMode: defaultSearchMode,
-        ...savedPrefs,
-      },
+      chunks: readChunks(rows, memory, saved.prefs.summaryLength, earlierRoles.split('u').length - 1),
+      ...saved,
       ...(rules.length ? { turnRecall: Object.fromEntries(rules.map((r) => [r.answer_id, r.mode])) } : {}),
       memoryPosition: Number(revision?.pos ?? row.processed),
     }
@@ -623,10 +739,13 @@ export class Store {
     const prefs = source?.prefs ?? initialPrefs(this.settings, this.db, selection, bot.roomDefaults)
     checkRoomCast(bot, prefs)
     const title = source ? source.title.slice(0, 95) + ' (분기)' : bot.title
-    const lead = primaryCharacter(bot)?.name || bot.title
-    const greeting = bot.greeting.replace(/{{(user|char)}}/gi, (_, key: string) =>
-      key.toLowerCase() === 'user' ? prefs.userName : lead,
-    )
+    const ranges: NameRange[] = []
+    const greeting = source
+      ? ''
+      : renderNames(bot.greeting, { title: bot.title, userName: prefs.userName }, ranges)
+    let openingNames = count > 0 ? source?.openingNames : undefined
+    if (ranges.some(([start, end]) => /[^\p{L}\p{M}\p{N} ]/u.test(greeting.slice(start, end))))
+      openingNames = ranges
     const turns: Turn[] = source
       ? source.messages.slice(0, count)
       : greeting
@@ -639,7 +758,15 @@ export class Store {
       .prepare(
         'INSERT INTO rooms(id,bot_id,parent_id,parent_position,title,updated,prefs) VALUES(?,?,?,?,?,?,?)',
       )
-      .run(id, bot.id, source?.id ?? null, source ? count : null, title, Date.now(), stringify(prefs))
+      .run(
+        id,
+        bot.id,
+        source?.id ?? null,
+        source ? count : null,
+        title,
+        Date.now(),
+        stringify({ ...prefs, openingNames }),
+      )
     this.replaceAfter(id, 0, turns, source ? { copied: source.turnAssets ?? {} } : undefined)
     writeMemory(this.db, id, memory)
     if (source) {
@@ -706,6 +833,9 @@ export class Store {
   private replaceTurns(id: string, pos: number, turns: Turn[], scope?: TurnScope) {
     const row = this.db.prepare('SELECT count,bot_id,prefs FROM rooms WHERE id=?').get(id)
     if (!row || pos < 0 || pos > Number(row.count)) throw new Error('메시지 위치가 올바르지 않습니다.')
+    // An edited greeting is user-authored text. Its old insertion points no longer apply.
+    if (pos === 0 && Number(row.count) > 0)
+      this.db.prepare("UPDATE rooms SET prefs=json_remove(prefs,'$.openingNames') WHERE id=?").run(id)
     // Rerolls and edits can reuse the answer ID. Its old summary must not survive the replacement.
     if (pos < Number(row.count))
       this.db
@@ -750,13 +880,17 @@ export class Store {
       this.saveMemory(room, this.at(room, pos - turns.length), '메시지 변경 전 기억으로 복원', 'restore')
     }
   }
-  savePrefs(room: Room, title: string, prefs: Prefs) {
+  savePrefs(
+    room: Pick<Room, 'id' | 'botId' | 'updated' | 'prefs' | 'openingNames'>,
+    title: string,
+    prefs: Prefs,
+  ) {
     if (room.prefs.userName !== prefs.userName) checkRoomCast(this.bot(room.botId), prefs)
     const updated = Math.max(Date.now(), room.updated + 1)
     this.write(() =>
       this.db
         .prepare('UPDATE rooms SET title=?,prefs=?,updated=? WHERE id=?')
-        .run(title, stringify(prefs), updated, room.id),
+        .run(title, stringify({ ...prefs, openingNames: room.openingNames }), updated, room.id),
     )
     return updated
   }

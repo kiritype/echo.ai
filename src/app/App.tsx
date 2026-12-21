@@ -13,12 +13,14 @@ import {
   LockKeyhole,
   FolderOpen,
 } from 'lucide-react'
-import type { Bot, Library as State, Room, Settings, RoomSelection } from '../../shared/types.ts'
+import type { Bot, CardSummary, Catalog as State, Room, Settings, RoomSelection } from '../../shared/types.ts'
+import { useWork } from '../library/useWork.tsx'
+import { lastPreview } from '../../shared/chat/preview.ts'
 import { Library, Recent, Details } from '../library/Library.tsx'
 import type { LibraryTab } from '../library/libraryView.ts'
 import { WorkTransfer } from '../library/WorkTransfer.tsx'
 import { quickProviders } from '../settings/models/ProviderMark.tsx'
-import { request, errorText } from '../shared/api/api.ts'
+import { ConflictError, request, errorText } from '../shared/api/api.ts'
 import { CostDisplayProvider } from '../shared/ui/CostDisplay.tsx'
 import { Navigation, isResource, resolveHash } from './Navigation.tsx'
 import { isSettingsTab, type SettingsTab } from '../settings/SettingsNavigation.tsx'
@@ -70,6 +72,16 @@ function usePhoneViewport(remote?: boolean) {
 }
 
 const emptyEditor = { dirty: false, busy: false, title: '' }
+// A preferences save can overtake an earlier library refresh for another room.
+function mergeLibrary(current: State | undefined, incoming: State): State {
+  if (!current) return incoming
+  const known = new Map(current.rooms.map((r) => [r.id, r]))
+  const rooms = incoming.rooms.map((r) => {
+    const old = known.get(r.id)
+    return old && old.updated > r.updated ? old : r
+  })
+  return { ...incoming, rooms: rooms.sort((a, b) => b.updated - a.updated) }
+}
 export function App() {
   const security = useSecurity()
   const { remote } = security.status
@@ -92,6 +104,8 @@ export function App() {
   const [error, report] = useState('')
   const [editorState, onEditor] = useState<EditorState>(emptyEditor)
   const [settingsDirty, setSettingsDirty] = useState(false)
+  const [savingSettings, setSavingSettings] = useState(false)
+  const [savingChat, setSavingChat] = useState(false)
   const search = useRef<HTMLInputElement>(null)
   const editorRef = useRef<EditorHandle>(null)
   const guard = useRef('')
@@ -108,24 +122,33 @@ export function App() {
   const resources = isResource(page)
   const home = !chatMode && !configuring && !editing && !resources
   const tab = isSettingsTab(id) ? id : 'models'
-  const bot = library?.bots.find((b) => b.id === (editing ? id : room?.botId))
-  const editorBot = editing ? (bot ?? (opened.current?.id === id ? opened.current : undefined)) : undefined
-  const work = library?.bots.find((b) => b.id === detail)
+  const card = library?.bots.find((b) => b.id === (editing ? id : room?.botId))
+  const { work: bot, pending: loadingWork, refreshError } = useWork(card, editing ? 'edit' : 'chat')
+  const editorBot = editing
+    ? (bot ?? (!card && opened.current?.id === id ? opened.current : undefined))
+    : undefined
+  // A background refresh can drop a deleted card. Keep the draft's editor mounted until the user leaves.
+  useEffect(() => {
+    if (editing && bot) opened.current = bot
+  }, [editing, bot])
+  const deletedWork = !!editorBot && !card && 'updated' in editorBot
+  const detailCard = library?.bots.find((b) => b.id === detail)
+  const { work, pending: loadingDetail } = useWork(detailCard)
   const dirty = (editing && editorState.dirty) || ((configuring || chatMode || resources) && settingsDirty)
   guard.current =
-    editing && editorState.busy
+    (editing && editorState.busy) || (chatMode && savingChat) || (configuring && savingSettings)
       ? '저장하는 중입니다. 잠시 후 이동해 주세요.'
       : dirty
         ? '저장하지 않은 변경 사항을 버리고 이동할까요?'
         : ''
   const refresh = useCallback(async () => {
     const seq = ++requestSeq.current
-    const data = await request<State>('library')
-    if (requestSeq.current === seq) setLibrary(data)
+    const data = await request<State>('library?view=cards')
+    if (requestSeq.current === seq) setLibrary((old) => mergeLibrary(old, data))
   }, [])
   function apply(data: State) {
     ++requestSeq.current
-    setLibrary(data)
+    setLibrary((old) => mergeLibrary(old, data))
   }
   function run(fn: () => Promise<void>) {
     fn().catch((e) => report(errorText(e)))
@@ -167,6 +190,7 @@ export function App() {
         return
       }
       guard.current = ''
+      if (previous.startsWith('edit/') && !next.startsWith('edit/')) opened.current = undefined
       if (!/^(edit|settings)\//.test(previous)) {
         returnTo.current = previous
         if (!isResource(previous)) conversation.current = previous
@@ -259,7 +283,7 @@ export function App() {
         )}
       </div>
     )
-  const { bots, rooms, settings } = library
+  const { bots, rooms, settings, settingsRevision } = library
   function chat(roomId: string) {
     navigate('chat/' + roomId)
   }
@@ -269,14 +293,17 @@ export function App() {
   function openSettings(section: SettingsTab = 'models') {
     navigate('settings/' + section)
   }
-  function start(b?: Bot) {
+  function start(b?: Pick<Bot, 'id'>) {
     show(undefined)
     toggle(false)
     choose({ initial: b?.id })
   }
   async function createRoom(b: Bot, selection: RoomSelection) {
     if (settingsDirty) throw new Error('변경한 내용을 저장하거나 되돌린 뒤 새 채팅을 시작하세요.')
-    const created = await request<Room>('bots/' + b.id + '/rooms', selection)
+    const created = await request<Room>('bots/' + b.id + '/rooms', selection).catch((error) => {
+      if (error instanceof ConflictError) run(refresh)
+      throw error
+    })
     choose(undefined)
     if (group !== b.id) select('')
     setLibraryTab('rooms')
@@ -287,7 +314,7 @@ export function App() {
     run(refresh)
   }
   async function imported(botId: string) {
-    const data = await request<State>('library')
+    const data = await request<State>('library?view=cards')
     if (!data.bots.some((b) => b.id === botId)) throw new Error('가져온 작품을 찾을 수 없습니다.')
     apply(data)
     setQuery('')
@@ -297,13 +324,20 @@ export function App() {
     filter(false)
     show(botId)
   }
-  async function update(next: Settings) {
-    apply(await request<State>('settings', next))
+  async function update(next: Settings, baseRevision = settingsRevision) {
+    if (!baseRevision) throw Error('전체 설정의 저장 버전을 확인할 수 없습니다. 화면을 새로고침하세요.')
+    try {
+      apply(await request<State>('settings?view=cards', { ...next, baseRevision }))
+    } catch (err) {
+      // Refresh the saved copy only. The settings panel still owns its original draft.
+      run(refresh)
+      throw err
+    }
     window.dispatchEvent(new Event('echo-session-check'))
   }
-  function favorite(b: Bot) {
+  function favorite(b: Pick<Bot, 'id'>) {
     run(async () => {
-      const data = await request<State>('bots/' + b.id + '/favorite', {})
+      const data = await request<State>('bots/' + b.id + '/favorite?view=cards', {})
       apply(data)
       if (stars && group === b.id && !data.bots.find((item) => item.id === b.id)?.favorite) select('')
     })
@@ -312,13 +346,13 @@ export function App() {
     const msg = what === 'rooms' ? '채팅방과 기억·관계 이력을 삭제할까요?' : '작품과 편집 이력을 삭제할까요?'
     if (confirm(msg + ' 삭제 후 복구할 수 없습니다.'))
       run(async () => {
-        apply(await request<State>(what + '/' + key + '/delete', {}))
+        apply(await request<State>(what + '/' + key + '/delete?view=cards', {}))
         if (what === 'bots' && group === key) select('')
       })
   }
-  function edit(b: Bot, cast = false) {
+  function edit(b: Bot | CardSummary, cast = false) {
     show(undefined)
-    opened.current = b
+    opened.current = 'prompt' in b ? b : undefined
     navigate('edit/' + b.id + (cast ? '/cast' : ''))
   }
   const returning = resources && isRoom(conversation.current)
@@ -328,7 +362,7 @@ export function App() {
       className="icon secure-lock"
       title="지금 잠금"
       aria-label="지금 잠금"
-      disabled={security.busy || editorState.busy}
+      disabled={security.busy || editorState.busy || savingSettings || savingChat}
       onClick={() => {
         if (
           (dirty || chatMode) &&
@@ -392,7 +426,7 @@ export function App() {
             {lock}
             <button
               className="primary save-work"
-              disabled={editorState.busy || !editorBot}
+              disabled={editorState.busy || !editorBot || deletedWork}
               onClick={() => void editorRef.current?.save()}
             >
               <Check size={16} />
@@ -438,7 +472,8 @@ export function App() {
                   ref={search}
                   type="search"
                   aria-label="작품과 채팅 검색"
-                  placeholder="작품, 인물, 태그, 세션 이름, 최근 메시지"
+                  placeholder="작품, 인물, 태그, 방 이름, 최근 메시지 일부"
+                  title="최근 메시지는 미리보기 첫 160자까지 검색합니다. 전체 기록은 방 안의 돋보기에서 찾아보세요."
                   value={query}
                   onChange={(e) => {
                     setQuery(e.target.value)
@@ -529,15 +564,23 @@ export function App() {
             onStart={(source) => choose({ initial: group, source })}
           />
         ) : editing ? (
-          editorBot ? (
+          loadingWork ||
+          (editorBot ? (
             <BotEditor
+              key={editorBot.id}
               ref={editorRef}
               bot={editorBot}
+              deleted={deletedWork}
               settings={settings}
               initialCast={mode === 'cast'}
               onState={onEditor}
-              onSave={async (b) => {
-                const result = await request<State>('bots', b)
+              onSave={async (b, baseUpdated) => {
+                const result = await request<State>('bots?view=cards', { ...b, baseUpdated }).catch((err) => {
+                  run(refresh)
+                  throw err
+                })
+                const saved = result.bots.find((item) => item.id === b.id)
+                if (!saved || !('prompt' in saved)) throw Error('저장한 작품을 확인할 수 없습니다.')
                 apply(result)
                 if (!bot) {
                   select('')
@@ -546,43 +589,57 @@ export function App() {
                   setQuery('')
                   filter(false)
                 }
+                return saved
               }}
             />
           ) : (
             <div className="empty">
               편집할 작품을 찾을 수 없습니다. <button onClick={homePage}>대화 목록으로</button>
             </div>
-          )
+          ))
         ) : configuring ? (
           <SettingsPanel
             library={library}
             onSave={update}
             tab={tab}
             onDirty={setSettingsDirty}
+            onSaving={setSavingSettings}
             pending={pending.length > 0}
             initialProvider={quickProviders.find((p) => p.id === mode)?.id}
             onTabChange={openSettings}
           />
         ) : chatMode ? (
-          room && bot ? (
+          loadingWork ||
+          (room && bot ? (
             <Chat
               key={room.id}
               pendingJobs={pending.length}
               remote={remote}
               onDirty={setSettingsDirty}
+              onSaving={setSavingChat}
               room={room}
               bot={bot}
               library={library}
-              change={(r, castOnly) => {
-                setRoom((old) => (old?.id === r.id ? r : old))
-                if (castOnly) {
-                  // A cast toggle only changes the room timestamp in the library.
+              change={(r, localUpdate) => {
+                setRoom((old) => (old?.id === r.id && old.updated <= r.updated ? r : old))
+                // The completed job feed already refreshes the library once.
+                if (localUpdate === 'job') return
+                if (localUpdate === 'prefs') {
+                  const last = lastPreview(
+                    r.messages.at(-1)?.content ?? '',
+                    { title: bot.title, userName: r.prefs.userName },
+                    r.count === 1 ? r.openingNames : undefined,
+                  )
                   setLibrary(
                     (old) =>
                       old && {
                         ...old,
                         rooms: old.rooms
-                          .map((item) => (item.id === r.id ? { ...item, updated: r.updated } : item))
+                          .map((item) =>
+                            item.id === r.id && item.updated <= r.updated
+                              ? { ...item, title: r.title, updated: r.updated, last }
+                              : item,
+                          )
                           .sort((a, b) => b.updated - a.updated),
                       },
                   )
@@ -600,9 +657,13 @@ export function App() {
             />
           ) : (
             <div className="empty">
-              {error ? <button onClick={homePage}>대화 목록으로</button> : <LoaderCircle size={22} />}
+              {error || (room && !card) ? (
+                <button onClick={homePage}>대화 목록으로</button>
+              ) : (
+                <LoaderCircle size={22} />
+              )}
             </div>
-          )
+          ))
         ) : (
           <Library
             refresh={remote ? () => run(refresh) : undefined}
@@ -640,21 +701,24 @@ export function App() {
           />
         )}
       </main>
-      {work && (
-        <Modal title={work.title} width={720} close={() => show(undefined)}>
-          <Details
-            bot={work}
-            library={library}
-            edit={edit}
-            chat={chat}
-            start={start}
-            favorite={favorite}
-            remove={remove}
-            exportWork={() => {
-              show(undefined)
-              setTransfer(work)
-            }}
-          />
+      {detailCard && (
+        <Modal title={detailCard.title} width={720} close={() => show(undefined)}>
+          {loadingDetail ||
+            (work && (
+              <Details
+                bot={work}
+                library={library}
+                edit={edit}
+                chat={chat}
+                start={start}
+                favorite={favorite}
+                remove={remove}
+                exportWork={() => {
+                  show(undefined)
+                  setTransfer(work)
+                }}
+              />
+            ))}
         </Modal>
       )}
       {transfer && (
@@ -677,6 +741,7 @@ export function App() {
           <StartRoom library={library} {...choosing} create={createRoom} />
         </Modal>
       )}
+      {!error && refreshError}
       {error && (
         <button className="toast" onClick={() => report('')}>
           {error}

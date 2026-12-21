@@ -1,25 +1,31 @@
-import { Download, FlaskConical, History, Palette } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { Download, FlaskConical, History } from 'lucide-react'
 import { labEnabled, roomLabs } from '../../../labs/registry.ts'
+import type { ReadingRoom } from '../../../shared/chat/transcriptPage.ts'
 import type { Room } from '../../../shared/types.ts'
-import { ReadingSettings } from './ReadingSettings.tsx'
+import { errorText, request } from '../../shared/api/api.ts'
 import { Disclosure, Toggle } from './SessionControls.tsx'
 import type { RoomSettingsEditor } from './sessionTypes.ts'
 
-function download(room: Room, type: 'json' | 'txt') {
+// A paged transcript contains empty placeholders. Never include those in a file.
+export async function transcriptText(room: ReadingRoom, type: 'json' | 'txt', signal: AbortSignal) {
   const {
     title,
-    messages,
     prefs: { userName },
   } = room
-  const data =
-    type === 'json'
-      ? JSON.stringify({ title, userName, messages }, null, 2)
-      : [
-          title,
-          ...messages.map(
-            (turn) => '[' + (turn.role === 'user' ? userName : '캐릭터') + ']\n' + turn.content,
-          ),
-        ].join('\n\n')
+  const source = room.partial ? await request<Room>('rooms/' + room.id, undefined, signal) : room
+  if (source.id !== room.id || source.updated !== room.updated || source.messages.length !== room.count)
+    throw Error('대화가 변경되었습니다. 채팅방을 다시 열어 주세요.')
+  const { messages } = source
+  return type === 'json'
+    ? JSON.stringify({ title, userName, messages }, null, 2)
+    : [
+        title,
+        ...messages.map((turn) => '[' + (turn.role === 'user' ? userName : '캐릭터') + ']\n' + turn.content),
+      ].join('\n\n')
+}
+
+function download(title: string, type: 'json' | 'txt', data: string) {
   const link = document.createElement('a')
   const mime = type === 'json' ? 'application/json' : 'text/plain'
   link.href = URL.createObjectURL(new Blob([data], { type: mime + ';charset=utf-8' }))
@@ -35,9 +41,31 @@ export function GeneralSettings({
   settings,
   edit,
   link,
-  workFormat,
   exportBook,
-}: RoomSettingsEditor & { title: string; workFormat?: string; exportBook?: (format: 'pdf' | 'epub') => void }) {
+}: RoomSettingsEditor & {
+  title: string
+  exportBook?: (format: 'pdf' | 'epub') => void
+}) {
+  const pending = useRef<AbortController | null>(null)
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState('')
+  useEffect(() => () => pending.current?.abort(), [room.id, room.updated])
+  async function saveText(type: 'json' | 'txt') {
+    if (pending.current) return
+    const controller = new AbortController()
+    pending.current = controller
+    setLoading(true)
+    setError('')
+    try {
+      const data = await transcriptText({ ...room, title, prefs }, type, controller.signal)
+      if (!controller.signal.aborted) download(title, type, data)
+    } catch (e) {
+      if (!controller.signal.aborted) setError(errorText(e))
+    } finally {
+      pending.current = null
+      setLoading(false)
+    }
+  }
   return (
     <>
       <div className="sp-label">채팅방 이름</div>
@@ -75,9 +103,6 @@ export function GeneralSettings({
         hint="답변을 생성하는 중에도 HTTPS 이미지를 불러옵니다. 이미지 서버에 접속 IP와 요청한 이미지 주소가 전달됩니다."
         change={(externalImages) => edit({ externalImages })}
       />
-      <Disclosure title="채팅방 설정" icon={<Palette size={16} />} expanded>
-        <ReadingSettings prefs={prefs} edit={edit} workFormat={workFormat} />
-      </Disclosure>
       {link('context', '입력 컨텍스트 미리보기', <FlaskConical size={16} />)}
       <Disclosure title="대화 내보내기" icon={<Download size={16} />}>
         <div className="sp-options">
@@ -101,11 +126,17 @@ export function GeneralSettings({
         </small>
         <div className="sp-options">
           {(['json', 'txt'] as const).map((type) => (
-            <button key={type} type="button" onClick={() => download({ ...room, title, prefs }, type)}>
+            <button key={type} type="button" disabled={loading} onClick={() => saveText(type)}>
               {type.toUpperCase()}
             </button>
           ))}
         </div>
+        {loading && <small role="status">전체 대화를 불러오는 중…</small>}
+        {error && (
+          <div className="error" role="alert">
+            {error}
+          </div>
+        )}
       </Disclosure>
     </>
   )

@@ -128,11 +128,6 @@
 .session-panel .receipt-list {
   min-width: 0;
 }
-.session-panel .sp-body:has(.room-quick) {
-  gap: 14px;
-  scrollbar-gutter: auto;
-  padding: 16px 19px;
-}
 .chat .composer {
   flex-direction: column;
   gap: 2px;
@@ -147,8 +142,9 @@
 .composer .quick .model {
   font-size: 12px;
   max-width: none;
-  padding-inline: 9px;
-  color: var(--muted);
+  padding-inline: 4px;
+  min-width: 0;
+  color: var(--text);
   background: transparent;
 }
 .composer .quick .model:hover {
@@ -229,11 +225,10 @@
   .chat .scene-strip {
     display: flex;
   }
-  .chat .scene-strip + .opening,
   .chat .chat-home img,
   .chat .chat-home span,
   .chat .chat-head :is(.token-btn, .cast-shortcut, .scene-open span),
-  .chat .composer .quick .model span {
+  .chat .composer .quick .model svg:first-of-type {
     display: none;
   }
   .chat-head .room-title {
@@ -256,6 +251,7 @@
   }
   .chat .composer .quick {
     padding-top: 1px;
+    gap: 4px;
   }
   .chat .session-shade {
     background: rgb(25 19 28 / 26%);
@@ -267,9 +263,6 @@
     width: min(100%, 580px);
     height: min(94%, 760px);
     container: phone-settings / size;
-  }
-  .chat .session-wrap:has(.session-panel[data-tab='quick']) {
-    height: min(86%, 576px);
   }
   .chat .session-wrap:has(.session-panel[data-tab='scene']) {
     height: min(80%, 630px);
@@ -290,9 +283,6 @@
   }
   .chat .sp-footer button {
     min-height: 42px;
-  }
-  .session-panel[data-tab='quick'] .sp-footer > small.sp-save-hint {
-    display: none;
   }
   .chat .turn.user:not(:has(textarea)) {
     padding: 8px 13px 5px;

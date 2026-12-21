@@ -11,9 +11,10 @@ import { plainNames } from './recallPeople.ts'
 import { stateRecall } from './stateRecall.ts'
 import { effectiveFacts } from './facts.ts'
 import { narrative, tokens } from '../chat/transcript.ts'
+import { maskNames, type NameRange } from '../../shared/chat/names.ts'
 import { characterLabels } from '../../shared/characters/characterNames.ts'
 import { displayNames } from '../../labs/namesakes/logic.ts'
-import { allowsExpressions, renderSelf } from '../../shared/characters/actors.ts'
+import { allowsExpressions } from '../../shared/characters/actors.ts'
 import { enabledLore, selectLore } from '../../shared/works/lore.ts'
 import { prepareLore, workInstructions } from '../../shared/works/conditionalLore.ts'
 import { withoutGalleryImages } from '../../shared/works/gallery.ts'
@@ -53,7 +54,7 @@ function statusWords(fields: Map<string, DisplayValue>, selected?: string[]) {
   return [...words]
 }
 
-function latestWidget(bot: Bot, messages: Turn[], render: (text: string) => string) {
+function latestWidget(bot: Bot, messages: Turn[], first?: string) {
   const config = bot.stateWidget
   const registered = new Set(bot.components.map((c) => c.name))
   const names = [...registered].filter((name) =>
@@ -66,7 +67,7 @@ function latestWidget(bot: Bot, messages: Turn[], render: (text: string) => stri
     const { role, content } = messages[index]
     if (role !== 'assistant' || !names.some((name) => content.includes('<' + name))) continue
     const blocks: string[] = []
-    narrative(index === 0 ? render(content) : content, blocks)
+    narrative(index === 0 ? first ?? content : content, blocks)
     for (const jsx of blocks.flatMap((block) => widgetSources(block, registered)).reverse()) {
       if (!names.some((name) => jsx.startsWith('<' + name))) continue
       try {
@@ -92,6 +93,7 @@ function imageMarkdown({ name }: Bot['images'][number]) {
 }
 
 type ContextOptions = {
+  openingNames?: NameRange[]
   emptyDraft?: boolean
   distinguishNamesakes?: boolean
   platformPrompt?: string
@@ -114,13 +116,13 @@ type ContextOptions = {
 
 // Count from the newest exchange, including a draft. The initial assistant
 // greeting has its own slot only while fewer than N user turns have followed it.
-function scan(messages: Turn[], maxTurns: number, renderOpening: (text: string) => string) {
+function scan(messages: Turn[], maxTurns: number, first?: ReturnType<typeof maskNames>) {
   const recent = []
   let turnsAfter = 0
   for (let i = messages.length - 1; i >= 0 && (turnsAfter < maxTurns || recent.length < scanDepth); i--) {
     const { role, content } = messages[i]
     const opening = i === 0 && role === 'assistant'
-    const text = normalize(narrative(opening ? renderOpening(content) : content))
+    const text = normalize(opening && first ? first.restore(narrative(first.source)) : narrative(content))
     const trigger: LoreTrigger = opening
       ? 'opening'
       : role === 'user' && i === messages.length - 1
@@ -144,7 +146,7 @@ function characterMentions(text: string, longestFirst: string[]) {
   return hits
 }
 
-export function buildContext(bot: Bot, memory: Memory, messages: Turn[], options: ContextOptions) {
+export function buildContext(bot: Bot, memory: Memory, original: Turn[], options: ContextOptions) {
   const {
     platformPrompt = defaultPrompts.platformPrompt,
     userName,
@@ -156,15 +158,30 @@ export function buildContext(bot: Bot, memory: Memory, messages: Turn[], options
     loreBudget = Infinity,
   } = options
   const render = template(bot, userName)
+  const first =
+    options.openingNames && original[0]?.role === 'assistant'
+      ? maskNames(original[0].content, {}, options.openingNames)
+      : undefined
+  // Match lore, count tokens and send from the same view. Explicitly pinned
+  // pairs keep both original messages, even inside the recent history window.
+  let pair = 0
+  const messages = original.map((message, index) => {
+    if (index === 0 && first) return message
+    if (message.role === 'user') pair++
+    if (options.selection?.get(pair) === 'pin') return message
+    const content = render(message.content)
+    return content === message.content ? message : { ...message, content }
+  })
   const distinguishNamesakes = options.distinguishNamesakes === true
   const internalLabels = characterLabels(bot.characters, userName)
   const directory = participantDirectory(bot, userName, internalLabels, true)
   const labels = displayNames(bot.characters, distinguishNamesakes, userName, internalLabels)
   const enabled = bot.characters.filter((c) => c.enabled !== false)
   const byId = new Map(enabled.map((c) => [c.id, c]))
+  const ownerName = (id?: string) => (id ? byId.get(id)?.name : undefined)
   const links = linkedAliases(bot)
   const unlinked = enabled.filter((c) => !links.has(c.id))
-  const state = latestWidget(bot, messages, render)
+  const state = latestWidget(bot, original, first?.source)
   const instructions = workInstructions(bot, options.loreVariables, state?.fields)
   const { lore, results } = prepareLore(
     enabledLore(bot.lore, bot.characters),
@@ -183,11 +200,11 @@ export function buildContext(bot: Bot, memory: Memory, messages: Turn[], options
   // Reserve the current turn for activation in an empty preview, without
   // adding a fictitious message to history, token estimates or memory lookup.
   const draftSlot = options.emptyDraft ? 1 : 0
-  const scanned = scan(messages, Math.max(maxTurns, searching ? historyTurns + 1 : 0), render)
+  const scanned = scan(messages, Math.max(maxTurns, searching ? historyTurns + 1 : 0), first)
   const triggers = (c: Bot['characters'][number]) => {
     const linked = links.get(c.id)
     const keys = linked ? [c.name, ...linked] : activationKeywords(c)
-    return keys.map((key) => normalize(render(key)))
+    return keys.map((key) => normalize(render(key, c.name)))
   }
   // A disabled character's name still identifies that person, not a namesake.
   const ranked = bot.preferLongerNames
@@ -217,12 +234,12 @@ export function buildContext(bot: Bot, memory: Memory, messages: Turn[], options
       text: c.portable
         ? [
             '[등장인물] ' + labels.get(c.id),
-            c.role && '[이번 배역] ' + render(renderSelf(profileText(c, c.role), c.name)),
-            '[기본 설정] ' + render(renderSelf(profileText(c, c.description), c.name)),
+            c.role && '[이번 배역] ' + render(profileText(c, c.role), c.name),
+            '[기본 설정] ' + render(profileText(c, c.description), c.name),
           ]
             .filter(Boolean)
             .join('\n')
-        : `[등장인물] ${labels.get(c.id)} ${render(profileText(c, c.description))}`,
+        : `[등장인물] ${labels.get(c.id)} ${render(profileText(c, c.description), c.name)}`,
     }))
   // A send or retry ends with the pending input. An empty preview targets
   // the next answer. Count before trimming any history.
@@ -272,7 +289,7 @@ export function buildContext(bot: Bot, memory: Memory, messages: Turn[], options
   if (guidance)
     replyInstructions.push(
       '[재생성 추가 지침] 이번 답변에만 적용할 작성 요청입니다. 기존 역할과 출력 형식, 사칭 방지 규칙을 지키고 다음 요청을 대사나 사건으로 취급하지 마세요.\n' +
-        JSON.stringify(guidance),
+        JSON.stringify(render(guidance)),
     )
   for (const line of replyInstructions) reserve('room', line)
   // The persona is stable even when a different cast member is triggered.
@@ -340,7 +357,7 @@ export function buildContext(bot: Bot, memory: Memory, messages: Turn[], options
     id: c.id,
     name: c.name,
     label: internalLabels.get(c.id)!,
-    keywords: [...triggers(c), ...(c.role && c.role.length <= 40 ? [c.role] : [])],
+    keywords: [...triggers(c), ...(c.role && c.role.length <= 40 ? [render(c.role, c.name)] : [])],
   }))
   const { liveFacts, search, directFacts } = stateRecall(
     withoutGalleryImages(narrative(messages[inputIndex]?.content ?? '')),
@@ -373,7 +390,9 @@ export function buildContext(bot: Bot, memory: Memory, messages: Turn[], options
     for (const l of lore) {
       if (reserveForScene >= cap) break
       if (l.enabled && l.always && l.content.length <= loreBudget)
-        reserveForScene += tokens('\n\n[로어북 · ' + l.title + '] ' + render(l.content))
+        reserveForScene += tokens(
+          '\n\n[로어북 · ' + l.title + '] ' + render(l.content, ownerName(l.characterId)),
+        )
     }
     if (reserveForScene && summaryText) reserveForScene += tokens('\n\n' + summaryText)
     takeHistory(contextSize - Math.min(cap, reserveForScene))
@@ -410,7 +429,7 @@ export function buildContext(bot: Bot, memory: Memory, messages: Turn[], options
   // A leading assistant message is the opening scene, not a valid first role on every API.
   const opening =
     start === 1 && messages[0].role === 'assistant'
-      ? '[첫 대사] ' + JSON.stringify(render(messages[0].content))
+      ? '[첫 대사] ' + JSON.stringify(messages[0].content)
       : ''
   let openingSent = !!opening && add(opening, 'history')
   system.push(...replyInstructions)
@@ -424,8 +443,8 @@ export function buildContext(bot: Bot, memory: Memory, messages: Turn[], options
   // All windows use the same scale, so an older match in a longer window
   // cannot displace a newer one. 1 is reserved for inverse (no-match) rules.
   const priority = Math.max(scanDepth, scanned.length) + 2
-  function findMatch(keys: string[], window: typeof scanned, stateValues?: string[]) {
-    const words = keys.map((k) => normalize(render(k))).filter(Boolean)
+  function findMatch(keys: string[], window: typeof scanned, stateValues?: string[], self?: string) {
+    const words = keys.map((k) => normalize(render(k, self))).filter(Boolean)
     if (stateValues) {
       // Keep explicit new codes ahead of the saved state, and both below pinned entries.
       const codes = words.filter((word) => word.startsWith('@') && word.length > 1)
@@ -448,7 +467,13 @@ export function buildContext(bot: Bot, memory: Memory, messages: Turn[], options
   const relevance = (keys: string[]) => findMatch(keys, recent)?.score ?? 0
   const loreWindows = new Map<string, typeof scanned>()
   const triggersById = new Map<string, LoreTrigger>()
-  function loreScore({ id, keywords, scanTurns, includeOpening = bot.loreIncludeOpening ?? true }: Lore) {
+  function loreScore({
+    id,
+    keywords,
+    characterId,
+    scanTurns,
+    includeOpening = bot.loreIncludeOpening ?? true,
+  }: Lore) {
     const key = `${scanTurns ?? 'legacy'}:${includeOpening}`
     let window = loreWindows.get(key)
     if (!window) {
@@ -463,7 +488,8 @@ export function buildContext(bot: Bot, memory: Memory, messages: Turn[], options
     // Ordinary keywords can only match at the original message position.
     const persistentCodes = bot.stateWidget?.keywordProps.length && (state?.index !== 0 || includeOpening)
     const inWindow = stateMessage && window.includes(stateMessage)
-    const hit = findMatch(keywords, window, persistentCodes || inWindow ? state?.values : undefined)
+    const values = persistentCodes || inWindow ? state?.values : undefined
+    const hit = findMatch(keywords, window, values, ownerName(characterId))
     if (hit) triggersById.set(id, hit.trigger)
     return hit?.score ?? 0
   }
@@ -532,7 +558,7 @@ export function buildContext(bot: Bot, memory: Memory, messages: Turn[], options
     insertFactsAbove(score)
     const person = item.characterId ? byId.get(item.characterId) : undefined
     const body = person ? profileText(person, item.content) : item.content
-    const content = render(person?.portable ? renderSelf(body, person.name) : body)
+    const content = render(body, person?.name)
     const chars = content.length
     if (person && !content.trim()) return exclude(item, 'empty', chars)
     if (person && linkedBodies.get(person.id)?.has(content)) return exclude(item, 'duplicate', chars)
@@ -598,7 +624,7 @@ export function buildContext(bot: Bot, memory: Memory, messages: Turn[], options
     const person = image.characterId && portable.get(image.characterId)
     if (person) {
       if (!expressionsAllowed || person.expressionMode === 'off') continue
-      const hint = renderSelf(image.description ?? '', person.name)
+      const hint = render(image.description ?? '', person.name)
         .trim()
         .replace(/\s+/gu, ' ')
         .slice(0, 100)
@@ -625,7 +651,7 @@ export function buildContext(bot: Bot, memory: Memory, messages: Turn[], options
       continue
     }
     const shortcut = /^[가-힣\w-]{1,100}$/.test(image.name) ? `{{img::${image.name}}} 또는 ` : ''
-    const hint = render(image.description ?? '')
+    const hint = render(image.description ?? '', ownerName(image.characterId))
       .trim()
       .replace(/\s+/gu, ' ')
     const line = shortcut + imageMarkdown(image) + (hint ? ' — ' + hint : '')
@@ -666,7 +692,7 @@ export function buildContext(bot: Bot, memory: Memory, messages: Turn[], options
   insertFactsAbove(0)
   if (!searching && !historyShortfall) takeHistory(contextSize)
   if (!opening && start === 1 && messages[0].role === 'assistant') {
-    openingSent = add('[첫 대사] ' + JSON.stringify(render(messages[0].content)), 'history')
+    openingSent = add('[첫 대사] ' + JSON.stringify(messages[0].content), 'history')
   }
   // The original message already carries these props when it fits in history.
   if (
@@ -697,8 +723,10 @@ export function buildContext(bot: Bot, memory: Memory, messages: Turn[], options
       names: [userName, ...bot.characters.map((c) => c.name)],
       people,
       hints: [
-        ...liveFacts.flatMap((f) => f.keywords),
-        ...lore.filter((l) => l.enabled && !l.inverse).flatMap((l) => l.keywords),
+        ...liveFacts.flatMap((f) => f.keywords.map((k) => render(k))),
+        ...lore
+          .filter((l) => l.enabled && !l.inverse)
+          .flatMap((l) => l.keywords.map((k) => render(k, ownerName(l.characterId)))),
         ...enabled.flatMap(triggers),
       ],
     }),
