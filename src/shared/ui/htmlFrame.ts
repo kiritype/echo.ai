@@ -21,7 +21,7 @@ const shell = `<!doctype html><html lang="ko"><head><meta charset="utf-8">
 export function mountHtmlFrame(
   host: HTMLElement,
   fragment: DocumentFragment,
-  images: Map<HTMLImageElement, string>,
+  images: Map<HTMLImageElement, string | Promise<string | undefined>>,
   body?: HTMLElement,
 ) {
   const frame = document.createElement('iframe')
@@ -51,8 +51,15 @@ export function mountHtmlFrame(
 
   // The frame itself cannot request URLs, including URLs in author CSS.
   // Hand it object URLs for images already resolved by the chat image policy.
-  async function loadImage(img: HTMLImageElement, path: string) {
+  async function loadImage(img: HTMLImageElement, source: string | Promise<string | undefined>) {
     try {
+      const path = await source
+      if (abort.signal.aborted) return
+      if (!path) throw Error()
+      if (path.startsWith('blob:')) {
+        img.src = path
+        return
+      }
       const response = await localFetch(path, {
         signal: abort.signal,
         redirect: 'error',
