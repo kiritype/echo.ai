@@ -137,15 +137,15 @@ test('Markdown stays editable and uses only the written template, while updates 
 
 test('portable profiles keep their identity and respect triggers, mute, role, lead and expression format', () => {
   const original = card()
-  assert.doesNotMatch(actorProfile(original), /{{char}}/)
+  assert.match(actorProfile(original), /{{char}}의 책. {{self}}과 {{user}}/)
   const bot = insertActor(work(), original, options)
   const person = bot.characters[1]
   const image = bot.images[0]
   assert.equal(image.characterId, person.id)
   assert.match(image.name, /^actor_[a-f0-9]+$/)
   const result = preview(bot)
-  assert.match(result.system, /진행자는 루나/)
-  assert.match(result.system, /이슬의 책. 이슬과 나/)
+  assert.match(result.system, /진행자는 심야 방송/)
+  assert.match(result.system, /심야 방송의 책. 이슬과 나/)
   assert.match(result.system, /이슬은 새 작가다/)
   assert.ok(result.system.includes('{{img::' + image.name + '}}'))
   assert.doesNotMatch(result.system, /uploads|one\.webp/)
@@ -167,6 +167,31 @@ test('portable profiles keep their identity and respect triggers, mute, role, le
   }
   const off = insertActor(work(), original, { ...options, expressionMode: 'off' })
   assert.doesNotMatch(preview(off).system, /actor_/)
+})
+
+test('work title, local copy and persona remain distinct in roles, expressions and linked lore', () => {
+  const source = card()
+  const names = '{{USER}} · {{char}} · {{self}}'
+  source.description = names
+  source.expressions[0].description = names
+  const bot = insertActor(work(), source, { ...options, role: names })
+  const copy = bot.characters[1]
+  assert.ok(copy.description.startsWith(names))
+  assert.equal(preview(bot).system.match(/나 · 심야 방송 · 이슬/g)?.length, 3)
+  bot.lore.push({
+    id: 'linked',
+    characterId: copy.id,
+    title: '연결한 인물',
+    content: names,
+    enabled: true,
+    always: false,
+    keywords: ['{{self}}'],
+  })
+  assert.match(preview(bot, '이슬을 찾아보자').system, /연결한 인물.*나 · 심야 방송 · 이슬/)
+  bot.lore = []
+  copy.description = '{{self}} · {{self}}'
+  assert.match(preview(bot).system, /이슬 · 이슬/)
+  assert.equal(copy.description, '{{self}} · {{self}}')
 })
 
 test('a relevant expression beyond the initial eight is still offered within the prompt budget', () => {

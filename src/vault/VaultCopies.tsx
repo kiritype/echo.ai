@@ -12,6 +12,7 @@ import {
 } from '../../shared/types.ts'
 import { errorText } from '../shared/api/api.ts'
 import { renderOpening } from '../shared/renderOpening.ts'
+import type { NameRange } from '../../shared/chat/names.ts'
 import { RichText } from '../shared/ui/RichText.tsx'
 import { PersonaSelect } from './personas/PersonaSelect.tsx'
 import { NoteSelect } from './notes/NoteSelect.tsx'
@@ -65,11 +66,13 @@ function chosen(vault: Vault, ids: string[]) {
 
 export function RoomSetup({
   bot,
+  refreshing,
   create,
   source,
   contextSize,
 }: {
   bot: Bot
+  refreshing?: boolean
   source?: Pick<VaultItem, 'kind' | 'id'>
   create: (selection: RoomSelection) => Promise<void>
   contextSize?: number
@@ -89,7 +92,8 @@ export function RoomSetup({
   const selected = vault.items.find((i) => i.id === (person || vault.primaryId))!
   const notes = chosen(vault, ids)
   const opening = bot.openings?.find((s) => s.id === scene)
-  const text = renderOpening(bot, selected.userName, opening?.content ?? bot.greeting)
+  const ranges: NameRange[] = []
+  const text = renderOpening(bot, selected.userName, opening?.content ?? bot.greeting, ranges)
   const conflict = nameConflict(bot, selected.userName)
   const selection: RoomSelection = {
     personaId: selected.id,
@@ -148,7 +152,7 @@ export function RoomSetup({
         )}
         <div className="panel scene-preview">
           {text ? (
-            <RichText bot={bot} content={text} />
+            <RichText bot={bot} content={text} nameRanges={ranges} />
           ) : (
             <small>
               {bot.components.some((c) => c.name === 'Guidance')
@@ -173,6 +177,7 @@ export function RoomSetup({
         <button
           type="button"
           className="primary"
+          disabled={refreshing || (!!scene && !opening)}
           onClick={async () => {
             wait(true)
             warn('')
@@ -186,7 +191,13 @@ export function RoomSetup({
           }}
         >
           <MessageCirclePlus size={16} />
-          {busy ? '방을 여는 중…' : '이 장면으로 시작'}
+          {busy
+            ? '방을 여는 중…'
+            : refreshing
+              ? '작품 갱신 중…'
+              : scene && !opening
+                ? '첫 장면을 다시 선택하세요'
+                : '이 장면으로 시작'}
         </button>
       </div>
     </fieldset>

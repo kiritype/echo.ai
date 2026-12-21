@@ -22,7 +22,7 @@ const bot: Bot = {
   tags: ['여행'],
   cover: '',
   prompt: '{{char}}는 안내원입니다.',
-  greeting: '{{USER}} 님, 저는 {{char}}입니다.',
+  greeting: '{{USER}} 님, {{char}}에 오신 걸 환영합니다.',
   characters: [{ id: 'lead', name: '하린', avatar: '', description: '안내원' }],
   lore: [],
   images: [],
@@ -420,7 +420,7 @@ test('rooms isolate preferences, memory and normalized turn rows, with compact l
   const b = store.create(bot)
   assert.notEqual(a.id, b.id)
   assert.equal(a.messages[0].role, 'assistant')
-  assert.equal(a.messages[0].content, '은하 님, 저는 하린입니다.')
+  assert.equal(a.messages[0].content, '은하 님, 마지막 열차에 오신 걸 환영합니다.')
   assert.equal(a.last, a.messages[0].content)
   const prefs = { ...a.prefs, userName: '새 이름', note: '비밀' }
   store.savePrefs(a, '첫 번째 여행', prefs)

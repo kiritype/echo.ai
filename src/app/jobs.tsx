@@ -408,7 +408,7 @@ export function JobList({
   chat,
   connected,
 }: {
-  library: Library
+  library: Pick<Library, 'rooms'>
   jobs: Job[]
   chat: (id: string) => void
   connected: boolean

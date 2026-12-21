@@ -20,14 +20,14 @@ test('reading defaults follow the theme and preserve unhighlighted rooms', () =>
   }
 })
 
-test('the general tab exposes independent color pickers and previews the room draft', async (t) => {
+test('the reading tab exposes independent color pickers and previews the room draft', async (t) => {
   const vite = await createServer({
     configFile: false,
     server: { middlewareMode: true, hmr: false, ws: false, watch: null },
     optimizeDeps: { noDiscovery: true },
   })
   t.after(() => vite.close())
-  const { GeneralSettings } = await vite.ssrLoadModule('/src/chat/session/GeneralSettings.tsx')
+  const { ReadingSettings } = await vite.ssrLoadModule('/src/chat/session/ReadingSettings.tsx')
   const render = (custom: boolean) => {
     const prefs = custom
       ? {
@@ -43,14 +43,7 @@ test('the general tab exposes independent color pickers and previews the room dr
           },
         }
       : { dialogue: false, fontSize: 15, lineHeight: 1.95 }
-    return renderToStaticMarkup(
-      createElement(GeneralSettings, {
-        prefs,
-        room: { messages: [] },
-        title: '여행',
-        link: () => null,
-      }),
-    )
+    return renderToStaticMarkup(createElement(ReadingSettings, { prefs }))
   }
   const old = render(false)
   assert.equal(old.match(/type="color"/g)?.length, 3)

@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, useLayoutEffect, useMemo, type CSSProperties } from 'react'
 import {
   Asterisk,
+  Cloud,
   BookOpen,
   Download,
   Info,
@@ -17,7 +18,9 @@ import {
   NotebookText,
   UserRound,
 } from 'lucide-react'
-import { enterSends } from './composerInput.ts'
+import { composerRuns, enterSends } from './composerInput.ts'
+import { readingStyle } from '../../shared/chat/reading.ts'
+import { renderNames } from '../../shared/chat/names.ts'
 import type { Room, Settings } from '../../shared/types.ts'
 import type { Job } from '../../shared/jobs.ts'
 import { QuickModels } from './QuickModels.tsx'
@@ -57,6 +60,7 @@ export function useChatInput(room: Room) {
 
 type Props = {
   room: Room
+  workTitle: string
   remote?: boolean
   editWork: () => void
   draft: ReturnType<typeof useChatInput>
@@ -73,6 +77,7 @@ type Props = {
 
 export function Composer({
   room,
+  workTitle,
   remote,
   editWork,
   draft,
@@ -90,6 +95,37 @@ export function Composer({
   const { panelState, panel, savingCast, hasDraft } = drawer
   const { activeJob, sending } = progress
   const recording = activeJob?.stage === 'memory'
+  const value = activeJob?.kind === 'send' && !recording ? '' : input
+  const { prefs } = room
+  const message = value.trim()
+  const preview = renderNames(message, { title: workTitle, userName: prefs.userName })
+  const [composing, setComposing] = useState(false)
+  const mirror = useRef<HTMLDivElement>(null)
+  const runs = useMemo(() => composerRuns(value, prefs.dialogue), [value, prefs.dialogue])
+  const highlight = !composing && runs.some((run) => run.kind)
+  function sync() {
+    const node = area.current
+    const layer = mirror.current
+    if (!node || !layer) return
+    layer.style.width = node.clientWidth + 'px'
+    layer.scrollTop = node.scrollTop
+    layer.scrollLeft = node.scrollLeft
+  }
+  function fit() {
+    const node = area.current
+    if (!node) return
+    const top = node.scrollTop
+    node.style.height = 'auto'
+    node.style.height = Math.min(node.scrollHeight, 180) + 'px'
+    node.scrollTop = top
+    sync()
+  }
+  useLayoutEffect(fit, [value, highlight])
+  useLayoutEffect(() => {
+    const observer = new ResizeObserver(fit)
+    observer.observe(area.current!.parentElement!)
+    return () => observer.disconnect()
+  }, [area])
   return (
     <div className="composer">
       <div className="row">
@@ -102,26 +138,45 @@ export function Composer({
         >
           <Plus size={18} />
         </button>
-        <textarea
-          rows={1}
-          aria-label="메시지"
-          enterKeyHint="enter"
-          ref={area}
-          value={activeJob?.kind === 'send' && !recording ? '' : input}
-          placeholder={recording ? '다음 메시지 작성 · 기억 갱신 후 전송 가능' : '메시지 입력...'}
-          onChange={(e) => set(e.target.value)}
-          disabled={sending || activeJob?.stage === 'answer'}
-          onKeyDown={(e) => {
-            if (e.key !== 'Enter') return
-            const mobile =
-              matchMedia('(pointer: coarse)').matches ||
-              (!!remote && matchMedia('(max-width: 780px)').matches)
-            if (enterSends(e.nativeEvent, mobile)) {
-              e.preventDefault()
-              send()
-            }
-          }}
-        />
+        <div className="composer-field" style={readingStyle(prefs) as CSSProperties}>
+          {highlight && (
+            <div ref={mirror} className="composer-colors" aria-hidden="true">
+              {runs.map(({ text, kind, italic }, i) =>
+                kind ? (
+                  <span key={i} className={'echo-rich-' + kind + (italic ? ' echo-rich-action' : '')}>
+                    {text}
+                  </span>
+                ) : (
+                  text
+                ),
+              )}
+              {value.endsWith('\n') && '\u200b'}
+            </div>
+          )}
+          <textarea
+            rows={1}
+            aria-label="메시지"
+            enterKeyHint="enter"
+            ref={area}
+            value={value}
+            onScroll={sync}
+            onCompositionStart={() => setComposing(true)}
+            onCompositionEnd={() => setComposing(false)}
+            placeholder={recording ? '다음 메시지 작성 · 기억 갱신 후 전송 가능' : '메시지 입력...'}
+            onChange={(e) => set(e.target.value)}
+            disabled={sending || activeJob?.stage === 'answer'}
+            onKeyDown={(e) => {
+              if (e.key !== 'Enter') return
+              const mobile =
+                matchMedia('(pointer: coarse)').matches ||
+                (!!remote && matchMedia('(max-width: 780px)').matches)
+              if (enterSends(e.nativeEvent, mobile)) {
+                e.preventDefault()
+                send()
+              }
+            }}
+          />
+        </div>
         {activeJob ? (
           <button className="send" title="생성 중지" onClick={() => stop(activeJob)}>
             <Square size={14} fill="currentColor" />
@@ -137,34 +192,51 @@ export function Composer({
           </button>
         )}
       </div>
+      {preview !== message && (
+        <div className="composer-preview" aria-label="이름 적용 미리보기">
+          <strong>이름 적용</strong> {preview}
+        </div>
+      )}
       <div className="quick row">
-        <RoomShortcuts room={room} settings={settings} show={() => panel('quick')} />
         <QuickModels settings={settings} open={() => open('settings')} save={saveSettings} remote={remote} />
+        <RoomShortcuts room={room} settings={settings} show={panel} />
       </div>
       {popup && (
         <>
           <button className="dismiss" aria-label="메뉴 닫기" onClick={() => pop(undefined)} />
           <div className={'popover ' + popup}>
-            <button
-              disabled={busy}
-              onClick={() => {
-                pop(undefined)
-                wrap('*')
-              }}
-            >
-              <Asterisk size={16} />
-              행동
-            </button>
-            <button
-              disabled={busy}
-              onClick={() => {
-                pop(undefined)
-                wrap('"')
-              }}
-            >
-              <Quote size={16} />
-              대사
-            </button>
+            <div className="composer-format" role="group" aria-label="문장 서식">
+              <button
+                disabled={busy}
+                onClick={() => {
+                  pop(undefined)
+                  wrap('*')
+                }}
+              >
+                <Asterisk size={16} />
+                행동
+              </button>
+              <button
+                disabled={busy}
+                onClick={() => {
+                  pop(undefined)
+                  wrap('"')
+                }}
+              >
+                <Quote size={16} />
+                대사
+              </button>
+              <button
+                disabled={busy}
+                onClick={() => {
+                  pop(undefined)
+                  wrap("'")
+                }}
+              >
+                <Cloud size={16} />
+                속마음
+              </button>
+            </div>
             <button
               disabled={hasDraft}
               onClick={() => {
@@ -179,7 +251,7 @@ export function Composer({
               disabled={panelState === 'busy'}
               onClick={() => {
                 pop(undefined)
-                panel('quick')
+                panel('reading')
               }}
             >
               <SlidersHorizontal size={16} />

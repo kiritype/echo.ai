@@ -86,14 +86,14 @@ test('injects cast, persona, summary, directional relationships, local image nam
   const turns = [assistant(bot.greeting), user('등대에서 만나자.')]
   const { system, messages } = buildContext(bot, memory, turns, options)
   for (const key of [
-    '노아의 시점에서 유진',
+    '안개 항구의 시점에서 유진',
     '선장',
     '여행가',
     memory.summary,
     '동료',
     '함께 일한다.',
     '안녕, 유진.',
-    '노아가 살던 곳.',
+    '안개 항구가 살던 곳.',
     '![밤](asset:밤)',
     '독립된 줄이나 JSX 코드 블록',
     'Status',
@@ -240,7 +240,7 @@ test('retry guidance costs room tokens and never acts as a cast, lore or fact tr
   assert.deepEqual(guided.activatedLore, ['l1'])
   assert.deepEqual(guided.activatedFacts, ['f1'])
   assert.deepEqual(guided.messages, turns)
-  assert.match(guided.system, /이번 답변에만.*\n"연 금고 LIGHT {{char}}"/)
+  assert.match(guided.system, /이번 답변에만.*\n"연 금고 LIGHT 안개 항구"/)
   assert.ok(guided.inputParts.room > normal.inputParts.room)
   assert.equal(
     Object.values(guided.inputParts).reduce((n, value) => n + value, 0),
@@ -251,7 +251,7 @@ test('retry guidance costs room tokens and never acts as a cast, lore or fact tr
 
 test('turns and retries reuse the same long system prefix without freezing the latest scene', () => {
   const lead = { ...bot.characters[0], description: '등대지기'.repeat(600) + ' 🌊' }
-  const story = { ...bot, prompt: '{{char}}의 항구', characters: [lead, bot.characters[1]] }
+  const story = { ...bot, prompt: '{{char}}의 새벽', characters: [lead, bot.characters[1]] }
   const setup = {
     ...options,
     platformPrompt: '장면을 이어 간다.',
@@ -264,7 +264,7 @@ test('turns and retries reuse the same long system prefix without freezing the l
   const retry = buildContext(story, updated, turns, { ...setup, retryGuidance: '한 문단으로.' })
   const fixed = [
     setup.platformPrompt,
-    '노아의 항구',
+    '안개 항구의 새벽',
     '유진의 대사는 쓰지 않는다.',
     '[사용자] 유진 여행가',
     '[등장인물] 노아 ' + lead.description,
@@ -426,7 +426,7 @@ test('gallery prompts pair local keys with scene descriptions, without exposing 
   const picture = botSchema.parse({ ...bot, lore: [], images })
   assert.deepEqual(picture.images, images)
   const { system } = buildContext(picture, memory, [user('도착했다.')], options)
-  assert.match(system, /\{\{img::부두_밤\}\}.*!\[부두_밤\]\(asset:부두_밤\).*노아와 밤에 항구에 도착할 때/)
+  assert.match(system, /\{\{img::부두_밤\}\}.*!\[부두_밤\]\(asset:부두_밤\).*안개 항구와 밤에 항구에 도착할 때/)
   assert.ok(system.includes('{{img::sky-2}}'))
   assert.doesNotMatch(system, /private-|\.webp|undefined/)
   const long = { ...images[0], description: '가'.repeat(2000) }
@@ -655,7 +655,7 @@ test('rejects malformed and wrong-shaped model output instead of clobbering memo
 })
 
 test('character scans count user exchanges independently of the sent history and four-message lore scan', () => {
-  const guest = { ...bot.characters[0], always: false, keywords: ['Captain', '검은 고양이'] }
+  const guest = { ...bot.characters[0], always: false, keywords: ['Captain', '검은 고양이', bot.title] }
   function active(messages: Turn[], scanTurns?: number, includeOpening?: boolean) {
     const characters = [{ ...guest, scanTurns, includeOpening }, bot.characters[1]]
     const context = buildContext({ ...bot, characters }, memory, messages, { ...options, historyTurns: 0 })
@@ -675,10 +675,10 @@ test('character scans count user exchanges independently of the sent history and
   assert.deepEqual(active(opening), ['1', '2'])
   assert.deepEqual(active(opening, 2), ['2'])
   assert.deepEqual(active(opening, 3, false), ['2'])
-  // An edited first message can contain a macro that is expanded in the sent scene.
+  // Both an edited opening and the next input use the work title to match keywords.
   assert.deepEqual(active([assistant('안녕, {{CHAR}}.'), user('안녕')]), ['1', '2'])
   assert.deepEqual(active([assistant('안녕, {{CHAR}}.'), user('안녕')], 3, false), ['2'])
-  assert.deepEqual(active([user('리터럴 {{CHAR}}')]), ['2'])
+  assert.deepEqual(active([user('입력 {{CHAR}}')]), ['1', '2'])
   assert.deepEqual(active([user('~~~jsx\n<Status label="노아" />\n~~~\n<Status label="Captain" />')]), ['2'])
   const backlog = Array.from({ length: 19 }, () => [user('안녕'), assistant('응')]).flat()
   assert.deepEqual(active([user('노아'), assistant('네'), ...backlog], 20), ['1', '2'])
@@ -719,14 +719,14 @@ test('disabled profiles and their relationships stay out of both models without 
   const turns = [user('노아와 연은?')]
   const context = buildContext(story, memory, turns, options)
   assert.deepEqual(context.activatedCharacters, ['2'])
-  assert.match(context.system, /연의 시점/)
+  assert.match(context.system, /안개 항구의 시점/)
   assert.doesNotMatch(context.system, /등대지기|함께 일한다/)
   assert.deepEqual(context.messages, turns)
   const spec = extractionPrompt(story, memory, turns, '유진', 4096, {
     summaryLength: 200,
     summaryGuide: '{{char}}에게 집중',
   })
-  assert.match(spec.system, /연에게 집중/)
+  assert.match(spec.system, /안개 항구에게 집중/)
   const payload = JSON.parse(spec.messages[0].content)
   assert.deepEqual(payload.participants, ['유진', '연'])
   assert.deepEqual(payload.previousRelations, [])

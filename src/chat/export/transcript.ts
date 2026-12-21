@@ -1,6 +1,6 @@
 import { combinedBot } from '../../../shared/characters/cast.ts'
 import { widgetPackKey } from '../../../shared/works/imageKeys.ts'
-import { richBlocks } from '../../../shared/chat/replyMarkdown.ts'
+import { displayBlocks } from '../../../shared/chat/replyMarkdown.ts'
 import type { Bot, Room } from '../../../shared/types.ts'
 import { resolveLocalImage, widgetImage } from '../../shared/ui/RichText.tsx'
 import { galleryKey as widgetKey } from '../../widgets/ReactWidget.tsx'
@@ -129,13 +129,16 @@ export function transcript(room: Room, work: Bot, markup = readMarkup): Transcri
     // preserve the message as plain text without exposing image addresses.
     let blocks: (MarkupPart | { jsx: string })[]
     try {
-      blocks = richBlocks(content, bot.components, (href) => {
+      const imageSlot = (href: string) => {
         // Slot numbering is per message and must match server/media/replyImages.
         // Only this callback can give Markdown images an opaque reference.
         const ref = 'asset:reply-' + crypto.randomUUID()
         slots.set(ref, { href, slot: slots.size })
         return ref
-      }).flatMap<MarkupPart | { jsx: string }>(({ jsx, html }) =>
+      }
+      const ranges = index === 0 ? room.openingNames : undefined
+      const displayed = displayBlocks(content, bot, room.prefs.userName, imageSlot, undefined, ranges)
+      blocks = displayed.flatMap<MarkupPart | { jsx: string }>(({ jsx, html }) =>
         jsx !== undefined ? [{ jsx }] : markup(html ?? ''),
       )
     } catch {

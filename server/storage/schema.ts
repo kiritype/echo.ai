@@ -317,6 +317,7 @@ export const settingsSchema = z
   }) satisfies z.ZodType<Settings>
 
 export const roomSelectionSchema = z.object({
+  workUpdated: z.int().optional(),
   openingId: idSchema.optional(),
   personaId: uuidSchema.optional(),
   noteIds: z

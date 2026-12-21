@@ -118,6 +118,7 @@ export function contextChunks(
   through: number,
   participants: ReadonlyMap<string, { id?: string; name?: string; enabled?: boolean } | boolean>,
   distinguishNamesakes = false,
+  render?: (text: string) => string,
 ): ContextChunk[] {
   const records = chunks.filter((chunk) => chunk.turn <= through)
   const display = new Map(participants)
@@ -136,7 +137,8 @@ export function contextChunks(
       }
     }
   }
-  const clean = (text: string) => (ambiguous.size ? plainNames(text, display) : text)
+  const cleanLabel = (text: string) => (ambiguous.size ? plainNames(text, display) : text)
+  const clean = (text: string) => (render ? render(cleanLabel(text)) : cleanLabel(text))
   const current = effectiveFacts(memory.facts, participants).filter((f) => !f.pending)
   const facts = new Map(plainFacts(current, display, ambiguous).map((fact) => [fact.id, fact]))
   const labels = new Map<string, string>()
@@ -171,12 +173,12 @@ export function contextChunks(
     return {
       ...chunk,
       summary: clean(chunk.summary),
-      keywords: ambiguous.size ? [...new Set(chunk.keywords.map(clean))] : chunk.keywords,
-      characters: ambiguous.size ? [...new Set(characters.map(clean))] : characters,
+      keywords: ambiguous.size || render ? [...new Set(chunk.keywords.map(clean))] : chunk.keywords,
+      characters: ambiguous.size ? [...new Set(characters.map(cleanLabel))] : characters,
       relations,
       ...(ids.size && { characterIds: [...ids] }),
       ...(states.length && { states }),
-      facts: linked.filter(currentFact).map((fact) => fact.content),
+      facts: linked.filter(currentFact).map((fact) => (render ? render(fact.content) : fact.content)),
     }
   })
 }
