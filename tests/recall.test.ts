@@ -23,7 +23,7 @@ const bot: Bot = {
   components: [],
   images: [],
 }
-const opts = { userName: '민지', persona: '', platformPrompt: '', contextSize: 8192 }
+const opts = { userName: '민지', persona: '', platformPrompt: '', contextSize: 8192, historyTurns: 10 }
 const memory: Memory = { summary: '', relations: [], facts: [] }
 const user = (content: string): Turn => ({ role: 'user', content })
 const assistant = (content: string): Turn => ({ role: 'assistant', content })
@@ -289,21 +289,28 @@ test('old room defaults are resolved on read, explicit overrides survive and inv
   store.saveBot(bot)
   const room = store.create(bot)
   const { recall, ...prefs } = room.prefs
-  assert.equal(prefs.historyTurns, 10)
-  assert.deepEqual(recall, defaultRecall)
+  assert.equal(prefs.historyTurns, 6)
+  assert.equal(prefs.chunkTurns, 6)
+  assert.equal(prefs.sensitivity, 50)
+  assert.deepEqual(recall, { enabled: true, limit: 8, budget: 4096 })
   for (const n of [8, 0, 1, 20]) {
     const raw = JSON.stringify({ ...prefs, historyTurns: n })
     store.db.prepare('UPDATE rooms SET prefs=? WHERE id=?').run(raw, room.id)
     const upgraded = store.room(room.id)
     assert.deepEqual(upgraded.prefs.recall, defaultRecall)
-    assert.equal(upgraded.prefs.historyTurns, n === 8 ? 10 : n)
+    assert.equal(upgraded.prefs.historyTurns, n === 8 ? 6 : n)
     assert.equal(store.db.prepare('SELECT prefs FROM rooms WHERE id=?').get(room.id)?.prefs, raw)
   }
-  const explicit = { ...prefs, historyTurns: 8, recall: { enabled: false, budget: 512, limit: 3 } }
-  assert.ok(prefsSchema.safeParse(explicit).success)
-  store.savePrefs(room, room.title, explicit)
-  assert.deepEqual(store.room(room.id).prefs, explicit)
-  for (const invalid of [{ budget: 255 }, { budget: 16385 }, { limit: 0 }, { limit: 11 }, { enabled: 0 }])
+  for (const explicit of [
+    { ...prefs, historyTurns: 8, recall: { enabled: false, budget: 512, limit: 3 } },
+    { ...prefs, historyTurns: 10, chunkTurns: 20, recall: { ...defaultRecall, limit: 5 } },
+    { ...prefs, historyTurns: 10, chunkTurns: 10, sensitivity: 75, recall: { ...defaultRecall, limit: 12 } },
+  ]) {
+    assert.ok(prefsSchema.safeParse(explicit).success)
+    store.savePrefs(room, room.title, explicit)
+    assert.deepEqual(store.room(room.id).prefs, explicit)
+  }
+  for (const invalid of [{ budget: 255 }, { budget: 16385 }, { limit: 0 }, { limit: 13 }, { enabled: 0 }])
     assert.ok(!prefsSchema.safeParse({ ...prefs, recall: { ...defaultRecall, ...invalid } }).success)
 })
 

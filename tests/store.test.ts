@@ -93,10 +93,10 @@ test('upgrading existing conversations builds local chunks without modifying ori
       contextSize: 65536,
     },
   )
-  assert.deepEqual(spec.messages.slice(0, -1), turns.slice(-20))
+  assert.deepEqual(spec.messages.slice(0, -1), turns.slice(-12))
   assert.deepEqual(
     spec.recallReport?.included.map((m) => m.turn),
-    [18, ...Array.from({ length: 20 }, (_, i) => 71 + i)],
+    [18, 89, 90, 91, 92, 93, 94],
   )
   assert.deepEqual(original(), before)
   assert.equal(store.db.prepare('SELECT count(*) n FROM turn_chunks').get()?.n, 0)

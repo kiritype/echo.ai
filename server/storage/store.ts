@@ -18,15 +18,22 @@ import type {
 import { loreCounts, type TokenReceipt } from '../../shared/chat/tokenReceipt.ts'
 import {
   completedTurns,
-  defaultChatInput,
-  defaultChunkTurns,
-  defaultHistoryTurns,
   defaultPrompts,
-  defaultRecall,
-  defaultSensitivity,
   primaryCharacter,
   type RoomSelection,
 } from '../../shared/types.ts'
+import {
+  chatDefaults,
+  defaultChunkTurns,
+  defaultFactLimit,
+  defaultHistoryTurns,
+  defaultLoreBudget,
+  defaultRecall,
+  defaultSearchMode,
+  defaultSensitivity,
+  defaultSummaryLength,
+  memoryDefaults,
+} from '../../shared/defaults.ts'
 import { forStorage, resolveSettings } from '../models/connections.ts'
 import { labValues, mergeLabs, roomOverrides, type LegacyLabSettings } from '../../labs/registry.ts'
 import { changeVault, readVault, roomCopies, syncProfile } from '../works/vault.ts'
@@ -47,7 +54,6 @@ import { DEFAULT_URLS } from '../models/providers.ts'
 import type { ModelConfig } from '../../shared/models/config.ts'
 import { initialLibrarySchema } from './schema.ts'
 import { buildContext } from '../memory/memory.ts'
-import { defaultMemorySize } from '../memory/prompt.ts'
 import { backupBeforeUpgrade, initializeDatabase } from './database.ts'
 import { importedBot, readMemory, snapshotMapper, writeMemory } from './records.ts'
 import { copyChunks, readChunks, recordChunks, type ChunkRow } from '../memory/chunks.ts'
@@ -138,8 +144,8 @@ const local: ModelConfig = {
   baseUrl: DEFAULT_URLS.lmstudio,
   apiKey: '',
   model: '',
-  temperature: 0.8,
-  maxTokens: 3072,
+  temperature: chatDefaults.temperature,
+  maxTokens: chatDefaults.output,
 }
 const defaults: Settings = {
   ...defaultPrompts,
@@ -147,11 +153,11 @@ const defaults: Settings = {
   userName: '여행자',
   persona: '',
   chat: local,
-  memory: { ...local, temperature: 0.2, maxTokens: 1536 },
-  separate: false,
-  interval: 1,
-  contextSize: defaultChatInput,
-  memorySize: defaultMemorySize,
+  memory: { ...local, temperature: memoryDefaults.temperature, maxTokens: memoryDefaults.output },
+  separate: memoryDefaults.separate,
+  interval: memoryDefaults.interval,
+  contextSize: chatDefaults.input,
+  memorySize: memoryDefaults.input,
 }
 
 // Apply the old shipped defaults in memory only. A later explicit choice of
@@ -219,14 +225,14 @@ function initialPrefs(
     noImpersonation: true,
     maxTokens: s.chat.maxTokens,
     temperature: s.chat.temperature,
-    loreBudget: defaults?.loreBudget ?? 4000,
+    loreBudget: defaults?.loreBudget ?? defaultLoreBudget,
     historyTurns: defaultHistoryTurns,
     chunkTurns: defaultChunkTurns,
     sensitivity: defaultSensitivity,
-    searchMode: 'hybrid',
+    searchMode: defaultSearchMode,
     recall: { ...defaultRecall },
-    factLimit: 20,
-    summaryLength: 300,
+    factLimit: defaultFactLimit,
+    summaryLength: defaultSummaryLength,
     summaryGuide: defaults?.summaryGuide ?? '',
     fontSize: 15,
     lineHeight: 1.95,
@@ -519,7 +525,7 @@ export class Store {
         // Do not start sending earlier chunks in a room that opted out of retrieval before this setting existed.
         chunkTurns: savedPrefs.recall.enabled ? defaultChunkTurns : 0,
         sensitivity: defaultSensitivity,
-        searchMode: 'hybrid',
+        searchMode: defaultSearchMode,
         ...savedPrefs,
       },
       messages: rows.map(({ role, content }) => ({ role, content })),

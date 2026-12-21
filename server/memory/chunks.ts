@@ -1,5 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite'
 import type { ContextChunk, Memory, Room, Turn, TurnChunk } from '../../shared/types.ts'
+import { defaultSummaryLength } from '../../shared/defaults.ts'
 import { characterNameKey as normalize, currentFact, factKey } from '../../shared/types.ts'
 import { withoutGalleryImages } from '../../shared/works/gallery.ts'
 import { localKeywords } from './recallRank.ts'
@@ -45,7 +46,7 @@ function localChunk(turn: number, input: string, answer: string, limit: number):
 }
 
 // Materialize exactly one view per completed exchange. Greeting and a pending input never get a chunk.
-export function readChunks(rows: ChunkRow[], memory: Memory, limit = 300) {
+export function readChunks(rows: ChunkRow[], memory: Memory, limit = defaultSummaryLength) {
   const factsByTurn = new Map<number, string[]>()
   for (const fact of memory.facts) {
     if (!fact.validFrom || fact.manual) continue

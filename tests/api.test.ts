@@ -1284,7 +1284,7 @@ test('guided retry preview rewinds the answer and summary and the instruction is
 
 test('batched memory stores a chunk per pair, remaps fact links on branches and invalidates stale summaries', async (t) => {
   const { api, path, initial, send, replies } = await setup(t)
-  assert.equal(initial.prefs.chunkTurns, 20)
+  assert.equal(initial.prefs.chunkTurns, 6)
   assert.equal(initial.prefs.sensitivity, 50)
   const prefs = { ...initial.prefs, historyTurns: 1, chunkTurns: 1, memoryInterval: 2 }
   await api(path + '/prefs', { title: initial.title, prefs })
@@ -1347,9 +1347,10 @@ test('batched memory stores a chunk per pair, remaps fact links on branches and 
   assert.deepEqual((await api('rooms/' + branch.id)).chunks, branch.chunks)
 })
 
-test('recall keeps ten full pairs, searches older turns and only sends those chunks to the writer', async (t) => {
+test('recall keeps six full pairs, searches older turns and only sends those chunks to the writer', async (t) => {
   const { api, path, initial, send, replies, calls } = await setup(t)
-  assert.equal(initial.prefs.historyTurns, 10)
+  assert.equal(initial.prefs.historyTurns, 6)
+  assert.equal(initial.prefs.recall?.limit, 8)
   await api(path + '/prefs', {
     title: initial.title,
     prefs: { ...initial.prefs, chunkTurns: 0, sensitivity: 100, searchMode: 'keyword' },
@@ -1357,7 +1358,7 @@ test('recall keeps ten full pairs, searches older turns and only sends those chu
   const pairs = [
     ['기상관측소 도착', '칠보단추 발견'],
     ['회중시계 수리', '자개함에 보관'],
-    ...Array.from({ length: 9 }, (_, i) => ['산책 ' + i, '바람이 잔잔하다 ' + i]),
+    ...Array.from({ length: 5 }, (_, i) => ['산책 ' + i, '바람이 잔잔하다 ' + i]),
     ['언덕에 올랐다', '멀리 기상관측소 건물이 보인다'],
   ]
   for (const [i, [input, answer]] of pairs.entries()) {
@@ -1369,10 +1370,10 @@ test('recall keeps ten full pairs, searches older turns and only sends those chu
   const room = await api(path)
   const content = '회중시계 어디 있어?'
   const preview = await api<Context>(path + '/context', { content })
-  assert.equal(preview.turnNumber, 13)
-  assert.equal(preview.historyAvailable, 12)
-  assert.equal(preview.historyIncluded, 10)
-  assert.deepEqual(preview.messages, [...room.messages.slice(-20), { role: 'user', content }])
+  assert.equal(preview.turnNumber, 9)
+  assert.equal(preview.historyAvailable, 8)
+  assert.equal(preview.historyIncluded, 6)
+  assert.deepEqual(preview.messages, [...room.messages.slice(-12), { role: 'user', content }])
   const report = preview.recallReport
   assert.ok(report?.enabled)
   assert.equal(report.matches, 2)

@@ -1,4 +1,5 @@
 import type { Bot } from '../../shared/types.ts'
+import { defaultLoreBudget } from '../../shared/defaults.ts'
 import { scopedWorkAssets } from '../../shared/works/workAssets.ts'
 import { loreDependencyIssue } from '../../shared/works/lore.ts'
 import { widgetTupleSchema } from '../../shared/widgets/widgetTuple.ts'
@@ -12,7 +13,7 @@ export const assetName = /^[가-힣a-zA-Z0-9_-]+$/
 const clean = (values: string[]) => [...new Set(values.map((v) => v.trim()).filter(Boolean))]
 
 export function roomDefaults(draft: Bot) {
-  return draft.roomDefaults ?? { loreBudget: 4000, summaryGuide: '' }
+  return draft.roomDefaults ?? { loreBudget: defaultLoreBudget, summaryGuide: '' }
 }
 
 export function validateDraft(draft: Bot, activeImages: Bot['images']) {

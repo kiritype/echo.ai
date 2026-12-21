@@ -32,7 +32,7 @@ test('room memory controls show disjoint ranges, continuous sensitivity and an a
           prefs: {
             userName: '테스트',
             maxTokens: 500,
-            historyTurns: 10,
+            historyTurns: 6,
             factLimit: 20,
             summaryLength: 500,
             memoryPromptOverride: null,
@@ -45,9 +45,9 @@ test('room memory controls show disjoint ranges, continuous sensitivity and an a
     )
   const html = render()
   assert.match(html, /aria-pressed="true">기본</)
-  assert.match(html, /최근 원문<small>91~100턴/)
-  assert.match(html, /이전 청크 전문<small>71~90턴/)
-  assert.match(html, /검색 결과<small>1~70턴 중/)
+  assert.match(html, /최근 원문<small>95~100턴/)
+  assert.match(html, /이전 청크 전문<small>89~94턴/)
+  assert.match(html, /검색 결과<small>1~88턴 중/)
   assert.match(html, /aria-label="이전 청크 자동 검색".*aria-pressed="true">키워드\+의미</)
   assert.match(html, /이 PC에서 뜻도 비교합니다. 검색 결과가 없을 수 있습니다/)
   assert.match(html, /의미 검색을 사용할 수 없으면 키워드로만 찾습니다/)
@@ -55,7 +55,15 @@ test('room memory controls show disjoint ranges, continuous sensitivity and an a
   assert.match(keyword, /aria-pressed="true">키워드</)
   assert.match(keyword, /이 PC에서 일치하는 단어로만 찾습니다/)
   assert.doesNotMatch(keyword, /의미 검색을 사용할 수 없으면/)
-  assert.match(html, /aria-label="검색 결과"[^>]*min="1" max="10"[^>]*value="5"/)
+  assert.match(html, /aria-label="검색 결과"[^>]*min="1" max="12"[^>]*value="8"/)
+  const compact = render({ historyTurns: 4, chunkTurns: 4, sensitivity: 25, recall: { ...defaultRecall, limit: 6 } })
+  assert.match(compact, /aria-pressed="true">간결하게</)
+  const wide = { historyTurns: 10, chunkTurns: 10, sensitivity: 75, recall: { ...defaultRecall, limit: 12 } }
+  assert.match(render(wide), /aria-pressed="true">넉넉하게</)
+  assert.match(render(wide), /aria-label="검색 결과"[^>]*max="12"[^>]*value="12"/)
+  const wideManual = render({ ...wide, recall: { ...wide.recall, enabled: false } })
+  assert.match(wideManual, /aria-label="직접 선택"[^>]*max="10"[^>]*value="10"/)
+  assert.match(wideManual, /aria-pressed="true">넉넉하게</)
   assert.match(html, /aria-label="검색 감도"[^>]*min="0" max="100" step="1"[^>]*value="50"/)
   assert.match(html, /관련 없는 내용도 섞일 수 있습니다. 낮추면 더 적은 기억을 찾습니다/)
   assert.doesNotMatch(html, /<details[^>]*open=/)
@@ -63,7 +71,7 @@ test('room memory controls show disjoint ranges, continuous sensitivity and an a
   assert.match(html, /외부 모델에 전송/)
   const manual = render({ recall: { ...defaultRecall, enabled: false } })
   assert.match(manual, /aria-pressed="true">사용 안 함</)
-  assert.match(manual, /aria-label="직접 선택"[^>]*value="5"/)
+  assert.match(manual, /aria-label="직접 선택"[^>]*value="8"/)
   assert.doesNotMatch(manual, /aria-label="검색 결과"/)
   assert.match(manual, /aria-label="검색 감도"[^>]*disabled/)
   assert.match(manual, /낮추면 더 적은 기억/)
@@ -73,7 +81,7 @@ test('room memory controls show disjoint ranges, continuous sensitivity and an a
   assert.match(off, /aria-label="이전 청크 전문"[^>]*disabled/)
   assert.doesNotMatch(off, /aria-label="검색 결과"/)
   const noChunks = render({ chunkTurns: 0, sensitivity: 0 })
-  assert.match(noChunks, /검색 결과<small>1~90턴 중/)
+  assert.match(noChunks, /검색 결과<small>1~94턴 중/)
   assert.match(noChunks, /aria-label="검색 감도"[^>]*value="0"/)
   assert.match(render({ sensitivity: 100 }), /aria-label="검색 감도"[^>]*value="100"/)
   const custom = render({ historyTurns: 3, recall: { enabled: true, limit: 2, budget: 768 } }, 'lmstudio')
@@ -160,10 +168,12 @@ test('recall details show omissions and excerpts but only the preview exposes ma
   const automaticOff = panel(true, {
     ...empty,
     enabled: false,
+    limit: 12,
     matches: 1,
     included: [{ turn: 4, source: 'pin', hits: 0, excerpt: false, tokens: 90 }],
   })
   assert.match(automaticOff, /직접 선택 1턴.*자동 검색 꺼짐.*고정 1턴/)
+  assert.match(automaticOff, /직접 선택 최대 10턴/)
   assert.doesNotMatch(automaticOff, /검색 감도|키워드로 대체|키워드\+의미/)
   assert.match(panel(true, none, 10), /오래된 대화 없음/)
   assert.match(panel(true, none), /일치하는 대화 없음/)

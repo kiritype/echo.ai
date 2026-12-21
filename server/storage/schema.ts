@@ -8,6 +8,7 @@ import { conditionalLoreSchema, roomVariablesSchema } from '../../shared/works/c
 import { widgetTupleSchema } from '../../shared/widgets/widgetTuple.ts'
 import { relationPair, sameEndpoint } from '../../shared/characters/characterNames.ts'
 import { defaultPrompts } from '../../shared/types.ts'
+import { maxRecallTurns } from '../../shared/defaults.ts'
 import { labIds, roomLabIds } from '../../labs/registry.ts'
 import type { Bot, MemorySnapshot, ModelConfig, Prefs, Settings } from '../../shared/types.ts'
 
@@ -372,7 +373,7 @@ export const prefsSchema = z.object({
   recall: z
     .object({
       enabled: z.boolean(),
-      limit: z.int().min(1).max(10),
+      limit: z.int().min(1).max(maxRecallTurns),
       budget: z.int().min(256).max(16384),
     })
     .optional(),

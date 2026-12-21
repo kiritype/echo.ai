@@ -10,7 +10,9 @@ import type { AssetBinding } from './works/gallery.ts'
 import type { ConditionalLore } from './works/conditionalLore.ts'
 import type { WidgetTuple } from './widgets/widgetTuple.ts'
 import type { LabValues, RoomLabChoices } from '../labs/registry.ts'
+import type { defaultRecall } from './defaults.ts'
 export type { ModelConfig, Provider, Turn }
+export { defaultChunkTurns, defaultHistoryTurns, defaultRecall, defaultSensitivity, maxOnceTurns } from './defaults.ts'
 
 export type Character = {
   assets?: AssetBinding[]
@@ -270,13 +272,6 @@ export function copyPersona({ id, version, userName, avatar, content }: VaultIte
 export function copyNote({ id, version, title, content }: VaultItem): Prefs['notes'][number] {
   return { id: crypto.randomUUID(), title, content, enabled: true, source: { id, version } }
 }
-
-export const defaultChatInput = 100_000
-export const defaultHistoryTurns = 10
-export const defaultChunkTurns = 20
-export const defaultSensitivity = 50
-export const defaultRecall = { enabled: true, limit: 5, budget: 4096 }
-export const maxOnceTurns = 10
 
 export type Prefs = {
   searchChat?: boolean
