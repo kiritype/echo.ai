@@ -60,7 +60,7 @@ export function MarkdownEditor({
           }}
         />
         <div className="av-meters row">
-          <small>{'{{self}} 캐릭터 이름 · {{user}} 사용자 이름'}</small>
+          <small>{'{{self}} 인물 이름 · {{char}} 작품 제목 · {{user}} 방의 페르소나 이름'}</small>
           <small>
             {length.toLocaleString()}자 · 약 {tokens.toLocaleString()}토큰
           </small>

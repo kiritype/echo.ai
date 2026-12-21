@@ -8,6 +8,8 @@ type Props = {
   edit: MessageEdit
   busy: boolean
   stale: boolean
+  onDirty?: (dirty: boolean) => void
+  onSaving?: (saving: boolean) => void
   save: (content: string) => Promise<boolean>
   close: (location?: EditLocation) => void
 }
@@ -30,13 +32,24 @@ function centerCursor(field: HTMLTextAreaElement) {
   copy.remove()
 }
 
-export function MessageEditor({ edit, busy, stale, save, close }: Props) {
+export function MessageEditor({ edit, busy, stale, save, close, onDirty, onSaving }: Props) {
   const dialog = useRef<HTMLDialogElement>(null)
   const area = useRef<HTMLTextAreaElement>(null)
   const composing = useRef(false)
   const [content, setContent] = useState(edit.content)
   const [saving, setSaving] = useState(false)
   const [error, warn] = useState('')
+  const current = content.replace(/\r\n?/g, '\n').trim()
+  const changed = current !== edit.content.replace(/\r\n?/g, '\n').trim()
+
+  useLayoutEffect(() => {
+    onDirty?.(changed)
+    return () => onDirty?.(false)
+  }, [changed, onDirty])
+  useLayoutEffect(() => {
+    onSaving?.(saving)
+    return () => onSaving?.(false)
+  }, [saving, onSaving])
 
   useLayoutEffect(() => {
     const el = dialog.current!
@@ -64,13 +77,14 @@ export function MessageEditor({ edit, busy, stale, save, close }: Props) {
   }, [edit.offset])
   function cancel() {
     if (saving || composing.current) return
+    if (changed && !confirm('수정한 메시지를 저장하지 않고 닫을까요?')) return
     const offset = area.current!.selectionStart
     // Unchanged selection restores the exact pre-edit viewport.
     if (offset === edit.offset || stale) close()
     else close({ pos: edit.pos, content: edit.content, offset: Math.min(offset, edit.content.length) })
   }
   async function submit() {
-    if (saving || busy || stale || composing.current) return
+    if (saving || busy || stale || composing.current || !changed || !current) return
     const field = area.current!
     const offset = field.selectionStart
     const top = field.scrollTop
@@ -123,7 +137,7 @@ export function MessageEditor({ edit, busy, stale, save, close }: Props) {
         <button className="secondary" disabled={saving} onClick={cancel}>
           취소
         </button>
-        <button className="primary" disabled={saving || busy || stale || !content.trim()} onClick={submit}>
+        <button className="primary" disabled={saving || busy || stale || !changed || !current} onClick={submit}>
           {saving ? '저장 중…' : '저장'}
         </button>
       </div>

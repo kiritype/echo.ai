@@ -1,21 +1,26 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import type { SessionState, SessionTab } from './SessionPanel.tsx'
+import type { Bot } from '../../../shared/types.ts'
+import type { SessionState } from './SessionPanel.tsx'
+import { roomSection, roomTabs, type RoomTab, type SessionTab } from './sessionTypes.ts'
 
 const pinKey = 'echo-pin-room-settings'
 const tabKey = 'echo-room-panel-tab'
 const pinWidth = '(min-width: 1050px)'
 
-function initialTab(): SessionTab {
-  const saved = localStorage.getItem(tabKey)
-  return saved === 'quick' || saved === 'receipts' ? saved : 'scene'
+export function initialTab(bot: Bot, saved: string | null): SessionTab {
+  if (saved === 'scene' || saved === 'receipts') return saved
+  if (saved === 'quick') return 'reading' // Previous versions only saved the top-level settings tab.
+  if (saved && Object.hasOwn(roomTabs, saved)) return saved as RoomTab
+  const name = bot.stateWidget?.name ?? 'Status'
+  return bot.components.some((component) => component.name === name) ? 'scene' : 'reading'
 }
 
-export function useSessionDrawer(savingCast: boolean) {
+export function useSessionDrawer(savingCast: boolean, bot: Bot) {
   const [full, focus] = useState(false)
   const [wide, setWide] = useState(() => matchMedia(pinWidth).matches)
   const [pinned, setPinned] = useState(() => localStorage.getItem(pinKey) !== 'false')
-  const [tab, setTab] = useState<SessionTab | undefined>(() => (wide && pinned ? initialTab() : undefined))
-  const [lastTab, remember] = useState<SessionTab>(() => tab ?? 'scene')
+  const [lastTab, remember] = useState<SessionTab>(() => initialTab(bot, localStorage.getItem(tabKey)))
+  const [tab, setTab] = useState<SessionTab | undefined>(() => (wide && pinned ? lastTab : undefined))
   const returnTo = useRef<HTMLElement | null>(null)
   const [panelState, setPanelState] = useState<SessionState>('clean')
   const hasDraft = panelState !== 'clean'
@@ -25,11 +30,21 @@ export function useSessionDrawer(savingCast: boolean) {
     if (panelState === 'busy') return
     if (next && hasDraft && (next === 'scene' || next === 'receipts')) return
     if (next) {
-      if (!tab && !docked && document.activeElement instanceof HTMLElement)
-        returnTo.current = document.activeElement
+      if (!tab && !docked && document.activeElement instanceof HTMLElement) {
+        const origin = document.activeElement
+        // Choosing a tool unmounts its menu item. Return to the button that opened the menu.
+        const composer = origin.closest('.popover.plus')?.closest('.composer')
+        returnTo.current =
+          composer?.querySelector<HTMLButtonElement>('button[aria-expanded="true"]') ?? origin
+      }
       remember(next)
-      if (wide && !full)
-        localStorage.setItem(tabKey, next === 'scene' || next === 'receipts' ? next : 'quick')
+      if (wide && !full) localStorage.setItem(tabKey, roomSection(next))
+      if (next === tab && (next === 'searchChat' || next === 'tier')) {
+        // Repeating a shortcut doesn't re-run the panel's tab-change effect.
+        const option = document.querySelector<HTMLElement>('#session-settings [data-option="' + next + '"]')
+        option?.scrollIntoView({ block: 'start' })
+        option?.focus({ preventScroll: true })
+      }
     }
     setTab(next)
   }

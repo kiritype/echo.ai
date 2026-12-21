@@ -144,4 +144,44 @@ test('entry and refresh transfer just 20 exchanges in a 1,000-turn room, with bo
   assert.equal(refreshed.count, 2003)
   assert.equal(refreshed.messages.length, 40)
   assert.equal(refreshed.chunks?.at(-1)?.turn, 1001)
+  const prefs = { ...refreshed.prefs, fontSize: 21 }
+  const edit = () =>
+    fetch(url + '/prefs?view=changes', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title: '읽는 방', prefs, baseUpdated: refreshed.updated }),
+    })
+  const result = await edit()
+  assert.equal(result.status, 200)
+  const changes = await result.json()
+  assert.deepEqual(Object.keys(changes).sort(), ['prefs', 'title', 'updated'])
+  assert.equal(changes.prefs.fontSize, 21)
+  assert.equal(changes.title, '읽는 방')
+  assert.equal(changes.updated, db.recentRoom(id).updated)
+  assert.equal((await edit()).ok, false)
+  assert.equal(db.room(id).messages.length, 2003)
+  const library = 'http://127.0.0.1:' + address.port + '/api/library?view='
+  const list = await (await fetch(library + 'cards')).json()
+  assert.equal(list.bots[0].prompt, undefined)
+  assert.equal(list.rooms[0].title, changes.title)
+  const work = await (await fetch(library + 'work&id=' + recent.botId)).json()
+  assert.equal(work.prompt, '안내')
+  const versions = await (await fetch(library + 'versions&room=' + id)).json()
+  assert.deepEqual(versions, {
+    rooms: [{ id, botId: recent.botId, updated: changes.updated }],
+    bots: [{ id: recent.botId, updated: work.updated }],
+  })
+  const summaryLength = changes.prefs.summaryLength === 200 ? 500 : 200
+  const changed = await fetch(url + '/prefs?view=changes', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      title: changes.title,
+      prefs: { ...changes.prefs, summaryLength },
+      baseUpdated: changes.updated,
+    }),
+  })
+  const resultWithChunks = await changed.json()
+  assert.equal(resultWithChunks.messages, undefined)
+  assert.equal(resultWithChunks.chunks.length, 20)
 })

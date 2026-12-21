@@ -20,7 +20,13 @@ export function RoomSearchChat({
       ? '현재 모델에서는 웹 검색이 꺼져 있습니다. 지원하는 Google AI Studio 모델로 바꾸면 저장한 설정대로 다시 켜집니다.'
       : '웹 검색을 지원하는 Google AI Studio 대화 모델을 선택하세요.'
   return (
-    <div className="sp-card sp-search-chat">
+    <div
+      className="sp-card sp-search-chat"
+      data-option="searchChat"
+      tabIndex={-1}
+      role="group"
+      aria-label="이 방의 서치챗"
+    >
       <Toggle
         label="서치챗"
         hint={hint}

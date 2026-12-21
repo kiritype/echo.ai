@@ -239,15 +239,80 @@
 .composer .row {
   gap: 5px;
 }
+.composer-field {
+  position: relative;
+  min-width: 0;
+  flex: 1;
+}
+.composer .composer-colors,
 .composer textarea,
 .composer textarea:focus {
-  field-sizing: content;
+  color: var(--reading-text);
+  font-weight: 450;
   line-height: 1.6;
   font-size: 15px;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  word-break: normal;
   padding: 6px 0;
   background: none;
   border: none;
   resize: none;
+}
+.composer-colors {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  user-select: none;
+}
+.composer-colors .echo-rich-action {
+  font-style: italic;
+}
+.composer-field textarea {
+  position: relative;
+}
+@media (forced-colors: none) {
+  .composer .composer-colors + textarea {
+    color: transparent;
+    caret-color: var(--reading-text);
+  }
+  .composer .composer-colors + textarea::selection {
+    color: HighlightText;
+    background-color: Highlight;
+  }
+}
+@media (forced-colors: active) {
+  .composer-colors {
+    display: none;
+  }
+}
+.composer-preview {
+  max-height: min(12dvh, 88px);
+  overflow: auto;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  padding: 5px 8px;
+  border-radius: 8px;
+  background: var(--soft);
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.55;
+}
+.composer-preview strong {
+  color: var(--accent);
+  margin-right: 5px;
+}
+.composer-format {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 4px;
+  margin-bottom: 4px;
+}
+.composer .composer-format button {
+  justify-content: center;
 }
 .send,
 .down {

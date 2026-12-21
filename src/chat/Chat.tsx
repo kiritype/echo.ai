@@ -3,7 +3,8 @@ import { ArrowDown, ArrowUp, BookOpen, X } from 'lucide-react'
 import {
   completedTurns,
   type Bot,
-  type Library,
+  type Card,
+  type Catalog,
   type Prefs,
   type Room,
   type Settings,
@@ -24,7 +25,13 @@ import { ContextPreview } from './context/ContextPreview.tsx'
 import { HistoryWarning, RetryPanel } from './messages/RetryPanel.tsx'
 import { TokenReceipts } from './context/TokenReceipts.tsx'
 import { DeletedNotice, DeletePair } from './messages/DeletePair.tsx'
-import { request, errorText, HistoryShortfallError, PinShortfallError } from '../shared/api/api.ts'
+import {
+  request,
+  errorText,
+  ConflictError,
+  HistoryShortfallError,
+  PinShortfallError,
+} from '../shared/api/api.ts'
 import { RichText } from '../shared/ui/RichText.tsx'
 import { WidgetChat } from '../widgets/ReactWidget.tsx'
 import { MemoryPanel } from './memory/MemoryPanel.tsx'
@@ -57,10 +64,11 @@ type Props = {
   pendingJobs?: number
   remote?: boolean
   room: Room
-  bot: Bot
-  library: Library
+  bot: Card
+  library: Catalog
   onDirty?: (dirty: boolean) => void
-  change: (room: Room, castOnly?: boolean) => void
+  onSaving?: (saving: boolean) => void
+  change: (room: Room, localUpdate?: 'prefs' | 'job') => void
   showSettings: () => void
   saveSettings: (settings: Settings) => Promise<void>
   edit: () => void
@@ -96,6 +104,7 @@ export function Chat({
   bot,
   library,
   onDirty,
+  onSaving,
   change,
   showSettings,
   saveSettings,
@@ -122,17 +131,29 @@ export function Chat({
   const [renaming, setRenaming] = useState(false)
   const [exportFormat, setExportFormat] = useState<'pdf' | 'epub'>()
   const renameButton = useRef<HTMLButtonElement>(null)
-  const drawer = useSessionDrawer(savingCast)
+  const drawer = useSessionDrawer(savingCast, combined)
   const { full, panel, tab, docked, closeDrawer, toggleFocus } = drawer
   const [memory, manage] = useState<'memory' | 'relations'>()
+  const [memoryState, setMemoryState] = useState<'clean' | 'dirty' | 'busy'>('clean')
+  const [editDirty, setEditDirty] = useState(false)
+  const [editSaving, setEditSaving] = useState(false)
+  function closeMemory() {
+    if (savingRule || memoryState === 'busy') return
+    if (memoryState === 'dirty' && !confirm('저장하지 않은 기억이나 관계 변경을 버릴까요?')) return
+    manage(undefined)
+  }
   const [savingRule, setSavingRule] = useState(false)
   const once = useOnceRecall(room)
   const [context, inspect] = useState<boolean | 'retry'>(false)
   const actions = useMessageActions()
   const { receipt, more, menu, deleting, editing } = actions
   useLayoutEffect(() => {
-    onDirty?.(drawer.hasDraft || renaming || !!editing)
-  }, [onDirty, drawer.hasDraft, renaming, editing])
+    onDirty?.(drawer.hasDraft || renaming || editDirty || memoryState !== 'clean')
+  }, [onDirty, drawer.hasDraft, renaming, editDirty, memoryState])
+  useLayoutEffect(() => {
+    onSaving?.(editSaving || memoryState === 'busy' || drawer.panelState === 'busy')
+    return () => onSaving?.(false)
+  }, [editSaving, memoryState, drawer.panelState, onSaving])
   const job = useRoomJob(room.id)
   const streamImages = useStreamImages(room.id, prefs.externalImages !== false, job)
   const composer = useChatInput(room)
@@ -146,7 +167,7 @@ export function Chat({
     model: string
   }>()
   const keepHistory = useRef(false)
-  const result = useJobResult(job, change, keepHistory)
+  const result = useJobResult(job, (value) => change(value, 'job'), keepHistory)
   const [dismissed, dismiss] = useState('')
   const progress = chatProgress(room, job, result, sending, dismissed)
   const { activeJob, generating, draft } = progress
@@ -182,7 +203,7 @@ export function Chat({
     loadError,
     editLocation,
   } = useTranscriptScroll(data, !!editing, draft, remote)
-  const needHistory = !!(search || memory || exportFormat || tab === 'general' || tab === 'memory')
+  const needHistory = !!(search || memory || exportFormat)
   const pending = useFullTranscript(!!room.partial && needHistory, data.loadAll)
   useLayoutEffect(() => {
     keepHistory.current = needHistory || !atLatest || !bottom.current
@@ -224,12 +245,6 @@ export function Chat({
       setSavingRule(false)
     }
   }
-  useLayoutEffect(() => {
-    if (area.current) {
-      area.current.style.height = 'auto'
-      area.current.style.height = Math.min(area.current.scrollHeight, 180) + 'px'
-    }
-  }, [input])
   useEffect(() => {
     function close(e: KeyboardEvent) {
       if (
@@ -253,12 +268,35 @@ export function Chat({
   async function update(endpoint: string, body: unknown) {
     change(await request<Room>(path + '/' + endpoint, body))
   }
-  function savePrefs(
+  async function savePrefs(
     { guestImages, guestCharacters, disabledCharacterIds, ...prefs }: Prefs,
     title: string,
     baseUpdated: number,
   ) {
-    return update('prefs', { prefs, title, baseUpdated })
+    const scope = room.partial ? '' : '&chunks=all'
+    const changes = await request<Pick<Room, 'prefs' | 'title' | 'updated' | 'chunks'>>(
+      path + '/prefs?view=changes' + scope,
+      {
+        prefs,
+        title,
+        baseUpdated,
+      },
+    )
+    change({ ...room, ...changes }, 'prefs')
+  }
+  async function branchHere(index: number) {
+    const answerId = room.messageIds?.[index]
+    try {
+      branch(await request<Room>(path + '/branch', { count: index + 1, baseUpdated: room.updated, answerId }))
+    } catch (e) {
+      if (!(e instanceof ConflictError)) throw e
+      // Keep the composer mounted and never retry a branch without another selection.
+      const latest = await request<Room>(path)
+      change(latest)
+      const target = answerId && latest.messageIds?.indexOf(answerId)
+      if (typeof target === 'number' && target >= 0) jumpToTurn(target)
+      warn('대화가 변경되어 분기하지 않았습니다. 최신 답변을 확인한 뒤 다시 선택하세요.')
+    }
   }
   function deleted(saved: Room) {
     actions.confirmPair(undefined)
@@ -283,7 +321,7 @@ export function Chat({
         updated: number
         disabledCharacterIds: string[]
       }>(path + '/cast', { ids, enabled, baseUpdated: room.updated })
-      change({ ...room, updated, prefs: { ...prefs, disabledCharacterIds } }, true)
+      change({ ...room, updated, prefs: { ...prefs, disabledCharacterIds } }, 'prefs')
     } catch (e) {
       setCastError(errorText(e))
     } finally {
@@ -550,6 +588,7 @@ export function Chat({
             </div>
           )}
           <Composer
+            workTitle={bot.title}
             remote={remote}
             room={room}
             editWork={edit}
@@ -586,7 +625,6 @@ export function Chat({
               room={room}
               settings={settings}
               active={tab}
-              pendingTranscript={pendingTranscript}
               setActive={panel}
               cast={castPanel}
               canPin={drawer.canPin}
@@ -596,7 +634,12 @@ export function Chat({
               onPin={drawer.pin}
               onState={drawer.setPanelState}
               locked={working || !!editing}
-              pinnedTurns={{ input, onJump: jumpToTurn, onUnpin: (id) => updateTurnRecall(id, 'auto') }}
+              pinnedTurns={{
+                input,
+                loadAll: data.loadAll,
+                onJump: jumpToTurn,
+                onUnpin: (id) => updateTurnRecall(id, 'auto'),
+              }}
               onSave={savePrefs}
               onClose={closeDrawer}
               onSaved={() => {
@@ -610,13 +653,15 @@ export function Chat({
       )}
       {editing && (
         <MessageEditor
+          onDirty={setEditDirty}
+          onSaving={setEditSaving}
           edit={editing}
           busy={busy}
           stale={editing.baseUpdated !== room.updated}
           save={async (content) => {
             const { pos, baseUpdated } = editing
             if (
-              pos < room.processed &&
+              pos < (room.memoryPosition ?? room.processed) &&
               !confirm('이 메시지 이전의 기억으로 돌아갑니다. 기존 기억은 이력에 남습니다. 수정할까요?')
             )
               return false
@@ -646,9 +691,7 @@ export function Chat({
               offset: more.offset ?? editPosition(more.index, messages[more.index].content),
             })
           }
-          branch={() =>
-            run(async () => branch(await request<Room>(path + '/branch', { count: more.index + 1 })))
-          }
+          branch={() => run(() => branchHere(more.index))}
           copy={() =>
             run(async () => {
               await navigator.clipboard.writeText(messages[more.index].content)
@@ -665,7 +708,7 @@ export function Chat({
             <SessionExport
               room={room}
               bot={bot}
-              workUpdated={library.bots.find((item) => item.id === room.botId)?.updated}
+              workUpdated={bot.updated}
               initial={exportFormat}
               close={() => setExportFormat(undefined)}
             />
@@ -673,13 +716,11 @@ export function Chat({
         </Modal>
       )}
       {memory && (
-        <Modal
-          title={memory === 'relations' ? '인물 관계도' : '기억 관리'}
-          width={690}
-          close={() => !savingRule && manage(undefined)}
-        >
+        <Modal title={memory === 'relations' ? '인물 관계도' : '기억 관리'} width={690} close={closeMemory}>
           {pendingTranscript || (
             <MemoryPanel
+              onState={setMemoryState}
+              onCancel={closeMemory}
               room={room}
               bot={forRoom(bot, prefs)}
               settings={settings}

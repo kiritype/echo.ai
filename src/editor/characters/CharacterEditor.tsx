@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react'
-import { Copy, Crown, ImagePlus, Images, RefreshCw, Trash2, Users } from 'lucide-react'
+import { ArrowUpToLine, Copy, ImagePlus, Images, RefreshCw, Trash2, Users } from 'lucide-react'
 import type { Bot, Character } from '../../../shared/types.ts'
 import { removeActor } from '../../../shared/characters/actors.ts'
 import { releaseCharacterLore } from '../../../shared/works/lore.ts'
@@ -44,7 +44,7 @@ export function CharacterEditor({
   const nameInput = useRef<HTMLInputElement>(null)
   const avatar = useRef<HTMLInputElement>(null)
   const selection = castSelection(bot, labels, selected, search)
-  const { person, primary, index, canMove } = selection
+  const { person, index, canMove } = selection
   const label = person?.name.trim() && labels.get(person.id)
   const linkedLore = person ? bot.lore.filter((item) => item.characterId === person.id) : []
   const imageCount = person ? images.filter((i) => !i.retired && i.characterId === person.id).length : 0
@@ -234,19 +234,11 @@ export function CharacterEditor({
                 <div className="field spacer">
                   <div className="row editor-between">
                     <label htmlFor="cast-name">캐릭터 이름</label>
-                    {primary === person ? (
-                      <span className="cast-primary">
-                        <Crown size={14} />
-                        {'대표 · {{char}}'}
-                      </span>
-                    ) : (
-                      !person.portable &&
-                      person.enabled !== false && (
-                        <button type="button" className="cast-primary" onClick={() => move(index, 0)}>
-                          <Crown size={14} />
-                          대표로 지정
-                        </button>
-                      )
+                    {index > 0 && (
+                      <button type="button" className="cast-primary" onClick={() => move(index, 0)}>
+                        <ArrowUpToLine size={14} />
+                        맨 위로 이동
+                      </button>
                     )}
                   </div>
                   <input
@@ -306,14 +298,11 @@ export function CharacterEditor({
                     />
                     작품이 허용할 때 이미지 사용
                   </label>
-                  <small>
-                    {'{{self}}는 이 인물의 이름으로 바뀝니다. 사본은 작품 대표로 지정되지 않습니다.'}
-                  </small>
                 </div>
               )}
               <div className="field">
                 <div className="row editor-between">
-                  <label htmlFor="cast-profile">인물 설정</label>
+                  <label htmlFor="cast-profile">인물 설정 · {'{{self}}'}는 이 인물의 이름</label>
                   <small>
                     {person.description.length.toLocaleString('ko-KR')}자 ·{' '}
                     {new Blob([person.description]).size.toLocaleString('ko-KR')} B

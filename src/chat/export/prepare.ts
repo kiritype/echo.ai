@@ -1,4 +1,4 @@
-import type { Library } from '../../../shared/types.ts'
+import type { LibraryVersions } from '../../../shared/types.ts'
 import { request } from '../../shared/api/api.ts'
 import type { Book, BookImage, Transcript } from './book.ts'
 import { collectImages } from './images.ts'
@@ -7,7 +7,7 @@ export type Format = 'pdf' | 'epub'
 export type Progress = { label: string; current?: number; total?: number }
 export type Revision = { id: string; botId: string; updated: number; workUpdated?: number }
 
-export function matchesRevision({ rooms, bots }: Pick<Library, 'rooms' | 'bots'>, snapshot: Revision) {
+export function matchesRevision({ rooms, bots }: LibraryVersions, snapshot: Revision) {
   const room = rooms.find((item) => item.id === snapshot.id)
   const work = bots.find((item) => item.id === snapshot.botId)
   return (
@@ -31,7 +31,7 @@ export function bookName(title: string, format: Format) {
 export class StaleExport extends Error {}
 
 async function checkRevision(revision: Revision, signal: AbortSignal) {
-  const latest = await request<Library>('library', undefined, signal)
+  const latest = await request<LibraryVersions>('library?view=versions&room=' + revision.id, undefined, signal)
   if (!matchesRevision(latest, revision)) throw new StaleExport()
 }
 

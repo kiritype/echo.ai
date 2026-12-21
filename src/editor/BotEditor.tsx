@@ -8,7 +8,7 @@ import { exportLoreJSON, loreIssue, parseLore } from './lore/loreFiles.ts'
 import { changes, sectionLabels, type Section } from './editorState.ts'
 import { displayNames } from '../shared/ui/CharacterLabel.tsx'
 import { labEnabled } from '../../labs/registry.ts'
-import type { Bot, Revision, Settings } from '../../shared/types.ts'
+import type { Bot, Card, Revision, Settings } from '../../shared/types.ts'
 import { prepareDraft, validateDraft, type SettingError } from './editorDraft.ts'
 import { EditorNavigation, EditorSelector } from './EditorNavigation.tsx'
 import { BasicsSection, OpeningSection } from './sections/StorySections.tsx'
@@ -21,9 +21,10 @@ type Props = {
   ref: Ref<EditorHandle>
   onState: (state: EditorState) => void
   initialCast?: boolean
-  bot: Bot
+  deleted?: boolean
+  bot: Bot & { updated?: number }
   settings: Settings
-  onSave: (bot: Bot) => Promise<void>
+  onSave: (bot: Bot, baseUpdated: number | null) => Promise<Card>
 }
 
 type Selection = { id: string; query: string; page: number; gallery: boolean }
@@ -34,7 +35,7 @@ const emptySelection: Selection = {
   gallery: false,
 }
 
-export function BotEditor({ ref, bot, initialCast, settings, onSave, onState }: Props) {
+export function BotEditor({ ref, bot, initialCast, settings, onSave, onState, deleted }: Props) {
   const [saved, setSaved] = useState(bot)
   const [draft, setDraft] = useState(bot)
   const dirty = useMemo(() => changes(draft, saved).length > 0, [draft, saved])
@@ -57,7 +58,9 @@ export function BotEditor({ ref, bot, initialCast, settings, onSave, onState }: 
   const [castValidation, resetCast] = useState(0)
   const [busy, setBusy] = useState('')
   const [error, setError] = useState<string | SettingError>('')
-  const generalError = typeof error === 'string' ? error : ''
+  const generalError = deleted
+    ? '다른 창에서 작품을 삭제했습니다. 이 탭을 닫기 전에 필요한 내용을 새 작품으로 옮겨 주세요.'
+    : typeof error === 'string' ? error : ''
   const settingError = typeof error === 'string' ? undefined : error
   const invalidControl = useRef<HTMLInputElement>(null)
   const [notice, setNotice] = useState('')
@@ -124,7 +127,7 @@ export function BotEditor({ ref, bot, initialCast, settings, onSave, onState }: 
   }
 
   async function save(): Promise<boolean> {
-    if (busy) return false
+    if (busy || deleted) return false
     const issue = validateDraft(draft, activeImages)
     if (issue) {
       const { section, message, id, sceneId } = issue
@@ -144,8 +147,8 @@ export function BotEditor({ ref, bot, initialCast, settings, onSave, onState }: 
     }
     let success = false
     await run('저장 중…', async () => {
-      const next = prepareDraft(bot, draft)
-      await onSave(next)
+      // A background library refresh must not silently rebase this editor's draft.
+      const next = await onSave(prepareDraft(saved, draft), saved.updated ?? null)
       setSaved(next)
       setDraft(next)
       compare(undefined)
@@ -249,6 +252,11 @@ export function BotEditor({ ref, bot, initialCast, settings, onSave, onState }: 
                 role={generalError ? 'alert' : 'status'}
               >
                 {generalError || notice}
+                {!deleted && generalError && saved.updated !== undefined && dirty && (
+                  <a className="lore-link" href={'#edit/' + saved.id} target="_blank" rel="noopener noreferrer">
+                    새 탭에서 저장본 보기
+                  </a>
+                )}
                 {tab === '로어북' && selected && (
                   <button
                     type="button"

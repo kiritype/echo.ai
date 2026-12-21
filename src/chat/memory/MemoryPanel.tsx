@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useLayoutEffect, useState } from 'react'
 import { Plus, Sparkles } from 'lucide-react'
 import {
   completedTurns,
@@ -13,6 +13,7 @@ import {
   type Settings,
 } from '../../../shared/types.ts'
 import { activeModel, runsLocally } from '../../../shared/models/modelRoutes.ts'
+import { renderNames } from '../../../shared/chat/names.ts'
 import { labEnabled } from '../../../labs/registry.ts'
 import { intervalLabel, pendingTurns } from './memorySchedule.ts'
 import { relationPair, sameEndpoint } from '../../../shared/characters/characterNames.ts'
@@ -34,6 +35,8 @@ type Props = {
   onSave: (snapshot: MemoryDraft) => Promise<void>
   onSummarize: () => Promise<void>
   onClose: () => void
+  onCancel?: () => void
+  onState?: (state: 'clean' | 'dirty' | 'busy') => void
 }
 const tabs = ['요약', '장기 기억', '이력'] as const
 const relationTabs = ['관계도', '변화 이력'] as const
@@ -49,11 +52,18 @@ export function MemoryPanel({
   onSave,
   onSummarize,
   onClose,
+  onCancel,
+  onState,
 }: Props) {
   const [tab, setTab] = useState<Tab>(relationsOnly ? '관계도' : '요약')
   const [draft, setDraft] = useState<MemoryDraft>()
   const [editing, setEditing] = useState('')
   const [busy, setBusy] = useState<'save' | 'summary'>()
+  const state = busy ? 'busy' : draft ? 'dirty' : 'clean'
+  useLayoutEffect(() => {
+    onState?.(state)
+    return () => onState?.('clean')
+  }, [state, onState])
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   // A background job may refresh room while the user edits another version.
@@ -74,9 +84,16 @@ export function MemoryPanel({
   const costHint = !runsLocally(model) && ' 외부 API로 미반영 대화를 보내며 추가 비용이 발생할 수 있습니다.'
   const distinguishNamesakes = labEnabled(settings, 'namesakes', room.prefs)
   const people = relationPeople(bot.characters, userName, relations, bot.title, distinguishNamesakes)
-  function change(patch: Partial<Memory>) {
+  function stage(snapshot: MemorySnapshot) {
     setError('')
-    setDraft({ memory: { ...memory, ...patch }, processed, baseUpdated })
+    const same =
+      !stale &&
+      snapshot.processed === room.processed &&
+      JSON.stringify(snapshot.memory) === JSON.stringify(room.memory)
+    setDraft(same ? undefined : { ...snapshot, baseUpdated })
+  }
+  function change(patch: Partial<Memory>) {
+    stage({ memory: { ...memory, ...patch }, processed })
   }
   async function run(action: 'save' | 'summary') {
     if (busy || locked || stale) return
@@ -205,7 +222,11 @@ export function MemoryPanel({
                 청크 {room.chunks?.length ?? 0}개 보기
               </button>
             </div>
-            <p>{latest?.summary || '대화 한 쌍이 저장되면 이곳에 최근 턴의 기억이 표시됩니다.'}</p>
+            <p>
+              {latest?.summary
+                ? renderNames(latest.summary, { title: bot.title, userName })
+                : '대화 한 쌍이 저장되면 이곳에 최근 턴의 기억이 표시됩니다.'}
+            </p>
             <div className="row memory-between">
               <div className="hint">
                 {providers[model.provider]} · {modelName || '모델 미설정'}
@@ -327,8 +348,8 @@ export function MemoryPanel({
           userName={userName}
           distinguishNamesakes={distinguishNamesakes}
           load={(snapshot) => {
-            setError('')
-            setDraft({ ...snapshot, baseUpdated })
+            if (draft && !confirm('편집 중인 내용을 버리고 이전 기억을 불러올까요?')) return
+            stage(snapshot)
             setTab('요약')
             setNotice('이전 버전을 불러왔습니다. 저장하기 전까지 현재 기억을 유지합니다.')
           }}
@@ -342,7 +363,7 @@ export function MemoryPanel({
         ) : locked && !busy ? (
           <small role="status">최신 대화를 확인한 뒤 저장할 수 있습니다.</small>
         ) : null}
-        <button className="secondary" disabled={!!busy} onClick={onClose}>
+        <button className="secondary" disabled={!!busy} onClick={onCancel ?? onClose}>
           {draft ? '취소' : '닫기'}
         </button>
         <button

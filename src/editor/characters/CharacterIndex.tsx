@@ -4,7 +4,6 @@ import {
   activationKeywords,
   characterNameKey,
   newActivation,
-  primaryCharacter,
   type Bot,
   type Character,
 } from '../../../shared/types.ts'
@@ -40,7 +39,6 @@ export function castSelection(
   const { characters } = bot
   const person = characters.find((c) => c.id === selected) ?? characters[0]
   const index = characters.indexOf(person)
-  const primary = primaryCharacter(bot)
   const term = characterNameKey(search)
   const matches = term
     ? characters.filter((c) =>
@@ -55,7 +53,7 @@ export function castSelection(
       )
     : characters
   const canMove = matches.includes(person)
-  return { person, primary, index, term, matches, canMove }
+  return { person, index, term, matches, canMove }
 }
 
 type Props = CharacterIndexControls & {
@@ -79,7 +77,7 @@ export function CharacterIndex({
   addFromLibrary,
 }: Props) {
   const { characters } = bot
-  const { person, primary, index, term, matches, canMove } = selection
+  const { person, index, term, matches, canMove } = selection
   const dragging = useRef('')
   const [target, highlight] = useState('')
   const current = useRef<HTMLButtonElement>(null)
@@ -231,7 +229,6 @@ export function CharacterIndex({
                 <CharacterLabel name={c.name} label={labels.get(c.id)} />
               </b>
               <small>
-                {primary === c && '대표 · '}
                 {c.group && c.group + ' · '}
                 {c.enabled === false
                   ? '사용 안 함'

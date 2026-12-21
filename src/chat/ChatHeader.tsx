@@ -75,7 +75,7 @@ export function ChatHeader({
         className="room-title"
         title="이 방의 설정 열기"
         disabled={panelState === 'busy'}
-        onClick={() => panel('quick')}
+        onClick={() => panel('reading')}
       >
         {title}
       </button>
@@ -164,13 +164,13 @@ export function ChatHeader({
       </button>
       <RouterBalance />
       <button
-        className={'icon room-quick-open ' + (tab === 'quick' ? 'active' : '')}
+        className="icon"
         title="채팅방 설정"
         aria-label="채팅방 설정"
-        aria-expanded={tab === 'quick'}
+        aria-expanded={tab === 'reading'}
         aria-controls={tab ? 'session-settings' : undefined}
         disabled={panelState === 'busy'}
-        onClick={() => (tab === 'quick' ? closeDrawer() : panel('quick'))}
+        onClick={() => (tab === 'reading' ? closeDrawer() : panel('reading'))}
       >
         <SlidersHorizontal size={18} />
       </button>

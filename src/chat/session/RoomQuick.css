@@ -1,61 +1,8 @@
-.room-quick {
-  min-width: 0;
-  padding: 0;
-  margin: 0;
-  border: 0;
-}
-.room-quick legend {
-  color: var(--sp-ink);
-  font-weight: 700;
-  padding: 0 0 10px;
-}
-/* The overview gives the two models their own full-width lines below the controls. */
-.room-quick .sp-label,
-.room-quick .sp-tier-row > div:first-child > small {
-  display: none;
-}
-.room-quick .sp-card {
-  background: none;
-  padding: 0;
-}
-.room-quick .sp-tier {
-  gap: 8px;
-  padding-bottom: 12px;
-}
-.room-quick .sp-tier-row {
-  grid-template-columns: minmax(0, 1fr) clamp(104px, 43%, 152px);
-}
-.room-quick .sp-tier .sp-options button {
-  min-height: 40px;
-}
-.room-quick .sp-toggle {
-  position: relative;
-  min-height: 44px;
-}
-.room-quick-models {
-  padding: 12px 0 2px;
-  display: grid;
-  gap: 4px;
-  border-top: 1px solid var(--line);
-}
-.room-quick-links {
-  display: grid;
-  gap: 6px;
-  grid-template-columns: repeat(auto-fit, minmax(104px, 1fr));
-}
-.room-quick-links button {
-  border-radius: 10px;
-  min-height: 44px;
-  background: var(--sp-wash);
-}
-.room-quick-links button:hover {
-  background: var(--tint);
-  color: var(--sp-ink);
-}
 .room-shortcuts {
   display: flex;
-  min-width: 0;
-  flex: 1;
+  flex: none;
+  align-items: center;
+  margin-inline-start: auto;
   gap: 3px;
 }
 .quick .room-shortcuts button {
@@ -64,21 +11,30 @@
   gap: 4px;
   font-weight: 500;
 }
-.quick .room-shortcuts button:first-child {
-  flex: 0 1 auto;
-  min-width: 0;
-}
-.room-shortcuts span {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
 .quick .room-shortcuts button[data-enabled='true'] {
   color: var(--accent);
   font-weight: 650;
 }
+.quick .shortcut-scope {
+  flex: none;
+  background: var(--soft);
+  border-radius: 5px;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 3px 5px;
+  line-height: 1.35;
+  color: var(--muted);
+}
 @media (pointer: coarse) {
   .quick .room-shortcuts button {
-    min-height: 38px;
+    min-height: 40px;
+  }
+}
+@media (max-width: 390px) {
+  .quick .room-shortcuts button {
+    padding-inline: 4px;
+  }
+  .quick .room-shortcuts svg {
+    display: none;
   }
 }

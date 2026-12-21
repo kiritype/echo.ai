@@ -1,5 +1,6 @@
 import { useMemo } from 'react'
-import { actorProfile, actorWarnings, renderSelf, type ActorCard } from '../../../shared/characters/actors.ts'
+import { actorProfile, actorWarnings, type ActorCard } from '../../../shared/characters/actors.ts'
+import { renderNames, type NameRange } from '../../../shared/chat/names.ts'
 import { activationKeywords } from '../../../shared/types.ts'
 import type { AssetBinding } from '../../../shared/works/gallery.ts'
 import { blank } from '../../shared/works.ts'
@@ -16,7 +17,8 @@ export function ActorPreview({
   label?: string
 }) {
   const name = card.name.trim() || '이름 미정'
-  const profile = renderSelf(actorProfile(card), name)
+  const ranges: NameRange[] = []
+  const profile = renderNames(actorProfile(card), { self: name }, ranges)
   const tokens = Math.ceil(new TextEncoder().encode(profile).length / 3)
   const warnings = actorWarnings(card)
   const bot = useMemo(() => ({ ...blank(), assets }), [assets])
@@ -31,7 +33,7 @@ export function ActorPreview({
       {!card.always && <small>호출 키워드 · {activationKeywords(card).join(', ') || '없음'}</small>}
       <div className="av-paper av-preview">
         {profile ? (
-          <RichText content={profile} bot={bot} dialogue={false} />
+          <RichText content={profile} nameRanges={ranges} bot={bot} dialogue={false} />
         ) : (
           <small>작성한 설정이 없습니다.</small>
         )}
