@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { ArrowUpRight, Square, Activity, Cpu } from 'lucide-react'
 import type { Library, Room } from '../../shared/types.ts'
 import {
@@ -18,6 +18,13 @@ import {
   request,
 } from '../shared/api/api.ts'
 import { lastPair } from '../../shared/chat/conversationPair.ts'
+import { indexRecent, type RecentRoom } from '../../shared/chat/transcriptPage.ts'
+
+export async function readChatRoom(id: string, keepHistory = false) {
+  // A saved one-shot choice must be revalidated against both original texts.
+  const full = keepHistory || onceDrafts.has(id)
+  return indexRecent(await request<RecentRoom>('rooms/' + id + (full ? '' : '?view=recent')))
+}
 
 const listeners = new Set<() => void>()
 const initial: Job[] = []
@@ -39,16 +46,30 @@ export function useRoomJob(roomId: string) {
 // A terminal event has no transcript. Keep writes locked until the committed
 // room is loaded. Each reconnect/poll supplies a new snapshot, even for the
 // same job ID, so a failed fetch gets another chance without resubmitting it.
-export function useJobResult(job: Job | undefined, change: (room: Room) => void) {
+export function useJobResult(
+  job: Job | undefined,
+  change: (room: Room) => void,
+  keepHistory?: { current: boolean },
+) {
   const [loaded, setLoaded] = useState('')
   const [failure, fail] = useState<{ snapshot: Job; message: string }>()
   const pending = job && !running(job) && job.id !== loaded ? job : undefined
+  // Leave the last visible draft mounted while the committed transcript is
+  // loading. Never carry draft text between rooms, retries or failed saves.
+  const previous = useRef<Job | undefined>(undefined)
+  const preview =
+    pending?.saved && previous.current?.roomId === pending.roomId && previous.current.id === pending.id
+      ? previous.current
+      : undefined
+  useLayoutEffect(() => {
+    previous.current = running(job) ? job : preview
+  }, [job, preview])
   const error = pending && failure?.snapshot === pending ? failure.message : ''
   const loadId = error ? undefined : pending?.id
   useEffect(() => {
     if (!pending || !loadId) return
     let live = true
-    request<Room>('rooms/' + pending.roomId)
+    readChatRoom(pending.roomId, keepHistory?.current)
       .then((value) => {
         if (!live) return
         change(value)
@@ -68,7 +89,7 @@ export function useJobResult(job: Job | undefined, change: (room: Room) => void)
     // Don't interrupt slow requests on every poll. If a new snapshot arrived
     // during a failed request, the failure change also triggers the retry.
   }, [loadId, failure])
-  return { pending: !!pending, error, retry: () => fail(undefined) }
+  return { pending: !!pending, preview, error, retry: () => fail(undefined) }
 }
 
 // Keep one retry instruction in this tab only. Visiting model settings may

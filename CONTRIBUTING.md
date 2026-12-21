@@ -60,6 +60,7 @@ npm start
 | 전체 설정과 JSX 위젯 | [src/settings](src/settings), [src/widgets](src/widgets) |
 | 여러 화면에서 쓰는 UI, 요청 처리, 훅 | [src/shared](src/shared) |
 | 서버와 브라우저가 함께 쓰는 타입과 규칙 | [shared](shared) |
+| 대화·기억 모델의 입출력 토큰 초기값, 기억 범위 프리셋과 검색 한도 | [shared/defaults.ts](shared/defaults.ts) |
 | 서버 시작과 API 등록 | [server/index.ts](server/index.ts), [server/app.ts](server/app.ts) |
 | 대화 생성, 기억 검색, 모델 연결 | [server/chat](server/chat), [server/memory](server/memory), [server/embeddings](server/embeddings), [server/models](server/models) |
 | 저장, 보안, 작품과 미디어 | [server/storage](server/storage), [server/security](server/security), [server/works](server/works), [server/media](server/media) |

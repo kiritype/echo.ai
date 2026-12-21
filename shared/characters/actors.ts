@@ -16,6 +16,7 @@ export type ActorCard = VaultSource & {
   examples: string
   includeName?: boolean
   keywords: string[]
+  speakerAliases?: string[]
   always: boolean
   scanTurns: number
   includeOpening: boolean
@@ -178,6 +179,7 @@ export function insertActor(bot: Bot, card: ActorCard, options: ActorOptions, re
     always: card.always,
     ...(card.includeName !== undefined && { includeName: card.includeName }),
     keywords: [...card.keywords],
+    ...(card.speakerAliases?.length && { speakerAliases: [...card.speakerAliases] }),
     scanTurns: card.scanTurns,
     includeOpening: card.includeOpening,
   }

@@ -1,5 +1,6 @@
 import { assign, activeModel, type ConnectedSettings, type Role } from './modelRoutes.ts'
-import { defaultChatInput, type ModelConnection, type ModelRef, type ModelConfig } from '../types.ts'
+import { chatDefaults } from '../defaults.ts'
+import type { ModelConnection, ModelRef, ModelConfig } from '../types.ts'
 import { limits, modelInfo, rememberBudgets } from './modelCatalog.ts'
 
 export function sameModel(
@@ -71,7 +72,7 @@ export function switchAssignment(
       result[slot] = { ...chosen, maxTokens: output }
     }
     const key = slot === 'chat' ? 'contextSize' : 'memorySize'
-    const input = budget?.input ?? (slot === 'chat' ? defaultChatInput : s.memorySize)
+    const input = budget?.input ?? (slot === 'chat' ? chatDefaults.input : s.memorySize)
     result[key] = Math.max(1024, Math.min(input, limits(info, output).maxInput ?? Infinity))
   }
   return result

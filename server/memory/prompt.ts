@@ -3,8 +3,6 @@ import { characterNameKey as normalize, primaryCharacter } from '../../shared/ty
 import { plainNames } from './recallPeople.ts'
 import { characterLabels } from '../../shared/characters/characterNames.ts'
 
-export const defaultMemorySize = 8192
-
 // Korean particles often follow a keyword directly. For Latin words avoid e.g. "cat" in "education".
 export function matches(text: string, key: string, exactCode = false) {
   if (!key) return false

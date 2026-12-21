@@ -5,6 +5,7 @@ import { lastPair, pairAt } from '../../../shared/chat/conversationPair.ts'
 
 export type MenuAnchor = {
   index: number
+  offset?: number
   left: number
   top: number
   bottom: number

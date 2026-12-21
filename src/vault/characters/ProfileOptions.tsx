@@ -1,6 +1,7 @@
 import type { ActorCard } from '../../../shared/characters/actors.ts'
 import { activationKeywords } from '../../../shared/types.ts'
 import { ActivationKeys } from '../../shared/ui/ActivationKeys.tsx'
+import { SpeakerAliases } from '../../shared/ui/SpeakerFields.tsx'
 import type { Edit } from './actorDraft.ts'
 
 const traits = [
@@ -35,6 +36,7 @@ export function ProfileOptions({ card, edit }: { card: ActorCard; edit: Edit }) 
           </div>
         </div>
       </details>
+      <SpeakerAliases value={card.speakerAliases} change={(speakerAliases) => edit({ speakerAliases })} />
       <details className="av-section" open>
         <summary>
           활성화 조건{' '}

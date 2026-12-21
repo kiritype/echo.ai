@@ -15,6 +15,7 @@ import { ActorIdentity, Portrait } from './ActorIdentity.tsx'
 import { AssetReview } from './AssetReview.tsx'
 import { Expressions } from './Expressions.tsx'
 import { duplicate, newCard, profileAssets, validateDraft } from './actorDraft.ts'
+import { cleanAliases } from '../../../shared/chat/speakers.ts'
 
 const sections = { profile: '편집', preview: '미리보기', expressions: '표정 이미지' }
 type Section = keyof typeof sections
@@ -186,6 +187,7 @@ export function ActorLibraryPanel({ onDirty }: { onDirty: (dirty: boolean) => vo
       ...draft,
       name: draft.name.trim(),
       keywords: [...new Set(keywords)],
+      speakerAliases: cleanAliases(draft.speakerAliases),
       assets: links.assets.length ? links.assets : undefined,
     }
     const updated = active ? items.map((i) => (i === active ? next : i)) : [...items, next]

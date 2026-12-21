@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import type { Bot, Memory, Turn, TurnChunk } from '../../shared/types.ts'
 import { characterNameKey as normalize, currentFact, defaultPrompts } from '../../shared/types.ts'
+import { defaultSummaryLength, memoryDefaults } from '../../shared/defaults.ts'
 import { plainFacts, plainNames } from './recallPeople.ts'
 import {
   applyObservations,
@@ -18,7 +19,6 @@ import {
   template,
   linkedAliases,
   visibleRelations,
-  defaultMemorySize,
   participantDirectory,
   type Participant,
 } from './prompt.ts'
@@ -69,7 +69,7 @@ export function extractionPrompt(
   memory: Memory,
   messages: Turn[],
   userName: string,
-  contextSize = defaultMemorySize,
+  contextSize = memoryDefaults.input,
   {
     summaryLength,
     summaryGuide,
@@ -79,7 +79,7 @@ export function extractionPrompt(
     onPreviousFact,
     owners = new Map(),
     distinguishNamesakes = false,
-  }: SummaryOptions = { summaryLength: 300, summaryGuide: '' },
+  }: SummaryOptions = { summaryLength: defaultSummaryLength, summaryGuide: '' },
 ): { system: string; messages: Turn[]; consumed: number } {
   const render = template(bot, userName, summaryLength)
   const labels = characterLabels(bot.characters, userName)

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { recallPresets } from '../shared/defaults.ts'
 import { defaultRecall, type ContextChunk, type Turn } from '../shared/types.ts'
 import { collectRecall } from '../server/memory/recall.ts'
 import { contextChunks } from '../server/memory/chunks.ts'
@@ -135,6 +136,37 @@ test('the default prompt removes only internal labels and ambiguous state, leavi
   assert.deepEqual({ scene, memory }, stored)
 })
 
+test('each preset can fill its search slots in addition to its whole chunk window', () => {
+  const chunks = Array.from({ length: 40 }, (_, i) => chunk(i + 1, (i < 20 ? '회중시계 ' : '산책 ') + (i + 1)))
+  const scores = new Map(chunks.map(({ turn }) => [turn, turn <= 20 ? 0.95 : 0.25]))
+  assert.deepEqual(
+    recallPresets.map((p) => [p.historyTurns, p.chunkTurns, p.limit, p.sensitivity]),
+    [
+      [4, 4, 6, 25],
+      [6, 6, 8, 50],
+      [10, 10, 12, 75],
+    ],
+  )
+  for (const { historyTurns, chunkTurns, sensitivity, limit } of recallPresets) {
+    for (const semantic of [undefined, scores]) {
+      const { report } = run(chunks, '회중시계', {
+        historyTurns,
+        historyIncluded: historyTurns,
+        chunkTurns,
+        sensitivity,
+        semantic,
+        recall: { ...defaultRecall, limit },
+      })
+      const middle = report.included.filter((item) => item.source === 'chunk')
+      assert.deepEqual(
+        middle.map((item) => item.turn),
+        chunks.slice(-historyTurns - chunkTurns, -historyTurns).map((item) => item.turn),
+      )
+      assert.equal(report.included.length - middle.length, limit)
+    }
+  }
+})
+
 test('the 101st request includes the full middle 20 chunks plus capped older hits, in chronological order', () => {
   const chunks = Array.from({ length: 100 }, (_, i) => chunk(i + 1, `기록 ${i + 1}`))
   for (const turn of [7, 42, 78, 98]) chunks[turn - 1].summary += ' 시계탑'
@@ -148,7 +180,7 @@ test('the 101st request includes the full middle 20 chunks plus capped older hit
   const { report, turns, lines, recallTerms } = run(chunks, '시계탑을 찾아봐', {
     historyTurns: 10,
     historyIncluded: 10,
-    chunkTurns: undefined,
+    chunkTurns: 20,
     recall: { ...defaultRecall, limit: 1, budget: 256 },
   })
   assert.deepEqual(turns, [42, ...Array.from({ length: 20 }, (_, i) => i + 71)])

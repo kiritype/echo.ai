@@ -144,7 +144,7 @@ export function createApp(
   )
   app.use('/api', express.json({ limit: '6mb' }))
   registerMedia(app, dataDir, options.mediaKey)
-  registerReplyImages(app, db.db)
+  registerReplyImages(app, db.db, undefined, jobs)
   app.get(/^\/images\//i, (req, res) => {
     const path = localImagePath(req.path)
     return sendUpload(res, dataDir, path && galleryFile(db.db, path), options.mediaKey)
@@ -271,7 +271,18 @@ export function createApp(
     res.json(db.transaction(() => db.start(db.bot(req.params.id), selection)))
   })
   app.get('/api/rooms/:id', (req, res) => {
-    res.json(db.room(req.params.id))
+    const { id } = req.params
+    if (req.query.view === 'page') {
+      const index = z.coerce.number().int().nonnegative()
+      const updated = index.parse(req.query.updated)
+      if (!db.roomUnchanged({ id, updated })) {
+        res.status(409).json({ error: '대화가 변경되었습니다. 채팅방을 다시 열어 주세요.' })
+        return
+      }
+      res.json(db.roomPage(id, updated, index.parse(req.query.start), index.parse(req.query.end)))
+    } else {
+      res.json(req.query.view === 'recent' ? db.recentRoom(id) : db.room(id))
+    }
   })
   app.get('/api/rooms/:id/history', (req, res) => {
     res.json(db.history('room:' + req.params.id))

@@ -1,4 +1,5 @@
 import { completedTurns, memoryInterval } from '../../shared/types.ts'
+import { memoryDefaults } from '../../shared/defaults.ts'
 import { labEnabled } from '../../labs/registry.ts'
 import type {
   Bot,
@@ -122,6 +123,7 @@ export async function generateForRoom(
     const commit = () => {
       save(text, receipt)
       answerId = db.saveReceipt(roomId, receipt)
+      return answerId
     }
     if (memory) db.transaction(commit)
     else work.commitAnswer(commit)
@@ -143,7 +145,7 @@ export async function summarize(db: Store, room: Room, s: Settings, bot: Bot, wo
   const previousIds: string[] = []
   const owners: RecordingOwners = new Map()
   const spec = recordingContext(bot, room, s, previousIds, owners)
-  const model = s.separate ? s.memory : { ...s.chat, temperature: 0.2 }
+  const model = s.separate ? s.memory : { ...s.chat, temperature: memoryDefaults.temperature }
   const processed = room.processed + spec.consumed
   const throughTurn = completedTurns(room.messages, processed)
   const pendingTurns = completedTurns(room.messages) - throughTurn

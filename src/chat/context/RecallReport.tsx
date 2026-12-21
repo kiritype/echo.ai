@@ -1,5 +1,5 @@
 import { ChevronDown } from 'lucide-react'
-import type { Context } from '../../../shared/types.ts'
+import { maxOnceTurns, type Context } from '../../../shared/types.ts'
 import type { RecallReport, TokenReceipt } from '../../../shared/chat/tokenReceipt.ts'
 
 const number = (value: number) => value.toLocaleString('ko-KR')
@@ -221,7 +221,7 @@ function RecallMatches({ report, historyAvailable, preview, terms }: Props) {
             </span>
           )}
           <span>
-            {chunked && (enabled ? '검색 ' : '직접 선택 ')}최대 {limit}턴
+            {chunked && (enabled ? '검색 ' : '직접 선택 ')}최대 {enabled ? limit : Math.min(limit, maxOnceTurns)}턴
           </span>
           {omitted > 0 && <span>턴 수와 남은 입력 한도 안에서만 포함합니다.</span>}
         </div>
