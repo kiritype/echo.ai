@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, useLayoutEffect, useMemo } from 'react'
-import { ArrowDown, BookOpen, X } from 'lucide-react'
+import { ArrowDown, ArrowUp, BookOpen, X } from 'lucide-react'
 import {
   completedTurns,
   type Bot,
@@ -12,6 +12,7 @@ import {
 } from '../../shared/types.ts'
 import { SceneStrip } from './session/SceneOverview.tsx'
 import { readingStyle } from '../../shared/chat/reading.ts'
+import { StreamImageContext, useStreamImages } from '../shared/ui/streamImages.ts'
 import { runsLocally } from '../../shared/models/modelRoutes.ts'
 import { TurnMenu } from './messages/TurnMenu.tsx'
 import { TurnSearch } from './messages/TurnSearch.tsx'
@@ -44,7 +45,10 @@ import {
   useRoomJob,
 } from '../app/jobs.tsx'
 import { ChatStatus, chatProgress } from './ChatStatus.tsx'
-import { DraftAnswer, MessageList, useMessageActions, type MessageEdit } from './messages/MessageList.tsx'
+import { DraftAnswer, MessageList, useMessageActions } from './messages/MessageList.tsx'
+import { MessageEditor } from './messages/MessageEditor.tsx'
+import { editPosition } from './messages/readingPosition.ts'
+import { useFullTranscript, useTranscriptData } from './messages/useTranscriptData.ts'
 import { useTranscriptScroll } from './messages/useTranscriptScroll.ts'
 import { useSessionDrawer } from './session/useSessionDrawer.ts'
 import type { Panel } from './session/sessionTypes.ts'
@@ -88,7 +92,7 @@ export function RoomIntro({ bot, first }: { bot: Bot; first?: Turn['role'] }) {
 export function Chat({
   pendingJobs,
   remote,
-  room,
+  room: source,
   bot,
   library,
   onDirty,
@@ -100,6 +104,8 @@ export function Chat({
   list,
   branch,
 }: Props) {
+  const data = useTranscriptData(source)
+  const { room } = data
   const { prefs, messages } = room
   const turns = useMemo(() => completedTurns(messages), [messages])
   const combined = useMemo(() => combinedBot(bot, prefs), [bot, prefs])
@@ -118,16 +124,17 @@ export function Chat({
   const renameButton = useRef<HTMLButtonElement>(null)
   const drawer = useSessionDrawer(savingCast)
   const { full, panel, tab, docked, closeDrawer, toggleFocus } = drawer
-  useLayoutEffect(() => {
-    onDirty?.(drawer.hasDraft || renaming)
-  }, [onDirty, drawer.hasDraft, renaming])
   const [memory, manage] = useState<'memory' | 'relations'>()
   const [savingRule, setSavingRule] = useState(false)
   const once = useOnceRecall(room)
   const [context, inspect] = useState<boolean | 'retry'>(false)
   const actions = useMessageActions()
   const { receipt, more, menu, deleting, editing } = actions
+  useLayoutEffect(() => {
+    onDirty?.(drawer.hasDraft || renaming || !!editing)
+  }, [onDirty, drawer.hasDraft, renaming, editing])
   const job = useRoomJob(room.id)
+  const streamImages = useStreamImages(room.id, prefs.externalImages !== false, job)
   const composer = useChatInput(room)
   const { input, setInput, set, area, popup, pop, error, warn } = composer
   const [sending, setSending] = useState(false)
@@ -138,7 +145,8 @@ export function Chat({
     updated: number
     model: string
   }>()
-  const result = useJobResult(job, change)
+  const keepHistory = useRef(false)
+  const result = useJobResult(job, change, keepHistory)
   const [dismissed, dismiss] = useState('')
   const progress = chatProgress(room, job, result, sending, dismissed)
   const { activeJob, generating, draft } = progress
@@ -166,7 +174,34 @@ export function Chat({
     headersHidden,
     scroll,
     onScroll,
-  } = useTranscriptScroll(room, draft, remote)
+    first,
+    canGoUp,
+    atLatest,
+    extend,
+    loading,
+    loadError,
+    editLocation,
+  } = useTranscriptScroll(data, !!editing, draft, remote)
+  const needHistory = !!(search || memory || exportFormat || tab === 'general' || tab === 'memory')
+  const pending = useFullTranscript(!!room.partial && needHistory, data.loadAll)
+  useLayoutEffect(() => {
+    keepHistory.current = needHistory || !atLatest || !bottom.current
+  })
+  const pendingTranscript = room.partial && needHistory && (
+    <div className="transcript-page" role={pending.error ? 'alert' : 'status'}>
+      {pending.error || '전체 대화를 불러오는 중…'}
+      {pending.error && (
+        <button className="secondary" onClick={pending.retry}>
+          다시 시도
+        </button>
+      )}
+      {search && (
+        <button className="icon" aria-label="검색 닫기" onClick={() => setSearch(undefined)}>
+          <X size={16} />
+        </button>
+      )}
+    </div>
+  )
   function jumpToTurn(index: number) {
     bottom.current = false
     setSearch(undefined)
@@ -291,17 +326,6 @@ export function Chat({
     fn().catch((e) => warn(errorText(e)))
   }
 
-  function saveEdit(editing: MessageEdit) {
-    run(async () => {
-      if (
-        editing.pos < room.processed &&
-        !confirm('이 메시지 이전의 기억으로 돌아갑니다. 기존 기억은 이력에 남습니다. 수정할까요?')
-      )
-        return
-      await update('edit', editing)
-      actions.modify(undefined)
-    })
-  }
   function open(which: Panel) {
     pop(undefined)
     warn('')
@@ -345,7 +369,7 @@ export function Chat({
     warn('')
     pop(undefined)
     menu(undefined)
-    bottom.current = true
+    scroll()
     try {
       await submitJob(room, retry ? 'retry' : 'send', retry ? '' : value, {
         retryGuidance: retry ? retryInput.guidance : undefined,
@@ -399,62 +423,85 @@ export function Chat({
             showReceipt={() => panel('receipts')}
           />
         )}
-        {search && (
-          <TurnSearch
-            key={search}
-            room={room}
-            external={external}
-            start={search}
-            disabled={busy || !!editing}
-            onceIds={once.ids}
-            onOnce={(ids) => setOnceRecall(room, ids)}
-            onTurnRecall={updateTurnRecall}
-            onJump={jumpToTurn}
-            onMatch={setMatch}
-            onClose={() => setSearch(undefined)}
-          />
-        )}
+        {search &&
+          (pendingTranscript || (
+            <TurnSearch
+              key={search}
+              room={room}
+              external={external}
+              start={search}
+              disabled={busy || !!editing}
+              onceIds={once.ids}
+              onOnce={(ids) => setOnceRecall(room, ids)}
+              onTurnRecall={updateTurnRecall}
+              onJump={jumpToTurn}
+              onMatch={setMatch}
+              onClose={() => setSearch(undefined)}
+            />
+          ))}
         <div className="scroll" ref={log} onScroll={onScroll} inert={renaming}>
-          <div
-            className="transcript"
-            style={{ fontSize: prefs.fontSize, lineHeight: prefs.lineHeight, ...readingStyle(prefs) }}
-          >
-            {!docked && !full && <SceneStrip room={room} bot={combined} show={() => panel('scene')} />}
-            <div className="opening">
-              <span>첫 장면</span>
+          <StreamImageContext.Provider value={streamImages}>
+            <div
+              className="transcript"
+              style={{ fontSize: prefs.fontSize, lineHeight: prefs.lineHeight, ...readingStyle(prefs) }}
+            >
+              {!docked && !full && <SceneStrip room={room} bot={combined} show={() => panel('scene')} />}
+              {highlight.start === 0 ? (
+                <div className="opening">
+                  <span>첫 장면</span>
+                </div>
+              ) : (
+                <button className="transcript-page secondary" disabled={loading} onClick={() => extend(true)}>
+                  {loading ? '불러오는 중…' : '이전 대화 불러오기'}
+                </button>
+              )}
+              <WidgetChat.Provider value={{ user: prefs.userName, send: sendWidget }}>
+                {highlight.start === 0 && <RoomIntro bot={combined} first={progress.rendered[0]?.role} />}
+                <MessageList
+                  room={room}
+                  bot={combined}
+                  progress={progress}
+                  busy={busy}
+                  actions={actions}
+                  highlight={highlight}
+                  retryInput={retryInput}
+                  onceIds={once.ids}
+                  clearRule={(answerId) => run(() => updateTurnRecall(answerId, 'auto'))}
+                  closePopup={() => pop(undefined)}
+                />
+              </WidgetChat.Provider>
+              {atLatest && retryInput.guidance !== undefined && !activeJob && !result.pending && !editing && (
+                <RetryPanel
+                  room={room}
+                  settings={settings}
+                  guidance={retryInput.guidance}
+                  edit={retryInput.edit}
+                  disabled={busy}
+                  openSettings={model ? () => panel('output') : showSettings}
+                  preview={() => inspect('retry')}
+                  send={() => send(true)}
+                />
+              )}
+              {atLatest ? (
+                <DraftAnswer progress={progress} bot={combined} assets={bot.assets} prefs={prefs} />
+              ) : (
+                <button
+                  className="transcript-page secondary"
+                  disabled={loading}
+                  onClick={() => extend(false)}
+                >
+                  {loading ? '불러오는 중…' : '다음 대화 불러오기'}
+                </button>
+              )}
             </div>
-            <WidgetChat.Provider value={{ user: prefs.userName, send: sendWidget }}>
-              <RoomIntro bot={combined} first={progress.rendered[0]?.role} />
-              <MessageList
-                room={room}
-                bot={combined}
-                progress={progress}
-                busy={busy}
-                actions={actions}
-                highlight={highlight}
-                retryInput={retryInput}
-                onceIds={once.ids}
-                saveEdit={saveEdit}
-                clearRule={(answerId) => run(() => updateTurnRecall(answerId, 'auto'))}
-                closePopup={() => pop(undefined)}
-              />
-            </WidgetChat.Provider>
-            {retryInput.guidance !== undefined && !activeJob && !result.pending && !editing && (
-              <RetryPanel
-                room={room}
-                settings={settings}
-                guidance={retryInput.guidance}
-                edit={retryInput.edit}
-                disabled={busy}
-                openSettings={model ? () => panel('output') : showSettings}
-                preview={() => inspect('retry')}
-                send={() => send(true)}
-              />
-            )}
-            <DraftAnswer progress={progress} bot={combined} assets={bot.assets} dialogue={prefs.dialogue} />
-          </div>
+          </StreamImageContext.Provider>
         </div>
         <div className="composer-wrap" inert={renaming}>
+          {loadError && (
+            <div className="error" role="alert">
+              {loadError}
+            </div>
+          )}
           {actions.deletedAt === room.updated && !generating && (
             <DeletedNotice
               room={room}
@@ -462,6 +509,11 @@ export function Chat({
               close={() => actions.setDeletedAt(undefined)}
               locked={busy || !!editing}
             />
+          )}
+          {canGoUp && (
+            <button className="down to-first" title="맨 위로" aria-label="맨 위로" onClick={first}>
+              <ArrowUp size={17} />
+            </button>
           )}
           {away && (
             <button className="down" title="최신으로" onClick={scroll}>
@@ -534,6 +586,7 @@ export function Chat({
               room={room}
               settings={settings}
               active={tab}
+              pendingTranscript={pendingTranscript}
               setActive={panel}
               cast={castPanel}
               canPin={drawer.canPin}
@@ -555,6 +608,27 @@ export function Chat({
           </div>
         </>
       )}
+      {editing && (
+        <MessageEditor
+          edit={editing}
+          busy={busy}
+          stale={editing.baseUpdated !== room.updated}
+          save={async (content) => {
+            const { pos, baseUpdated } = editing
+            if (
+              pos < room.processed &&
+              !confirm('이 메시지 이전의 기억으로 돌아갑니다. 기존 기억은 이력에 남습니다. 수정할까요?')
+            )
+              return false
+            await update('edit', { pos, content, baseUpdated })
+            return true
+          }}
+          close={(location) => {
+            editLocation.current = location
+            actions.modify(undefined)
+          }}
+        />
+      )}
       {more && more.updated === room.updated && !busy && !editing && (
         <TurnMenu
           room={room}
@@ -569,6 +643,7 @@ export function Chat({
               pos: more.index,
               content: messages[more.index].content,
               baseUpdated: room.updated,
+              offset: more.offset ?? editPosition(more.index, messages[more.index].content),
             })
           }
           branch={() =>
@@ -586,13 +661,15 @@ export function Chat({
       )}
       {exportFormat && (
         <Modal title="대화 내보내기" width={480} close={() => setExportFormat(undefined)}>
-          <SessionExport
-            room={room}
-            bot={bot}
-            workUpdated={library.bots.find((item) => item.id === room.botId)?.updated}
-            initial={exportFormat}
-            close={() => setExportFormat(undefined)}
-          />
+          {pendingTranscript || (
+            <SessionExport
+              room={room}
+              bot={bot}
+              workUpdated={library.bots.find((item) => item.id === room.botId)?.updated}
+              initial={exportFormat}
+              close={() => setExportFormat(undefined)}
+            />
+          )}
         </Modal>
       )}
       {memory && (
@@ -601,24 +678,26 @@ export function Chat({
           width={690}
           close={() => !savingRule && manage(undefined)}
         >
-          <MemoryPanel
-            room={room}
-            bot={forRoom(bot, prefs)}
-            settings={settings}
-            relationsOnly={memory === 'relations'}
-            onSearch={() => {
-              manage(undefined)
-              if (!docked) panel(undefined)
-              setSearch('list')
-            }}
-            locked={busy}
-            onSave={(body) => update('memory', body)}
-            onSummarize={async () => {
-              await submitJob(room, 'summary')
-              manage(undefined)
-            }}
-            onClose={() => manage(undefined)}
-          />
+          {pendingTranscript || (
+            <MemoryPanel
+              room={room}
+              bot={forRoom(bot, prefs)}
+              settings={settings}
+              relationsOnly={memory === 'relations'}
+              onSearch={() => {
+                manage(undefined)
+                if (!docked) panel(undefined)
+                setSearch('list')
+              }}
+              locked={busy}
+              onSave={(body) => update('memory', body)}
+              onSummarize={async () => {
+                await submitJob(room, 'summary')
+                manage(undefined)
+              }}
+              onClose={() => manage(undefined)}
+            />
+          )}
         </Modal>
       )}
       {deleting && (

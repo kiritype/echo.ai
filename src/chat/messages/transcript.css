@@ -1,0 +1,56 @@
+.chat .scroll {
+  overflow-anchor: none;
+}
+.chat .down.to-first:has(+ .down) {
+  margin-left: -21px;
+}
+.chat .down.to-first + .down {
+  margin-left: 21px;
+}
+.transcript-page {
+  margin: 12px auto;
+  display: flex;
+  justify-content: center;
+  gap: 10px;
+  font-size: 14px;
+  align-items: center;
+}
+.message-editor {
+  width: min(736px, calc(100vw - 24px));
+  max-height: calc(var(--edit-height, 100dvh) - 16px);
+  top: var(--edit-top, 0px);
+  bottom: calc(100dvh - var(--edit-height, 100dvh) - var(--edit-top, 0px));
+  padding: 16px;
+  gap: 12px;
+}
+.message-editor textarea {
+  min-height: min(9em, 25dvh);
+  max-height: 65dvh;
+  width: 100%;
+  resize: none;
+  line-height: 1.65;
+  overscroll-behavior: contain;
+  font-size: 16px;
+  scrollbar-gutter: stable;
+}
+.message-editor .row {
+  flex: none;
+  justify-content: flex-end;
+}
+.message-editor .error {
+  max-height: 20dvh;
+  overflow: auto;
+}
+@media (max-height: 500px), (max-width: 780px) {
+  .message-editor {
+    padding: 10px;
+    gap: 8px;
+  }
+  .message-editor textarea {
+    min-height: min(8em, calc(var(--edit-height, 100dvh) * 0.2));
+  }
+  .message-editor button {
+    min-height: 42px;
+    min-width: 76px;
+  }
+}
