@@ -7,12 +7,19 @@ import type { InputParts, LoreReport, MemoryUsage, RecallReport, loreCounts } fr
 import type { RouterReasoning } from './models/openRouterReasoning.ts'
 import type { RoomLevel } from './models/reasoning.ts'
 import type { AssetBinding } from './works/gallery.ts'
+import type { NameRange } from './chat/names.ts'
 import type { ConditionalLore } from './works/conditionalLore.ts'
 import type { WidgetTuple } from './widgets/widgetTuple.ts'
 import type { LabValues, RoomLabChoices } from '../labs/registry.ts'
 import type { defaultRecall } from './defaults.ts'
 export type { ModelConfig, Provider, Turn }
-export { defaultChunkTurns, defaultHistoryTurns, defaultRecall, defaultSensitivity, maxOnceTurns } from './defaults.ts'
+export {
+  defaultChunkTurns,
+  defaultHistoryTurns,
+  defaultRecall,
+  defaultSensitivity,
+  maxOnceTurns,
+} from './defaults.ts'
 
 export type Character = {
   assets?: AssetBinding[]
@@ -54,10 +61,6 @@ export function activationKeywords(person: Pick<Character, 'name' | 'includeName
   if (person.includeName !== false) add(person.name)
   for (const word of person.keywords ?? []) add(word)
   return [...words.values()]
-}
-
-export function primaryCharacter(bot: Bot) {
-  return bot.characters.find((person) => !person.portable && person.enabled !== false)
 }
 
 export type Bot = {
@@ -233,6 +236,17 @@ export type Settings = typeof defaultPrompts & {
   memorySize: number
 }
 export type Card = Bot & { favorite: boolean; updated: number }
+export type CardSummary = Pick<
+  Card,
+  'id' | 'title' | 'cover' | 'description' | 'tags' | 'favorite' | 'updated'
+> & {
+  characters: Pick<Character, 'name' | 'enabled'>[]
+}
+export type Catalog = Library<Card | CardSummary>
+export type LibraryVersions = {
+  bots: Pick<Card, 'id' | 'updated'>[]
+  rooms: Pick<RoomInfo, 'id' | 'botId' | 'updated'>[]
+}
 export type RoomInfo = {
   id: string
   botId: string
@@ -261,6 +275,7 @@ export type Vault = {
   items: VaultItem[]
 }
 export type RoomSelection = {
+  workUpdated?: number
   openingId?: string
   personaId?: string
   noteIds?: string[]
@@ -349,6 +364,8 @@ export type Room = RoomInfo & {
   lastAnswerTokens?: { count: number; estimated: boolean }
   lastAnswerLore?: ReturnType<typeof loreCounts>
   turnAssets?: Record<number, AssetBinding[]>
+  // Literal insertions in the saved first greeting, separate from user preferences.
+  openingNames?: NameRange[]
   memory: Memory
   processed: number
   prefs: Prefs
@@ -357,10 +374,11 @@ export function memoryInterval(prefs: Pick<Prefs, 'memoryInterval'>, settings: P
   return prefs.memoryInterval ?? settings.interval
 }
 
-export type Library = {
-  bots: Card[]
+export type Library<T extends CardSummary = Card> = {
+  bots: T[]
   rooms: RoomInfo[]
   settings: Settings
+  settingsRevision?: string
   defaults: Record<Provider, string>
 }
 export type ContextRoute = {

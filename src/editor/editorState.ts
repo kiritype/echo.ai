@@ -25,7 +25,7 @@ const fields: Record<Exclude<Section, '이력'>, (keyof Bot)[]> = {
   '기본 정보': ['title', 'cover', 'description', 'tags', 'speakerFormat'],
   등장인물: ['characters', 'initialRelations'],
   '첫 장면': ['greeting', 'openings'],
-  프롬프트: ['prompt', 'roomDefaults'],
+  프롬프트: ['prompt', 'roomDefaults', 'autoImageKeys'],
   로어북: ['lore', 'stateWidget', 'loreIncludeOpening', 'preferLongerNames'],
   '내부 이미지': ['images', 'assets'],
   JSX: ['components'],
@@ -51,7 +51,12 @@ function sameValue(left: unknown, right: unknown): boolean {
 export function changes(draft: Bot, saved: Bot) {
   return sections.filter(
     (section) =>
-      section !== '이력' && fields[section].some((key) => !sameValue(draft[key] ?? [], saved[key] ?? [])),
+      section !== '이력' &&
+      fields[section].some((key) =>
+        key === 'autoImageKeys'
+          ? (draft[key] ?? true) !== (saved[key] ?? true)
+          : !sameValue(draft[key] ?? [], saved[key] ?? []),
+      ),
   )
 }
 

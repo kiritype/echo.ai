@@ -137,7 +137,8 @@ function renderConditions(source: string, values: Map<string, string | undefined
     }
     const [op, a, b, c] = args
     if (depth === 0) {
-      if (args.length === 1 && (op === ':else' || op === '/when' || op === 'user' || op === 'char')) return op
+      if (args.length === 1 && (op === ':else' || op === '/when')) return op
+      if (args.length === 1 && typeof op === 'string' && /^(?:user|char|self)$/i.test(op)) return op
       if (op !== '#when') throw invalid
       if (args.length === 2 && typeof a === 'boolean') return a
       if (args.length !== 4) throw invalid
@@ -180,7 +181,7 @@ function renderConditions(source: string, values: Map<string, string | undefined
     token.lastIndex = start + 2
     const result = expression(0)
     cursor = token.lastIndex
-    if (result === 'user' || result === 'char') {
+    if (typeof result === 'string' && /^(?:user|char|self)$/i.test(result)) {
       if (visible) output.push('{{' + result + '}}')
     } else if (typeof result === 'boolean') {
       if (stack.length >= 64) throw invalid
@@ -200,7 +201,7 @@ function renderConditions(source: string, values: Map<string, string | undefined
   }
   if (stack.length) throw invalid
   const result = output.join('')
-  const plain = result.replace(/\{\{(?:user|char)\}\}/g, '')
+  const plain = result.replace(/\{\{(?:user|char|self)\}\}/gi, '')
   if (plain.includes('{{') || plain.includes('}}') || /(?:^|\n)[ \t]*@@/.test(result)) throw invalid
   return result
 }

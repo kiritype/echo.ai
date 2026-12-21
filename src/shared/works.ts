@@ -1,4 +1,5 @@
-import type { Bot } from '../../shared/types.ts'
+import type { Bot, CardSummary } from '../../shared/types.ts'
+export { preview } from '../../shared/chat/preview.ts'
 
 export function blank(): Bot {
   return {
@@ -15,16 +16,17 @@ export function blank(): Bot {
     components: [],
   }
 }
-export const preview = (s: string) =>
-  s
-    .replace(/```[\s\S]*$/g, '')
-    .replace(/!\[.*?\]\(.*?\)|<[^>]*>|[*#|_]/g, '')
-    .replace(/\s+/g, ' ')
-    .trim()
-export function visibleCharacters(bot: Bot, studio = false) {
+export function visibleCharacters<T extends CardSummary['characters'][number]>(
+  bot: { characters: T[] },
+  studio = false,
+) {
   return studio ? bot.characters : bot.characters.filter((person) => person.enabled !== false)
 }
-export function matches(bot: Bot, search: string, studio = false) {
+export function matches(
+  bot: Pick<CardSummary, 'title' | 'description' | 'tags' | 'characters'>,
+  search: string,
+  studio = false,
+) {
   const query = search.toLowerCase().trim().replace(/^#/, '')
   if (!query) return true
   const cast = visibleCharacters(bot, studio)

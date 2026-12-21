@@ -1,4 +1,5 @@
 import { richBlocks } from './replyMarkdown.ts'
+import { maskNames, type NameRange } from './names.ts'
 import { completedTurns, type Bot, type Turn } from '../types.ts'
 import type { DisplayValue, widgetInputs } from '../widgets/widgetParser.ts'
 import { statusFields } from '../widgets/statusFields.ts'
@@ -25,6 +26,7 @@ export function sceneStatus(
   components: Bot['components'],
   name: string,
   parse: typeof widgetInputs,
+  openingNames?: NameRange[],
 ) {
   const component = components.find((c) => c.name === name)
   if (!component) return
@@ -33,7 +35,8 @@ export function sceneStatus(
     const { role, content } = messages[index]
     if (role !== 'assistant' || !content.includes(prefix)) continue
     try {
-      for (const { jsx } of richBlocks(content, components).reverse()) {
+      const source = index === 0 && openingNames ? maskNames(content, {}, openingNames).source : content
+      for (const { jsx } of richBlocks(source, components).reverse()) {
         if (!jsx?.startsWith(prefix)) continue
         try {
           const call = parse(jsx)
