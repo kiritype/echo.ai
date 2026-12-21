@@ -3,18 +3,21 @@ import { createPortal } from 'react-dom'
 import { ArrowUpRight, ChevronDown, ChevronRight, Pin, PinOff } from 'lucide-react'
 import { pairAt } from '../../../shared/chat/conversationPair.ts'
 import { runsLocally } from '../../../shared/models/modelRoutes.ts'
-import type { Context, Room, Settings } from '../../../shared/types.ts'
+import type { Context, Settings } from '../../../shared/types.ts'
 import { errorText } from '../../shared/api/api.ts'
 import { useContextEstimate } from '../../shared/hooks/useContextEstimate.ts'
 import { Modal } from '../../shared/ui/Modal.tsx'
+import { useFullTranscript } from './useTranscriptData.ts'
+import type { ReadingRoom } from '../../../shared/chat/transcriptPage.ts'
 
 export type PinnedTurnActions = {
+  loadAll: (signal: AbortSignal) => Promise<void>
   input: string
   onJump: (inputIndex: number) => void
   onUnpin: (answerId: string) => Promise<void>
 }
 
-type Props = PinnedTurnActions & { room: Room; settings: Settings; locked?: boolean }
+type Props = PinnedTurnActions & { room: ReadingRoom; settings: Settings; locked?: boolean }
 const number = (value: number) => value.toLocaleString('ko-KR')
 
 export function PinnedTurns({ dirty, ...props }: Props & { dirty: boolean }) {
@@ -64,6 +67,21 @@ export function PinnedTurns({ dirty, ...props }: Props & { dirty: boolean }) {
 // Only estimate the current draft while the list is open. Even if the estimate
 // fails (e.g. the prompt alone exceeds the limit), unpinning must remain possible.
 function PinnedPreview(props: Props) {
+  const { error, retry } = useFullTranscript(!!props.room.partial, props.loadAll)
+  if (props.room.partial)
+    return error ? (
+      <p role="alert">
+        {error}{' '}
+        <button type="button" onClick={retry}>
+          다시 시도
+        </button>
+      </p>
+    ) : (
+      <p role="status">고정한 대화를 불러오는 중…</p>
+    )
+  return <LoadedPins {...props} />
+}
+function LoadedPins(props: Props) {
   const { spec, error, reload } = useContextEstimate(props)
   return (
     <div className="stack">

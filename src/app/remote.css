@@ -74,6 +74,7 @@ body:has(.remote-session) dialog[open]:has(> .dialog-content) {
   body:has(.remote-session)
     :is(.session-panel, .ai-settings, dialog[open])
     :is(input:not([type='checkbox'], [type='radio'], [type='range'], [type='file']), textarea, select),
+  .remote-session .composer .composer-colors,
   .remote-session .composer textarea,
   .remote-session .search input[type='search'],
   .remote-session .turn-query input[type='search'],

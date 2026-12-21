@@ -95,6 +95,8 @@ export function QuickModels({ settings, open, save, remote }: Props) {
       choose(undefined)
       confirm(false)
     } catch (e) {
+      // A conflict can refresh the destinations. Reconfirm the new scope before applying.
+      confirm(false)
       warn(errorText(e))
     } finally {
       setBusy(false)
@@ -105,7 +107,7 @@ export function QuickModels({ settings, open, save, remote }: Props) {
       <button
         type="button"
         className="model"
-        aria-label="대화 모델 빠른 전환"
+        aria-label={'대화 모델 빠른 전환 · 모든 방 · ' + (s.chat.model || '모델 선택')}
         title={
           '모든 방에 적용 · 대화 · ' +
           current.name +
@@ -115,8 +117,9 @@ export function QuickModels({ settings, open, save, remote }: Props) {
         }
         onClick={() => (options.length ? choose(modelRef(s.chat)[0] ?? options[0]) : open())}
       >
+        <span className="shortcut-scope">모든 방</span>
         <Icon size={14} />
-        <span>모델 전환</span>
+        <span className="model-name">{s.chat.model.replace(/^models\//, '') || '모델 선택'}</span>
         <ChevronUp size={13} />
       </button>
       {selected &&

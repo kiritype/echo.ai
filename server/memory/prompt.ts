@@ -1,5 +1,6 @@
 import type { Bot, Memory } from '../../shared/types.ts'
-import { characterNameKey as normalize, primaryCharacter } from '../../shared/types.ts'
+import { characterNameKey as normalize } from '../../shared/types.ts'
+import { renderNames } from '../../shared/chat/names.ts'
 import { plainNames } from './recallPeople.ts'
 import { characterLabels } from '../../shared/characters/characterNames.ts'
 
@@ -15,19 +16,8 @@ export function matches(text: string, key: string, exactCode = false) {
   return false
 }
 
-export function template(bot: Bot, user: string, length?: number) {
-  const char = primaryCharacter(bot)?.name || bot.title
-  return (text: string) =>
-    text.replace(/{{(user|char|length)}}/gi, (original, key: string) => {
-      switch (key.toLowerCase()) {
-        case 'user':
-          return user
-        case 'char':
-          return char
-        default:
-          return length === undefined ? original : String(length)
-      }
-    })
+export function template(bot: Bot, userName: string, length?: number) {
+  return (text: string, self?: string) => renderNames(text, { title: bot.title, userName, self, length })
 }
 
 // Presence of a link replaces the original profile, even if the lore itself

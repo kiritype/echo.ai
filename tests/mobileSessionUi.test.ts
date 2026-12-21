@@ -57,7 +57,12 @@ test('paired mobile chat shares work, vault, model and room controls without cre
   assert.doesNotMatch(header, /작품 편집|aria-label="세션 이름 변경"[^>]*disabled/)
   assert.match(renderHeader(true), /aria-label="세션 이름 변경"[^>]*disabled/)
   const renderName = (locked: boolean) =>
-    renderToStaticMarkup(createElement(RoomNameEditor, { room: { ...room, title: '두 번째 세션' }, locked }))
+    renderToStaticMarkup(
+      createElement(RoomNameEditor, {
+        room: { ...room, title: '두 번째 세션' },
+        locked,
+      }),
+    )
   const name = renderName(false)
   assert.match(name, /<input[^>]*aria-label="세션 이름"[^>]*maxLength="100"[^>]*value="두 번째 세션"/i)
   assert.match(name, />저장<\/button>.*>취소<\/button>/)
@@ -81,9 +86,10 @@ test('paired mobile chat shares work, vault, model and room controls without cre
   assert.match(menu, /작품 편집/)
   assert.match(menu, /대화 내보내기/)
   assert.match(menu, /대화 모델 빠른 전환/)
-  assert.match(menu, /방 설정 열기/)
+  assert.match(menu, /이 방의 처리 등급/)
   assert.match(menu, /현재 장면/)
-  assert.match(menu, /서치챗 꺼짐/)
+  assert.doesNotMatch(menu, /data-target="searchChat"/)
+  assert.match(menu, /대화 모델 빠른 전환 · 모든 방 · sample/)
   assert.match(menu, /저장된 연결/)
   assert.doesNotMatch(menu, /test-mask|API 키|type="password"/)
   for (const remote of [true, false]) {
@@ -121,15 +127,28 @@ test('paired mobile chat shares work, vault, model and room controls without cre
       }),
     )
   }
-  const quick = render('quick')
-  assert.match(quick, /현재 장면/)
-  assert.match(quick, /방 설정/)
-  assert.match(quick, /영수증/)
-  assert.match(quick, /이 방만/)
-  assert.match(quick, /모든 방 공통/)
-  assert.match(quick, /방 상세 설정/)
-  assert.doesNotMatch(quick, /test-mask|API 키|type="password"/)
-  assert.match(render('scene'), /저장된 기억/)
+  const reading = render('reading')
+  assert.match(reading, /현재 장면/)
+  assert.match(reading, /방 설정/)
+  assert.match(reading, /영수증/)
+  assert.match(reading, /aria-label="글자 크기 늘리기"/)
+  assert.match(reading, /aria-label="속마음 색상"/)
+  assert.doesNotMatch(reading, /방 상세 설정|test-mask|API 키|type="password"/)
+  const nav = (html: string) =>
+    [...(html.match(/<nav[^>]+>.*?<\/nav>/s)?.[0] ?? '').matchAll(/<button[^>]+aria-label="([^"]+)"/g)].map(
+      (m) => m[1],
+    )
+  assert.deepEqual(nav(reading), [
+    '읽기·표시',
+    '입출력',
+    '등장인물',
+    '페르소나',
+    '기억·관계',
+    '노트',
+    '방 관리',
+  ])
+  assert.deepEqual(nav(render('memory')), nav(reading))
+  assert.match(render('scene'), /기억 관리/)
   assert.match(render('receipts'), /불러오는 중/)
   const output = render('output')
   assert.match(output, /aria-label="입력 한도"[^>]*max="8192"[^>]*value="4096"/)
@@ -152,5 +171,71 @@ test('paired mobile chat shares work, vault, model and room controls without cre
   assert.match(memory, /aria-label="기억 작성·요약 프롬프트"/)
   const general = render('general')
   assert.match(general, /aria-label="채팅방 이름"/)
+  assert.doesNotMatch(general, /type="color"/)
+  assert.match(general, /답변의 외부 이미지 표시/)
   for (const format of ['PDF', 'EPUB', 'JSON', 'TXT']) assert.ok(general.includes('>' + format + '</button>'))
+  const { outputLimits } = await vite.ssrLoadModule('/src/chat/session/OutputSettings.tsx')
+  const budget = (patch: object) => outputLimits(room, { ...room.prefs, ...patch }, phone)
+  assert.equal(room.prefs.maxTokens, 8000)
+  assert.equal(budget({}).roomOutputMax, 2048)
+  assert.equal(budget({ fontSize: 19 }).invalidOutput, false)
+  assert.equal(budget({ maxTokens: 2049 }).invalidOutput, true)
+  assert.equal(budget({ inputLimit: { ...route, tokens: 5000 } }).invalidOutput, true)
+  assert.equal(budget({ maxTokens: 2048 }).invalidOutput, false)
+})
+
+test('room settings keep the last section while a new work with no status widget opens reading first', async () => {
+  const { initialTab } = await import('../src/chat/session/useSessionDrawer.ts')
+  const plain = { ...seeds[0], components: [], stateWidget: undefined }
+  const status = {
+    ...plain,
+    components: [{ id: 'state', name: 'Status', description: '', code: '' }],
+  }
+  assert.equal(initialTab(plain, null), 'reading')
+  assert.equal(initialTab(status, null), 'scene')
+  assert.equal(initialTab(plain, 'scene'), 'scene')
+  assert.equal(initialTab(status, 'quick'), 'reading')
+  assert.equal(initialTab(status, 'notes'), 'notes')
+  assert.equal(initialTab(plain, 'toString'), 'reading')
+})
+
+test('text exports fetch full pages only if needed and reject stale or incomplete transcripts', async (t) => {
+  const vite = await createServer({
+    configFile: false,
+    server: { middlewareMode: true, hmr: false, ws: false, watch: null },
+    optimizeDeps: { noDiscovery: true },
+  })
+  t.after(() => vite.close())
+  const { transcriptText } = await vite.ssrLoadModule('/src/chat/session/GeneralSettings.tsx')
+  const room = {
+    id: 'test-room',
+    title: '여행',
+    updated: 1,
+    prefs: { userName: '여행자' },
+    count: 2,
+    messages: [
+      { role: 'user', content: '이전 메시지' },
+      { role: 'assistant', content: '최근 메시지' },
+    ],
+  }
+  const partial = {
+    ...room,
+    partial: true,
+    messages: [{ role: 'user', content: '' }, room.messages[1]],
+  }
+  const { signal } = new AbortController()
+  let snapshot = room
+  const fetch = t.mock.method(globalThis, 'fetch', async (url: string) => {
+    assert.equal(url, '/api/rooms/test-room')
+    return Response.json(snapshot)
+  })
+  assert.match(await transcriptText(room, 'txt', signal), /이전 메시지/)
+  assert.equal(fetch.mock.callCount(), 0)
+  assert.deepEqual(JSON.parse(await transcriptText(partial, 'json', signal)).messages, room.messages)
+  assert.match(await transcriptText(partial, 'txt', signal), /이전 메시지[\s\S]*최근 메시지/)
+  assert.equal(fetch.mock.callCount(), 2)
+  snapshot = { ...room, updated: 2 }
+  await assert.rejects(transcriptText(partial, 'json', signal), /대화가 변경/)
+  snapshot = { ...room, messages: room.messages.slice(1) }
+  await assert.rejects(transcriptText(partial, 'txt', signal), /대화가 변경/)
 })

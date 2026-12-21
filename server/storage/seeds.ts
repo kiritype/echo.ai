@@ -32,7 +32,7 @@ function story(
     description,
     tags,
     cover,
-    prompt: fiction + '\n' + description + '\n{{char}}의 말투와 동기를 일관되게 유지하세요.',
+    prompt: fiction + '\n' + description + '\n' + name + '의 말투와 동기를 일관되게 유지하세요.',
     greeting: opening + '\n\n**' + name + '** | "' + quote + '"',
     characters: [{ id: 'lead', name, description: role, avatar: cover }],
     lore: [],

@@ -1,6 +1,7 @@
 import { memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { StreamImageContext, type ReplyImage, type StreamImages } from './streamImages.ts'
-import { richBlocks } from '../../../shared/chat/replyMarkdown.ts'
+import { displayBlocks, richBlocks } from '../../../shared/chat/replyMarkdown.ts'
+import { renderNames, type NameRange } from '../../../shared/chat/names.ts'
 import type { SpeakerDisplay } from '../../../shared/chat/speakers.ts'
 import { SpeakerLabel } from './SpeakerLabel.tsx'
 import DOMPurify from 'dompurify'
@@ -512,6 +513,8 @@ export function ComponentPreview({
 export const RichText = memo(function RichText({
   content,
   bot,
+  userName,
+  nameRanges,
   snapshot,
   replyId,
   streaming = false,
@@ -520,6 +523,8 @@ export const RichText = memo(function RichText({
 }: {
   content: string
   bot: Bot
+  userName?: string
+  nameRanges?: NameRange[]
   snapshot?: AssetBinding[]
   replyId?: string
   streaming?: boolean
@@ -541,13 +546,13 @@ export const RichText = memo(function RichText({
           }
         : undefined
       return {
-        parts: richBlocks(content, bot.components, image, speakers?.format),
+        parts: displayBlocks(content, bot, userName, image, speakers?.format, nameRanges),
         replies,
       }
     } catch {
       return null
     }
-  }, [content, bot.components, replyId, speakers?.format, streaming])
+  }, [content, bot.title, bot.components, userName, nameRanges, replyId, speakers?.format, streaming])
   return (
     <div className="echo-rich">
       {rendered ? (
@@ -569,7 +574,9 @@ export const RichText = memo(function RichText({
           ),
         )
       ) : (
-        <pre>{content}</pre>
+        <pre>
+          {nameRanges || userName === undefined ? content : renderNames(content, { title: bot.title, userName })}
+        </pre>
       )}
     </div>
   )

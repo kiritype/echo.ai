@@ -23,7 +23,7 @@ export function PromptSection({
   return (
     <>
       <div className="hint">
-        {'{{user}}는 내 프로필 이름, {{char}}는 사용 중인 첫 번째 인물의 이름으로 바뀝니다.'}
+        {'{{user}}는 이 방의 페르소나 이름, {{char}}는 작품 제목으로 바뀝니다.'}
       </div>
       <details className="panel">
         <summary>먼저 적용되는 플랫폼 프롬프트 · 전체 설정</summary>

@@ -123,7 +123,8 @@ test('the editor uses the whole workspace and keeps draft checks inside the rele
     renderToStaticMarkup(
       createElement(KeywordResult, { draft: { ...draft, lore: [entry] }, entry, userName: '연우', sentence }),
     )
-  assert.match(check('연우가 왔다.'), /일치 · 연우.*서하의 독주회/)
+  assert.match(check('연우가 왔다.'), /일치 · 연우.*새 제목의 독주회/)
+  assert.match(check('{{USER}}가 왔다.'), /일치 · 연우.*새 제목의 독주회/)
   assert.match(check('안녕'), /일치하는 키워드 없음/)
   const jsx = renderToStaticMarkup(
     createElement(ComponentsSection, {

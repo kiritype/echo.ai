@@ -6,12 +6,12 @@ import {
   checkActor,
   insertActor,
   removeActor,
-  renderSelf,
   type ActorCard,
   type ActorLibrary,
   type ActorOptions,
 } from '../../../shared/characters/actors.ts'
 import { combinedBot, groupCast } from '../../../shared/characters/cast.ts'
+import { renderNames } from '../../../shared/chat/names.ts'
 import { cleanAliases, invalidAliases, speakerAliasesHint } from '../../../shared/chat/speakers.ts'
 import { SpeakerAliases } from '../../shared/ui/SpeakerFields.tsx'
 import { characterNameKey, type Bot, type Character, type Prefs, type Room } from '../../../shared/types.ts'
@@ -398,7 +398,7 @@ function ActorForm({
   if (invalidAliases(speakerAliases)) errors.push(speakerAliasesHint)
   const preview = [local.role, refresh ? actorProfile(copy) : card.description]
     .filter(Boolean)
-    .map((value) => renderSelf(value, local.name).replace(/{{user}}/gi, () => userName))
+    .map((value) => renderNames(value, { title: bot.title, userName, self: local.name }))
     .join('\n\n')
   const labels = room ? '이 방' : '이 작품'
   const count = card.expressions.length + (card.assets?.length ?? 0)

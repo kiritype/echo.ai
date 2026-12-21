@@ -5,6 +5,7 @@ import {
   ChevronRight,
   Cpu,
   NotebookText,
+  Palette,
   Pin,
   PinOff,
   Settings2,
@@ -23,12 +24,12 @@ import { PersonaSettings } from './PersonaSettings.tsx'
 import { NoteSettings } from './NoteSettings.tsx'
 import { GeneralSettings } from './GeneralSettings.tsx'
 import { SettingsTransfer } from '../../settings/SettingsTransfer.tsx'
-import type { Panel } from './sessionTypes.ts'
-import { RoomQuick } from './RoomQuick.tsx'
+import { roomSection, roomTabs, type Panel, type RoomTab, type SessionTab } from './sessionTypes.ts'
+import { ReadingSettings } from './ReadingSettings.tsx'
 import { SceneOverview } from './SceneOverview.tsx'
 import { ReceiptContent } from '../context/TokenReceipts.tsx'
 
-export type SessionTab = (typeof tabs)[number][0] | 'scene' | 'quick' | 'receipts'
+export type { SessionTab } from './sessionTypes.ts'
 export type SessionState = 'clean' | 'dirty' | 'busy'
 type Props = {
   room: Room
@@ -49,16 +50,22 @@ type Props = {
   open: (panel: Panel) => void
   showReceipt?: () => void
   receiptKey?: string
-  pendingTranscript?: ReactNode
 }
-const tabs = [
-  ['cast', '등장인물', Users],
-  ['output', '입출력', Cpu],
-  ['persona', '페르소나', User],
-  ['memory', '기억·관계', BookOpen],
-  ['notes', '노트', NotebookText],
-  ['general', '일반', Settings2],
-] as const
+const icons = {
+  reading: Palette,
+  output: Cpu,
+  cast: Users,
+  persona: User,
+  memory: BookOpen,
+  notes: NotebookText,
+  general: Settings2,
+}
+const shortLabels: Partial<Record<RoomTab, string>> = {
+  reading: '읽기',
+  cast: '인물',
+  memory: '기억',
+}
+const tabs = Object.keys(roomTabs) as RoomTab[]
 
 export function SessionPanel({
   room,
@@ -79,7 +86,6 @@ export function SessionPanel({
   open,
   showReceipt,
   receiptKey,
-  pendingTranscript,
 }: Props) {
   const [draft, setDraft] = useState<Pick<Room, 'prefs' | 'title' | 'updated'>>()
   const { prefs, title, updated: baseUpdated } = draft ?? room
@@ -89,7 +95,7 @@ export function SessionPanel({
   const container = useRef<HTMLElement>(null)
   const dirty = !!draft
   const readOnly = active === 'scene' || active === 'receipts'
-  const detail = !readOnly && active !== 'quick'
+  const section = roomSection(active)
   const stale = baseUpdated !== room.updated
   const nameChanged = prefs.userName.trim() !== room.prefs.userName
   const conflict = nameConflict(bot, prefs.userName)
@@ -100,17 +106,29 @@ export function SessionPanel({
       (person) => person.portable && characterNameKey(person.name) === characterNameKey(prefs.userName),
     )
   const budget = outputLimits(room, prefs, settings)
-  const { effective, invalidInput, roomOutputMax } = budget
+  const { effective, invalidInput } = budget
   useLayoutEffect(() => {
     onState(busy ? 'busy' : dirty ? 'dirty' : 'clean')
   }, [busy, dirty, onState])
   useLayoutEffect(() => {
-    const target = detail ? 'nav' : '.sp-heading'
+    // The save bar takes space from the editor on the first change.
+    if (dirty) container.current?.querySelector('.sp-body :focus')?.scrollIntoView({ block: 'nearest' })
+  }, [dirty])
+  useLayoutEffect(() => {
+    if (active === 'tier' || active === 'searchChat') {
+      const option = container.current?.querySelector<HTMLElement>('[data-option="' + active + '"]')
+      if (option) {
+        option.scrollIntoView({ block: 'start' })
+        option.focus({ preventScroll: true })
+        return
+      }
+    }
+    const target = readOnly ? '.sp-heading' : 'nav'
     if (!pinned)
       container.current
         ?.querySelector<HTMLButtonElement>(target + ' button[aria-pressed="true"]')
         ?.focus({ preventScroll: true })
-  }, [pinned, detail])
+  }, [pinned, readOnly, active])
 
   function edit(patch: Partial<Prefs>, nextTitle?: string) {
     setError('')
@@ -138,7 +156,7 @@ export function SessionPanel({
     if (next && !dirty) return open(next)
     if (locked || stale) return
     if (!isSpeakerFormat(prefs.speakerFormat ?? '')) {
-      setActive('general')
+      setActive('reading')
       setError(speakerFormatHint)
       return
     }
@@ -147,7 +165,7 @@ export function SessionPanel({
       setError('입력 한도를 모델이 허용하는 범위로 조정하세요.')
       return
     }
-    if (!Number.isSafeInteger(prefs.maxTokens) || prefs.maxTokens < 128 || prefs.maxTokens > roomOutputMax) {
+    if (budget.invalidOutput) {
       setActive('output')
       setError('모델의 총 출력 한도를 확인하세요.')
       return
@@ -224,7 +242,7 @@ export function SessionPanel({
         {(
           [
             ['scene', '현재 장면'],
-            ['quick', '방 설정'],
+            ['reading', '방 설정'],
             ['receipts', '영수증'],
           ] as const
         ).map(([key, label]) => (
@@ -232,8 +250,8 @@ export function SessionPanel({
             key={key}
             type="button"
             className="panel-tab"
-            aria-pressed={key === active || (key === 'quick' && detail)}
-            disabled={!!busy || (dirty && key !== 'quick')}
+            aria-pressed={key === 'reading' ? !readOnly : key === active}
+            disabled={!!busy || (dirty && key !== 'reading')}
             onClick={() => setActive(key)}
           >
             {label}
@@ -255,26 +273,31 @@ export function SessionPanel({
           <X size={18} />
         </button>
       </div>
-      {detail && (
+      {!readOnly && (
         <nav aria-label="채팅방 설정 항목">
-          {tabs.map(([key, label, Icon]) => (
-            <button
-              type="button"
-              key={key}
-              disabled={!!busy}
-              aria-pressed={active === key}
-              onClick={() => setActive(key)}
-            >
-              <Icon size={17} />
-              {label}
-            </button>
-          ))}
+          {tabs.map((key) => {
+            const Icon = icons[key]
+            return (
+              <button
+                type="button"
+                key={key}
+                disabled={!!busy}
+                aria-label={roomTabs[key]}
+                title={roomTabs[key]}
+                aria-pressed={section === key}
+                onClick={() => setActive(key)}
+              >
+                <Icon size={17} />
+                {shortLabels[key] ?? roomTabs[key]}
+              </button>
+            )
+          })}
         </nav>
       )}
       <fieldset
         className="sp-body sp-stack"
         key={active}
-        disabled={!!busy || (locked && !dirty && active !== 'cast' && !readOnly && active !== 'quick')}
+        disabled={!!busy || (locked && !dirty && active !== 'cast' && !readOnly)}
       >
         {locked && !dirty && active !== 'cast' && !readOnly && (
           <small role="status">진행 중인 작업이나 메시지 편집이 끝나면 설정을 바꿀 수 있어요.</small>
@@ -290,18 +313,9 @@ export function SessionPanel({
           />
         )}
         {active === 'receipts' && <ReceiptContent key={room.updated + ':' + receiptKey} roomId={room.id} />}
-        {active === 'quick' && (
-          <RoomQuick
-            room={room}
-            settings={settings}
-            prefs={prefs}
-            edit={edit}
-            details={setActive}
-            locked={!!locked}
-          />
-        )}
+        {active === 'reading' && <ReadingSettings prefs={prefs} edit={edit} workFormat={bot.speakerFormat} />}
         {active === 'cast' && cast}
-        {active === 'output' && (
+        {section === 'output' && (
           <OutputSettings
             {...editor}
             budget={budget}
@@ -319,8 +333,7 @@ export function SessionPanel({
             blockedName={blockedName}
           />
         )}
-        {(active === 'memory' || active === 'general') && pendingTranscript}
-        {active === 'memory' && !pendingTranscript && (
+        {active === 'memory' && (
           <MemorySettings {...editor} pinnedTurns={pinnedTurns} locked={locked} dirty={dirty} />
         )}
         {active === 'notes' && <NoteSettings prefs={prefs} edit={edit} />}
@@ -332,7 +345,7 @@ export function SessionPanel({
             limit={effective}
           />
         )}
-        {active === 'general' && !pendingTranscript && (
+        {active === 'general' && (
           <>
             <SettingsTransfer
               scope="room"
@@ -342,7 +355,7 @@ export function SessionPanel({
               edit={edit}
               disabled={!!locked || !!busy || stale}
             />
-            <GeneralSettings {...editor} title={title} workFormat={bot.speakerFormat} exportBook={dirty ? undefined : open} />
+            <GeneralSettings {...editor} title={title} exportBook={dirty ? undefined : open} />
           </>
         )}
       </fieldset>
@@ -383,7 +396,7 @@ export function SessionPanel({
             onClick={() => save()}
           >
             {!busy && <Check size={15} />}
-            {busy || (active === 'quick' ? '이 방에 적용' : '저장')}
+            {busy || '저장'}
           </button>
         </div>
       )}

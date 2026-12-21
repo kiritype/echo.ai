@@ -20,19 +20,19 @@ import {
   BookOpen,
   GitBranch,
 } from 'lucide-react'
-import { type Bot, type Card, type Library as State, type RoomInfo } from '../../shared/types.ts'
+import type { Bot, Card, CardSummary, Catalog as State, RoomInfo } from '../../shared/types.ts'
 import { running, jobLabel, type Job } from '../../shared/jobs.ts'
 import { libraryView, type LibraryTab } from './libraryView.ts'
 import { quickProviders, type QuickProvider } from '../settings/models/ProviderMark.tsx'
-import { blank, preview, visibleCharacters } from '../shared/works.ts'
+import { blank, visibleCharacters } from '../shared/works.ts'
 
-export function Recent({ room, bot, select }: { room: RoomInfo; bot: Bot; select: () => void }) {
+export function Recent({ room, bot, select }: { room: RoomInfo; bot: CardSummary; select: () => void }) {
   return (
     <button className="recent" title={room.title} onClick={select}>
       <Portrait bot={bot} />
       <span>
         <b>{room.title}</b>
-        <small>{preview(room.last) || '새로운 대화'}</small>
+        <small>{room.last || '새로운 대화'}</small>
       </span>
     </button>
   )
@@ -52,11 +52,11 @@ type Props = {
   position: RefObject<Record<LibraryTab, number>>
   toggleStars: () => void
   query: string
-  edit: (bot: Bot) => void
-  show: (bot: Card) => void
-  start: (bot: Bot) => void
+  edit: (bot: Bot | CardSummary) => void
+  show: (bot: CardSummary) => void
+  start: (bot: CardSummary) => void
   chat: (id: string) => void
-  favorite: (bot: Bot) => void
+  favorite: (bot: CardSummary) => void
   remove: (what: 'rooms' | 'bots', id: string) => void
   importWork: () => void
 }
@@ -86,8 +86,8 @@ function SessionRow({
   job,
   chat,
   remove,
-}: Pick<Props, 'chat' | 'remove'> & { room: RoomInfo; bot: Bot; job?: Job }) {
-  const last = preview(room.last) || '새로운 대화'
+}: Pick<Props, 'chat' | 'remove'> & { room: RoomInfo; bot: CardSummary; job?: Job }) {
+  const last = room.last || '새로운 대화'
   return (
     <div className="conversation">
       <button className="open-room" onClick={() => chat(room.id)} title={room.title + ' · ' + bot.title}>
@@ -133,7 +133,7 @@ function WorkCard({
   start,
   favorite,
 }: Pick<Props, 'edit' | 'show' | 'start' | 'favorite'> & {
-  bot: Card
+  bot: CardSummary
   count: number
   selected: boolean
   choose: () => void

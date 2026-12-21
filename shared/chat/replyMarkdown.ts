@@ -2,6 +2,29 @@ import { Marked, type Token } from 'marked'
 import { matchWidget, widgetSources } from '../widgets/widgetCall.ts'
 import { isImageKey } from '../works/imageKeys.ts'
 import { angleLabel, speakerMatcher } from './speakerLine.ts'
+import { maskNames, type NameRange } from './names.ts'
+
+// Parse the original message first. A persona name such as **Mina** or <img>
+// is text, never Markdown, a speaker delimiter, a widget or an extra image.
+export function displayBlocks(
+  content: string,
+  work: { title: string; components: { name: string }[] },
+  userName?: string,
+  onImage?: (href: string) => string,
+  speakerFormat?: string,
+  openingNames?: NameRange[],
+) {
+  if (!openingNames && (userName === undefined || !content.includes('{{')))
+    return richBlocks(content, work.components, onImage, speakerFormat)
+  const { source, restore } = maskNames(content, { title: work.title, userName }, openingNames)
+  const parts = richBlocks(source, work.components, onImage, speakerFormat)
+  const escape = (text: string) => text.replace(/[&<>"']/g, (ch) => '&#' + ch.charCodeAt(0) + ';')
+  for (const part of parts) {
+    if (part.html) part.html = restore(part.html, escape)
+    if (part.speaker) part.speaker = restore(part.speaker)
+  }
+  return parts
+}
 
 export function richBlocks(
   content: string,

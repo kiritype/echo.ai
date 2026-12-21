@@ -12,6 +12,7 @@ import {
   type Observation,
 } from './facts.ts'
 import { narrative, tokens } from '../chat/transcript.ts'
+import { maskNames, type NameRange } from '../../shared/chat/names.ts'
 import { characterLabels, relationPair } from '../../shared/characters/characterNames.ts'
 import { namesakeRecording } from '../../labs/namesakes/recording.ts'
 import {
@@ -24,6 +25,7 @@ import {
 } from './prompt.ts'
 
 type SummaryOptions = {
+  openingNames?: NameRange[]
   summaryLength: number
   summaryGuide: string
   outputLimit?: number
@@ -72,6 +74,7 @@ export function extractionPrompt(
   contextSize = memoryDefaults.input,
   {
     summaryLength,
+    openingNames,
     summaryGuide,
     outputLimit = Infinity,
     memoryPrompt = defaultPrompts.memoryPrompt,
@@ -82,6 +85,7 @@ export function extractionPrompt(
   }: SummaryOptions = { summaryLength: defaultSummaryLength, summaryGuide: '' },
 ): { system: string; messages: Turn[]; consumed: number } {
   const render = template(bot, userName, summaryLength)
+  const resolve = template(bot, userName)
   const labels = characterLabels(bot.characters, userName)
   const people = participantDirectory(bot, userName, labels, true)
   const namesakes = distinguishNamesakes ? namesakeRecording(bot.characters, labels, owners) : undefined
@@ -104,7 +108,7 @@ export function extractionPrompt(
       person.enabled === false || (!distinguishNamesakes && person.name !== label) ? [] : [label],
     ),
     ...(namesakes && { namesakes: namesakes.hints }),
-    previousSummary: distinguishNamesakes ? memory.summary : plainNames(memory.summary, people),
+    previousSummary: resolve(distinguishNamesakes ? memory.summary : plainNames(memory.summary, people)),
     previousFacts: [] as Pick<Memory['facts'][number], 'content' | 'keywords' | 'subject' | 'attribute'>[],
     previousRelations: [] as Pick<Memory['relations'][number], 'from' | 'to' | 'label' | 'detail'>[],
     pairCount: 0,
@@ -127,10 +131,11 @@ export function extractionPrompt(
   for (let index = 0; index < messages.length;) {
     const pair = messages[index].role === 'user' && messages[index + 1]?.role === 'assistant'
     if (pair && data.pairCount >= maxPairs) break
-    const batch = messages.slice(index, index + (pair ? 2 : 1)).map(({ role, content }) => ({
-      role,
-      content: narrative(content),
-    }))
+    const batch = messages.slice(index, index + (pair ? 2 : 1)).map(({ role, content }) => {
+      const frozen = index === 0 && !pair && role === 'assistant' ? openingNames : undefined
+      const { source, restore } = maskNames(content, { title: bot.title, userName }, frozen)
+      return { role, content: restore(narrative(source)) }
+    })
     const countCost = pair ? String(data.pairCount + 1).length - String(data.pairCount).length : 0
     const cost = batch.reduce((sum, item) => sum + tokens(JSON.stringify(item) + ','), countCost)
     if (used + cost > contextSize) {
@@ -159,21 +164,22 @@ export function extractionPrompt(
       matches(text, normalize(people.get(from)?.name ?? from)) ||
       matches(text, normalize(people.get(to)?.name ?? to))
     ) {
-      append(data.previousRelations, { from, to, label, detail })
+      append(data.previousRelations, { from, to, label: resolve(label), detail: resolve(detail) })
     }
   }
   const facts = effectiveFacts(memory.facts, people)
   for (const fact of distinguishNamesakes ? facts : plainFacts(facts, people)) {
     if (!currentFact(fact)) continue
     if (fact.subject && !fact.pinned && namesakes?.unconfirmed(fact.subject)) continue
+    const keywords = fact.keywords.map((key) => resolve(key))
     if (
       fact.pinned ||
       (fact.subject && matches(text, normalize(fact.subject))) ||
-      fact.keywords.some((key) => matches(text, normalize(key)))
+      keywords.some((key) => matches(text, normalize(key)))
     ) {
       const included = append(data.previousFacts, {
-        content: fact.content,
-        keywords: fact.keywords,
+        content: resolve(fact.content),
+        keywords,
         ...(fact.subject && { subject: fact.subject, attribute: fact.attribute }),
       })
       if (included) onPreviousFact?.(fact.id)

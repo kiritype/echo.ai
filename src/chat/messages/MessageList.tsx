@@ -140,7 +140,9 @@ export function MessageList({
           }
           snapshot={room.turnAssets?.[i] ?? noAssets}
           content={m.content}
-          dialogue={prefs.dialogue && m.role === 'assistant'}
+          nameRanges={i === 0 ? room.openingNames : undefined}
+          userName={prefs.userName}
+          dialogue={prefs.dialogue}
           speakers={m.role === 'assistant' ? speakers : undefined}
         />
         {attribution && <SearchChatSources data={attribution} />}
@@ -254,6 +256,7 @@ export function DraftAnswer({
       {draft.content ? (
         <RichText
           content={draft.content}
+          userName={prefs.userName}
           dialogue={prefs.dialogue}
           bot={bot}
           snapshot={assets ?? noAssets}

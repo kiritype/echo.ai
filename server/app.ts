@@ -12,7 +12,7 @@ import { isDeepStrictEqual } from 'node:util'
 import { maxOnceTurns, memoryInterval } from '../shared/types.ts'
 import { roomOverrides } from '../labs/registry.ts'
 import type { Room, Turn, Settings } from '../shared/types.ts'
-import { Store } from './storage/store.ts'
+import { SaveConflict, Store } from './storage/store.ts'
 import { createEmbeddings } from './embeddings/embeddings.ts'
 import { galleryFile, readGallery, saveGallery } from './media/gallery.ts'
 import { displayAssets, galleryKey, localImagePath, referencedPaths } from '../shared/works/gallery.ts'
@@ -93,12 +93,28 @@ export function createApp(
   const flexCatalog = createFlexCatalog()
   const engine = options.embeddings ?? createEmbeddings()
   let generation = 0
+  // Settings are replaced as one snapshot, including credential updates. Keep the
+  // edit token out of persisted settings, exported files and model requests.
+  const revisions = new WeakMap<Settings, string>()
+  function settingsRevision() {
+    const current = revisions.get(db.settings)
+    if (current) return current
+    const token = randomUUID()
+    revisions.set(db.settings, token)
+    return token
+  }
+  function libraryResponse(req: Request, fullId?: string) {
+    return { ...db.library(req.query.view === 'cards', fullId), settingsRevision: settingsRevision() }
+  }
   const roomBot = (room: Room) => forRoom(db.bot(room.botId), room.prefs)
-  function writable(id: string, baseUpdated?: unknown) {
-    if (jobs.has(id)) throw new Error('이 채팅방에서 응답을 생성 중입니다.')
-    const room = db.room(id)
+  function checkWritable(room: Pick<Room, 'id' | 'updated'>, baseUpdated?: unknown) {
+    if (jobs.has(room.id)) throw new Error('이 채팅방에서 응답을 생성 중입니다.')
     if (baseUpdated !== undefined && baseUpdated !== room.updated)
       throw new Error('대화 또는 기억이 변경되었습니다. 채팅방을 다시 열어 최신 기록을 확인해 주세요.')
+  }
+  function writable(id: string, baseUpdated?: unknown) {
+    const room = db.room(id)
+    checkWritable(room, baseUpdated)
     return room
   }
   app.disable('x-powered-by')
@@ -157,8 +173,16 @@ export function createApp(
     jobs.stop(req.params.id, uuidSchema.parse(req.body.jobId))
     res.json({ ok: true })
   })
-  app.get('/api/library', (_, res) => {
-    res.json(db.library())
+  app.get('/api/library', (req, res) => {
+    if (req.query.view === 'work') {
+      res.json(db.workCard(uuidSchema.parse(req.query.id)))
+      return
+    }
+    if (req.query.view === 'versions') {
+      res.json(db.libraryVersions(uuidSchema.parse(req.query.room)))
+      return
+    }
+    res.json(libraryResponse(req))
   })
   app.post('/api/example', async (_, res) => {
     const { seeds, seedIds } = await import('./storage/seeds.ts')
@@ -195,6 +219,10 @@ export function createApp(
   })
   app.post('/api/settings', (req, res) => {
     const next = settingsSchema.parse(req.body)
+    // The cards client always reads a revision. Legacy automation can still post the old payload.
+    const baseRevision = (req.query.view === 'cards' ? uuidSchema : uuidSchema.optional()).parse(
+      req.body.baseRevision,
+    )
     if (options.isPaired?.(req) && !mobileSettingsAllowed(next, db.settings))
       return res.status(403).json({ error: 'API 키와 인증 연결은 PC에서만 변경할 수 있습니다.' })
     const connections = next.connections
@@ -206,6 +234,10 @@ export function createApp(
     const saved = db.settings
     flexCatalog.validate(next, saved)
     db.transaction(() => {
+      if (baseRevision !== undefined && baseRevision !== settingsRevision())
+        throw new SaveConflict(
+          '다른 창에서 전체 설정을 변경했습니다. 이 화면에 초안을 유지했습니다. 최신 설정을 확인하세요.',
+        )
       db.saveSettings(next)
       checkBusyConnections(saved, db.settings, (id) => jobs.usesConnection(id))
     })
@@ -214,7 +246,7 @@ export function createApp(
       jobs.routerChanged()
     }
     connections?.forEach((item) => approval.consume(item.apiKey))
-    res.json(db.library())
+    res.json(libraryResponse(req))
   })
   app.post('/api/models', async (req, res) => {
     const { slot, config, inspect, focus, detail } = z
@@ -252,23 +284,28 @@ export function createApp(
     } else res.json({ models: await listModels(resolved, cancelOnClose(res)) })
   })
   app.post('/api/bots', (req, res) => {
-    db.transaction(() => db.saveBot(botSchema.parse(req.body)))
-    res.json(db.library())
+    const bot = botSchema.parse(req.body)
+    const version = z.int().nullable()
+    const baseUpdated = (req.query.view === 'cards' ? version : version.optional()).parse(
+      req.body.baseUpdated,
+    )
+    db.saveBot(bot, Date.now(), baseUpdated)
+    res.json(libraryResponse(req, bot.id))
   })
   app.post('/api/bots/:id/favorite', (req, res) => {
     db.favorite(req.params.id)
-    res.json(db.library())
+    res.json(libraryResponse(req))
   })
   app.post('/api/bots/:id/delete', (req, res) => {
     db.transaction(() => db.deleteBot(req.params.id))
-    res.json(db.library())
+    res.json(libraryResponse(req))
   })
   app.get('/api/bots/:id/history', (req, res) => {
     res.json(db.history('bot:' + req.params.id))
   })
   app.post('/api/bots/:id/rooms', (req, res) => {
     const selection = roomSelectionSchema.parse(req.body)
-    res.json(db.transaction(() => db.start(db.bot(req.params.id), selection)))
+    res.json(db.transaction(() => db.start(db.bot(req.params.id, selection.workUpdated), selection)))
   })
   app.get('/api/rooms/:id', (req, res) => {
     const { id } = req.params
@@ -300,7 +337,8 @@ export function createApp(
     res.json(relationTimeline(db.db, req.params.id))
   })
   app.post('/api/rooms/:id/prefs', (req, res) => {
-    const room = writable(req.params.id, req.body.baseUpdated)
+    const room = db.roomSettings(req.params.id)
+    checkWritable(room, req.body.baseUpdated)
     const prefs = prefsSchema.parse(req.body.prefs)
     // A pre-upgrade tab omits the field. New clients send {} to clear both.
     if (prefs.flex === undefined) prefs.flex = room.prefs.flex
@@ -346,7 +384,8 @@ export function createApp(
       if (inputChanged && limit && limit.tokens > input)
         throw new Error('입력 한도를 ' + input.toLocaleString('ko-KR') + '토큰 이하로 조정하세요.')
     }
-    db.savePrefs(room, titleSchema.parse(req.body.title), {
+    const title = titleSchema.parse(req.body.title)
+    const nextPrefs = {
       ...prefs,
       labs: roomOverrides(prefs.labs, room.prefs.labs),
       chunkTurns: prefs.chunkTurns ?? room.prefs.chunkTurns,
@@ -356,8 +395,14 @@ export function createApp(
       disabledCharacterIds: room.prefs.disabledCharacterIds,
       guestCharacters: room.prefs.guestCharacters,
       guestImages: room.prefs.guestImages,
-    })
-    res.json(db.room(room.id))
+    }
+    const updated = db.savePrefs(room, title, nextPrefs)
+    if (req.query.view !== 'changes') return res.json(db.room(room.id))
+    const chunks =
+      nextPrefs.summaryLength === room.prefs.summaryLength
+        ? undefined
+        : (req.query.chunks === 'all' ? db.room(room.id) : db.recentRoom(room.id)).chunks
+    res.json({ title, prefs: nextPrefs, updated, chunks })
   })
   app.post('/api/rooms/:id/guests', (req, res) => {
     const change = guestChangeSchema.parse(req.body)
@@ -381,7 +426,7 @@ export function createApp(
     const room = writable(req.params.id)
     db.transaction(() => db.deleteRoom(room.id))
     jobs.removed(room.id)
-    res.json(db.library())
+    res.json(libraryResponse(req))
   })
   app.post('/api/rooms/:id/delete-pair', (req, res) => {
     const { inputId, answerId, baseUpdated } = z
@@ -390,10 +435,21 @@ export function createApp(
     res.json(db.transaction(() => db.deletePair(writable(req.params.id, baseUpdated), inputId, answerId)))
   })
   app.post('/api/rooms/:id/branch', (req, res) => {
-    const room = db.room(req.params.id)
-    const count = z.int().min(1).max(room.count).parse(req.body.count)
-    if (room.messages[count - 1].role !== 'assistant') throw new Error('답변에서 분기해 주세요.')
-    res.json(db.transaction(() => db.create(db.bot(room.botId), room, count)))
+    const { count, baseUpdated, answerId } = z
+      .object({ count: z.int().positive(), baseUpdated: z.int().optional(), answerId: uuidSchema.optional() })
+      .parse(req.body)
+    const branch = db.transaction(() => {
+      const room = db.room(req.params.id)
+      // Edits and retries can change an answer while preserving its ID.
+      if (
+        (baseUpdated !== undefined && baseUpdated !== room.updated) ||
+        (answerId !== undefined && answerId !== room.messageIds?.[count - 1])
+      )
+        throw new SaveConflict('분기할 답변이 변경되었습니다. 채팅방을 다시 열어 최신 답변을 확인하세요.')
+      if (room.messages[count - 1]?.role !== 'assistant') throw new Error('답변에서 분기해 주세요.')
+      return db.create(db.bot(room.botId), room, count)
+    })
+    res.json(branch)
   })
   app.post('/api/rooms/:id/edit', (req, res) => {
     const room = writable(req.params.id, req.body.baseUpdated)
@@ -402,8 +458,12 @@ export function createApp(
       .min(0)
       .max(room.count - 1)
       .parse(req.body.pos)
+    const next = content.parse(req.body.content)
+    // Textareas normalize line breaks. Saving the same text must not invalidate later memory or sources.
+    if (next.replace(/\r\n?/g, '\n') === room.messages[pos].content.trim().replace(/\r\n?/g, '\n'))
+      return res.json(room)
     const turns = room.messages.slice(pos)
-    turns[0] = { ...turns[0], content: content.parse(req.body.content) }
+    turns[0] = { ...turns[0], content: next }
     db.transaction(() => {
       const paths = new Set(referencedPaths(turns[0].content).map(galleryKey))
       const original = room.turnAssets?.[pos] ?? []
@@ -594,7 +654,7 @@ export function createApp(
   })
   const handler: ErrorRequestHandler = (err, _req, res, next) => {
     if (res.headersSent || res.destroyed) return next(err)
-    res.status(400).json({ error: message(err) })
+    res.status(err instanceof SaveConflict ? 409 : 400).json({ error: message(err) })
   }
   app.use('/api', handler)
   app.use('/api', (_req, res) => {

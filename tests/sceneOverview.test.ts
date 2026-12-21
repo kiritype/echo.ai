@@ -70,6 +70,7 @@ test('scene panel keeps saved memory separate from local excerpts and does not e
     room: {
       messages: [user(), answer('도착했다.')],
       chunks: [{ turn: 1, summary: '<script>test</script>', source: 'local' }],
+      processed: 0,
       memory: {
         summary: '첫차를 기다렸다.',
         facts: [{ content: '안내' }, { pending: true }, { validUntil: 1 }],
@@ -77,7 +78,11 @@ test('scene panel keeps saved memory separate from local excerpts and does not e
       lastAnswerLore: { count: 2, linked: 1, excluded: 3 },
       prefs: { userName: '여행자' },
     },
-    bot: { cover: 'https://example.invalid/a.webp', title: '기차역', components },
+    bot: {
+      cover: 'https://example.invalid/a.webp',
+      title: '기차역',
+      components,
+    },
     locked: true,
     showReceipt: () => {},
   }
@@ -86,12 +91,28 @@ test('scene panel keeps saved memory separate from local excerpts and does not e
   assert.match(html, /&lt;script&gt;/)
   assert.match(html, /첫차를 기다렸다/)
   assert.match(html, /장기 기억 1개/)
+  assert.match(html, /미반영 1턴/)
+  assert.match(html, /1턴 문답 원문 보기/)
   assert.match(html, /참고한 로어 2개 · 인물 연결 1개/)
   assert.doesNotMatch(html, /<iframe|<script|example.invalid/)
   props.bot.cover = '/uploads/scene.avif'
-  assert.match(renderToStaticMarkup(createElement(SceneOverview, props)), /src="\/uploads\/scene\.avif"/)
+  assert.doesNotMatch(renderToStaticMarkup(createElement(SceneOverview, props)), /<img/)
   const strip = renderToStaticMarkup(createElement(SceneStrip, props))
-  assert.match(strip, /현재 장면/)
-  assert.match(strip, /1턴/)
+  assert.match(strip, /최근 대화 · 1턴 기준/)
   assert.doesNotMatch(strip, /첫차|기억/)
+  props.room.memory.summary = '공통 메모'.repeat(200)
+  props.room.processed = 2
+  props.room.chunks[0].summary = '앞…뒤'
+  const local = renderToStaticMarkup(createElement(SceneOverview, props))
+  assert.doesNotMatch(local, /앞…뒤|미반영/)
+  assert.match(local, /기억 반영 · 1턴까지/)
+  assert.match(local, /내 입력/)
+  assert.match(local, /다음/)
+  assert.ok(local.includes(props.room.memory.summary))
+  assert.match(local, /class="scene-memory"><details>/)
+  props.room.chunks[0].source = 'model'
+  props.room.chunks[0].summary = '{{user}}의 최근 요약 ' + '장면'.repeat(150)
+  const model = renderToStaticMarkup(createElement(SceneOverview, props))
+  assert.match(model, /class="scene-summary"><details open=""/)
+  assert.ok(model.includes('여행자의 최근 요약 ' + '장면'.repeat(150)))
 })

@@ -24,10 +24,7 @@
 }
 
 .memory-latest p {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 4;
-  overflow: hidden;
+  overflow-wrap: anywhere;
   line-height: 1.6;
   white-space: pre-wrap;
 }
