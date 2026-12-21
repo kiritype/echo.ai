@@ -46,7 +46,7 @@ function localChunk(turn: number, input: string, answer: string, limit: number):
 }
 
 // Materialize exactly one view per completed exchange. Greeting and a pending input never get a chunk.
-export function readChunks(rows: ChunkRow[], memory: Memory, limit = defaultSummaryLength) {
+export function readChunks(rows: ChunkRow[], memory: Memory, limit = defaultSummaryLength, priorTurns = 0) {
   const factsByTurn = new Map<number, string[]>()
   for (const fact of memory.facts) {
     if (!fact.validFrom || fact.manual) continue
@@ -56,7 +56,7 @@ export function readChunks(rows: ChunkRow[], memory: Memory, limit = defaultSumm
   }
   const currentIds = new Set(memory.facts.map((f) => f.id))
   const chunks: TurnChunk[] = []
-  let turn = 0
+  let turn = priorTurns
   for (const [i, input] of rows.entries()) {
     if (input.role !== 'user') continue
     turn++

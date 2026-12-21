@@ -33,6 +33,7 @@ import {
   defaultSensitivity,
   defaultSummaryLength,
   memoryDefaults,
+  readingDefaults,
 } from '../../shared/defaults.ts'
 import { forStorage, resolveSettings } from '../models/connections.ts'
 import { labValues, mergeLabs, roomOverrides, type LegacyLabSettings } from '../../labs/registry.ts'
@@ -57,6 +58,9 @@ import { buildContext } from '../memory/memory.ts'
 import { backupBeforeUpgrade, initializeDatabase } from './database.ts'
 import { importedBot, readMemory, snapshotMapper, writeMemory } from './records.ts'
 import { copyChunks, readChunks, recordChunks, type ChunkRow } from '../memory/chunks.ts'
+import { latest as latestPage, pageMessages, type RecentRoom, type TranscriptPage } from '../../shared/chat/transcriptPage.ts'
+import { sceneStatus } from '../../shared/chat/sceneStatus.ts'
+import { widgetInputs } from '../../shared/widgets/widgetParser.ts'
 import { linkAnswer, roomReceipts } from '../chat/turnReceipts.ts'
 import type { SearchAttribution } from '../../shared/models/searchChat.ts'
 import { lastPair } from '../../shared/chat/conversationPair.ts'
@@ -234,9 +238,7 @@ function initialPrefs(
     factLimit: defaultFactLimit,
     summaryLength: defaultSummaryLength,
     summaryGuide: defaults?.summaryGuide ?? '',
-    fontSize: 15,
-    lineHeight: 1.95,
-    dialogue: true,
+    ...readingDefaults,
   }
 }
 function initialMemory(bot?: Bot): MemorySnapshot {
@@ -450,17 +452,69 @@ export class Store {
     return !!this.db.prepare('SELECT 1 FROM rooms WHERE id=? AND updated=?').get(room.id, room.updated)
   }
   room(id: string): Room {
+    return this.readRoom(id, false)
+  }
+  recentRoom(id: string): RecentRoom {
+    return this.readRoom(id, true)
+  }
+  private transcript(id: string, start: number, end: number) {
+    const rows = this.db
+      .prepare(
+        `SELECT t.id,t.role,t.content,c.body AS chunk,a.body AS assets FROM turns t
+         LEFT JOIN turn_chunks c ON c.answer_id=t.id LEFT JOIN turn_assets a ON a.turn_id=t.id
+         WHERE t.room_id=? AND t.position>=? AND t.position<? ORDER BY t.position`,
+      )
+      .all(id, start, end) as (ChunkRow & { assets: string | null })[]
+    const snapshots = rows.flatMap((row, i) => (row.assets ? [[start + i, JSON.parse(row.assets)]] : []))
+    const stored = this.sources.get(id)
+    const sources = stored && rows.flatMap((row) => (stored.has(row.id) ? [[row.id, stored.get(row.id)]] : []))
+    const page = {
+      messages: rows.map(({ role, content }) => ({ role, content })),
+      messageIds: rows.map((row) => row.id),
+      ...(snapshots.length ? { turnAssets: Object.fromEntries(snapshots) } : {}),
+      ...(sources?.length ? { searchAttributions: Object.fromEntries(sources) } : {}),
+    }
+    return { rows, page }
+  }
+  roomPage(id: string, updated: number, start: number, end: number): TranscriptPage {
+    if (start < 0 || end <= start || end - start > pageMessages + 1)
+      throw Error('대화 범위를 확인해 주세요.')
+    const { page } = this.transcript(id, start, end)
+    if (page.messages.length !== end - start) throw Error('대화 범위를 확인해 주세요.')
+    return { id, updated, start, ...page }
+  }
+  private previousScene(id: string, botId: string, start: number, messages: Turn[]) {
+    const { components, stateWidget } = this.bot(botId)
+    const name = stateWidget?.name ?? 'Status'
+    if (!components.some((c) => c.name === name) || sceneStatus(messages, components, name, widgetInputs))
+      return
+    // Keep the same scene when the last valid widget predates the visible page.
+    const candidates = this.db.prepare(
+      `SELECT position,content FROM turns WHERE room_id=? AND position<? AND role='assistant'
+       AND instr(content,?)>0 ORDER BY position DESC`,
+    )
+    for (const row of candidates.iterate(id, start, '<' + name)) {
+      const content = String(row.content)
+      if (sceneStatus([{ role: 'assistant', content }], components, name, widgetInputs))
+        return { index: Number(row.position), content }
+    }
+  }
+  private readRoom(id: string, recent: boolean): RecentRoom {
     const row = this.db
       .prepare(`SELECT ${roomColumns},prefs,summary,processed FROM rooms WHERE id=?`)
       .get(id) as (RoomInfo & { prefs: string; summary: string; processed: number }) | undefined
     if (!row) throw new Error('채팅방을 찾을 수 없습니다.')
     const { summary, prefs, ...info } = row
-    const rows = this.db
-      .prepare(
-        `SELECT t.id,t.role,t.content,c.body AS chunk FROM turns t
-         LEFT JOIN turn_chunks c ON c.answer_id=t.id WHERE t.room_id=? ORDER BY t.position`,
-      )
-      .all(id) as ChunkRow[]
+    // Read roles without pulling earlier transcript text, snapshots or chunk bodies into JS.
+    const roles = recent && row.count > pageMessages
+      ? String(this.db.prepare(
+          `SELECT group_concat(substr(role,1,1),'') AS roles
+           FROM (SELECT role FROM turns WHERE room_id=? ORDER BY position)`,
+        ).get(id)?.roles ?? '')
+      : ''
+    const start = roles ? latestPage(row.count, roles.startsWith('a'), roles.endsWith('u')).start : 0
+    const earlierRoles = roles.slice(0, start)
+    const { rows, page } = this.transcript(id, start, row.count)
     const rules = this.db
       .prepare('SELECT answer_id,mode FROM turns JOIN turn_recall ON answer_id=turns.id WHERE room_id=?')
       .all(id)
@@ -478,9 +532,6 @@ export class Store {
       if (savedPrefs.historyTurns === 8) savedPrefs.historyTurns = defaultHistoryTurns
       savedPrefs.recall = { ...defaultRecall }
     }
-    const snapshots = this.db
-      .prepare('SELECT position,body FROM turns JOIN turn_assets ON turn_id=turns.id WHERE room_id=?')
-      .all(id)
     const latest = this.db
       .prepare(
         `SELECT body FROM token_receipts
@@ -493,10 +544,12 @@ export class Store {
     const visible = receipt?.usage.visible ?? receipt?.estimatedVisible
     const last = rows.at(-1)
     const memory = readMemory(this.db, id, String(summary))
-    const sources = this.sources.get(id)
+    const previousScene = start ? this.previousScene(id, row.botId, start, page.messages) : undefined
     return {
       ...info,
-      ...(sources?.size && { searchAttributions: Object.fromEntries(sources) }),
+      ...page,
+      ...(earlierRoles && { earlierRoles }),
+      ...(previousScene && { previousScene }),
       ...(receipt?.loreReport &&
       last?.role === 'assistant' &&
       last.id === receipt.messageId &&
@@ -506,15 +559,8 @@ export class Store {
       ...(visible === undefined
         ? {}
         : { lastAnswerTokens: { count: visible, estimated: receipt?.usage.visible === undefined } }),
-      ...(snapshots.length
-        ? {
-            turnAssets: Object.fromEntries(
-              snapshots.map((r) => [Number(r.position), JSON.parse(String(r.body))]),
-            ),
-          }
-        : {}),
       memory,
-      chunks: readChunks(rows, memory, savedPrefs.summaryLength),
+      chunks: readChunks(rows, memory, savedPrefs.summaryLength, earlierRoles.split('u').length - 1),
       prefs: {
         persona: '',
         avatar: '',
@@ -528,8 +574,6 @@ export class Store {
         searchMode: defaultSearchMode,
         ...savedPrefs,
       },
-      messages: rows.map(({ role, content }) => ({ role, content })),
-      messageIds: rows.map((row) => row.id),
       ...(rules.length ? { turnRecall: Object.fromEntries(rules.map((r) => [r.answer_id, r.mode])) } : {}),
       memoryPosition: Number(revision?.pos ?? row.processed),
     }

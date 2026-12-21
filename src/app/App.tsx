@@ -31,7 +31,7 @@ import { ActorLibraryPanel } from '../vault/characters/ActorLibrary.tsx'
 import { GalleryPage } from '../vault/gallery/Gallery.tsx'
 import { BotEditor, type EditorHandle, type EditorState } from '../editor/BotEditor.tsx'
 import { Chat } from '../chat/Chat.tsx'
-import { JobList, useJobFeed } from './jobs.tsx'
+import { JobList, readChatRoom, useJobFeed } from './jobs.tsx'
 import { RouterBalance, RouterBalanceProvider } from './RouterBalance.tsx'
 import { running, jobLabel } from '../../shared/jobs.ts'
 import { Modal } from '../shared/ui/Modal.tsx'
@@ -221,7 +221,7 @@ export function App() {
   useEffect(() => {
     if (!isRoom(route)) return
     let live = true
-    request<Room>('rooms/' + id)
+    readChatRoom(id)
       .then((data) => {
         if (live) setRoom(data)
       })
