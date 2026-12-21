@@ -14,15 +14,17 @@ export function chatProgress(
 ) {
   const { messages } = room
   const activeJob = job && running(job) ? job : undefined
+  const visible = activeJob ?? result.preview
   const generating = !!activeJob || sending || result.pending
   const issue = job?.issue && job.id !== dismissed ? job.issue : ''
   const draft =
-    activeJob && activeJob.kind !== 'summary'
+    visible && visible.kind !== 'summary'
       ? {
-          retry: activeJob.kind === 'retry',
-          content: activeJob.text || '',
-          summary: activeJob.stage === 'memory',
-          prompt: activeJob.prompt || '',
+          retry: visible.kind === 'retry',
+          content: visible.text || '',
+          summary: visible.stage === 'memory',
+          prompt: visible.prompt || '',
+          imageId: visible.imageId,
         }
       : undefined
   const rendered: Turn[] =

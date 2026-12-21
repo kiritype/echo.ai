@@ -22,7 +22,7 @@ export const sectionLabels: Record<Section, string> = {
 export const jsxName = /^[A-Z][a-zA-Z0-9_]*$/
 
 const fields: Record<Exclude<Section, '이력'>, (keyof Bot)[]> = {
-  '기본 정보': ['title', 'cover', 'description', 'tags'],
+  '기본 정보': ['title', 'cover', 'description', 'tags', 'speakerFormat'],
   등장인물: ['characters', 'initialRelations'],
   '첫 장면': ['greeting', 'openings'],
   프롬프트: ['prompt', 'roomDefaults'],

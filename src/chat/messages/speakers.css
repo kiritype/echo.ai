@@ -1,0 +1,46 @@
+.speaker-label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-size: 13px;
+  line-height: 1.4;
+  font-weight: 650;
+  color: var(--muted);
+}
+.speaker-label.work {
+  margin-bottom: 8px;
+}
+.speaker-label .speaker-name {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.turn .speaker-label .portrait {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  margin: 0;
+  border-radius: 50%;
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, var(--surface));
+}
+.echo-rich .speaker-bubble {
+  width: fit-content;
+  max-width: 100%;
+  padding: 9px 15px 10px;
+  border: 1px solid var(--line);
+  border-radius: 4px 16px 16px;
+  background: var(--surface);
+}
+.echo-rich .speaker-bubble + .speaker-bubble {
+  margin-top: 0.65em;
+}
+.speaker-bubble .speaker-label {
+  margin-bottom: 3px;
+  color: var(--accent);
+}
+.speaker-bubble .speaker-name {
+  white-space: normal;
+}

@@ -2,9 +2,11 @@ import type { Express } from 'express'
 import type { DatabaseSync } from 'node:sqlite'
 import { richBlocks } from '../../shared/chat/replyMarkdown.ts'
 import { fetchRemoteImage } from './remoteImage.ts'
+import type { JobManager } from '../chat/jobs.ts'
+import type { Job } from '../../shared/jobs.ts'
 
-// Only an existing answer can supply the URL. Keep URL parameters (including
-// signed CDN URLs) out of the HTTP path, logs and browser's image src.
+// Only server-side answer text can supply the URL. Keep signed CDN parameters
+// out of request paths, logs and browser image src attributes.
 export function savedImage(db: DatabaseSync, id: string, slot: number) {
   const row = db
     .prepare(
@@ -20,11 +22,15 @@ export function savedImage(db: DatabaseSync, id: string, slot: number) {
     )
     .get(id)
   if (!row) return
-  const names = JSON.parse(String(row.names)) as string[]
+  return markdownImage(String(row.content), String(row.names), slot)
+}
+
+function markdownImage(content: string, json: string, slot: number) {
+  const names = JSON.parse(json) as string[]
   let found: string | undefined
   let next = 0
   richBlocks(
-    String(row.content),
+    content,
     names.map((name) => ({ name })),
     (href) => {
       if (next++ === slot) found = href
@@ -34,35 +40,72 @@ export function savedImage(db: DatabaseSync, id: string, slot: number) {
   return found
 }
 
-export function registerReplyImages(app: Express, db: DatabaseSync, load = fetchRemoteImage) {
+function draftImage(db: DatabaseSync, job: Job, slot: number) {
+  // A download can span the commit or even the end of the job. Re-read
+  // the corresponding stored answer, never the old answer on a retry.
+  if (job.saved) return job.replyId ? savedImage(db, job.replyId, slot) : undefined
+  if (!job.text || job.kind === 'summary' || job.stage !== 'answer') return
+  const row = db
+    .prepare(
+      `
+    SELECT (SELECT json_group_array(json_extract(value,'$.name'))
+        FROM json_each(b.body, '$.components')) AS names
+    FROM rooms r JOIN bots b ON b.id=r.bot_id
+    WHERE r.id=? AND json_extract(r.prefs,'$.externalImages') IS NOT 0
+  `,
+    )
+    .get(job.roomId)
+  return row && markdownImage(job.text, String(row.names), slot)
+}
+
+export function registerReplyImages(
+  app: Express,
+  db: DatabaseSync,
+  load = fetchRemoteImage,
+  jobs?: Pick<JobManager, 'streamingReply' | 'mediaSignal'>,
+) {
   // Bound simultaneous downloads and decoding even on a long transcript.
   const queue = new Set<() => void>()
   let active = 0
   app.get('/api/reply-images/:id/:slot', async (req, res) => {
     const { id, slot } = req.params
     if (req.method !== 'GET' || !/^(0|[1-9]\d{0,5})$/.test(slot)) return res.sendStatus(404)
-    const stop = new AbortController()
-    res.once('close', () => stop.abort())
+    const live = jobs?.streamingReply(id)
+    const closed = new AbortController()
+    const signal = AbortSignal.any([
+      closed.signal,
+      ...(jobs ? [jobs.mediaSignal] : []),
+      ...(live ? [live.signal] : []),
+    ])
+    res.once('close', () => closed.abort())
+    signal.addEventListener(
+      'abort',
+      () => {
+        if (!res.destroyed && !res.writableEnded) res.status(404).end()
+      },
+      { once: true },
+    )
+    const lookup = () => (live ? draftImage(db, live.job, Number(slot)) : savedImage(db, id, Number(slot)))
     if (active >= 4) {
       if (queue.size >= 64) return res.sendStatus(429)
       await new Promise<void>((resolve) => {
         function resume() {
           queue.delete(resume)
-          stop.signal.removeEventListener('abort', resume)
+          signal.removeEventListener('abort', resume)
           resolve()
         }
         queue.add(resume)
-        stop.signal.addEventListener('abort', resume, { once: true })
+        signal.addEventListener('abort', resume, { once: true })
       })
     }
-    if (stop.signal.aborted) return
+    if (signal.aborted) return
     active++
     try {
-      const source = savedImage(db, id, Number(slot))
+      const source = lookup()
       if (!source) return res.sendStatus(404)
-      const { type, data } = await load(source, stop.signal)
-      if (stop.signal.aborted) return
-      if (savedImage(db, id, Number(slot)) !== source) return res.sendStatus(404)
+      const { type, data } = await load(source, signal)
+      if (signal.aborted) return
+      if (lookup() !== source) return res.sendStatus(404)
       res
         .set({
           'Content-Type': type,
@@ -72,7 +115,7 @@ export function registerReplyImages(app: Express, db: DatabaseSync, load = fetch
         })
         .end(data)
     } catch {
-      if (!stop.signal.aborted) res.status(502).end()
+      if (!signal.aborted) res.status(502).end()
     } finally {
       active--
       queue.values().next().value?.()

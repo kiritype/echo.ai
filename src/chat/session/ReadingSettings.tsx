@@ -7,6 +7,7 @@ import {
   type ReadingColor,
 } from '../../../shared/chat/reading.ts'
 import type { Prefs } from '../../../shared/types.ts'
+import { SpeakerFormat } from '../../shared/ui/SpeakerFields.tsx'
 import type { SessionEditor } from './sessionTypes.ts'
 import './ReadingSettings.css'
 
@@ -71,7 +72,7 @@ function watchTheme(refresh: () => void) {
   return () => observer.disconnect()
 }
 
-export function ReadingSettings({ prefs, edit }: SessionEditor) {
+export function ReadingSettings({ prefs, edit, workFormat }: SessionEditor & { workFormat?: string }) {
   const { fontSize, lineHeight, paragraphSpacing = defaultParagraphSpacing, textColors } = prefs
   const dark = useSyncExternalStore(
     watchTheme,
@@ -179,6 +180,14 @@ export function ReadingSettings({ prefs, edit }: SessionEditor) {
             </div>
           )
         })}
+      </div>
+      <div className="sp-card">
+        <SpeakerFormat
+          room
+          workFormat={workFormat}
+          value={prefs.speakerFormat}
+          change={(speakerFormat) => edit({ speakerFormat })}
+        />
       </div>
       <section className="reading-preview" aria-label="미리보기">
         <h3>미리보기</h3>

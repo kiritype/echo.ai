@@ -12,6 +12,8 @@ import {
   type ActorOptions,
 } from '../../../shared/characters/actors.ts'
 import { combinedBot, groupCast } from '../../../shared/characters/cast.ts'
+import { cleanAliases, invalidAliases, speakerAliasesHint } from '../../../shared/chat/speakers.ts'
+import { SpeakerAliases } from '../../shared/ui/SpeakerFields.tsx'
 import { characterNameKey, type Bot, type Character, type Prefs, type Room } from '../../../shared/types.ts'
 import { errorText, request } from '../../shared/api/api.ts'
 import { CharacterLabel, displayNames, NamesakeNotice } from '../../shared/ui/CharacterLabel.tsx'
@@ -94,6 +96,7 @@ function localCard(person: Character, bot: Bot): ActorCard {
     examples: '',
     includeName: person.includeName,
     keywords: person.keywords ?? [],
+    speakerAliases: person.speakerAliases,
     always: person.always !== false,
     scanTurns: person.scanTurns ?? 3,
     includeOpening: person.includeOpening !== false,
@@ -346,15 +349,21 @@ function ActorForm({
     role: person?.role ?? '',
     expressionMode: person?.expressionMode ?? 'auto',
   })
-  // Refreshing a profile must not overwrite a copy's local trigger rules.
+  // Refreshing a profile must not overwrite a copy's local trigger rules or aliases.
   // An omitted includeName belongs to a legacy copy, even if its source now has a value.
   const [keys, setKeys] = useState<KeySettings>(() => {
     const current = person ?? source!
     return { includeName: current.includeName, keywords: current.keywords ?? [] }
   })
   const card = refresh && source ? source : localCard(person!, bot)
-  const copy = { ...card, ...keys }
+  const [speakerAliases, setAliases] = useState(() => (person ?? source!).speakerAliases)
+  const copy = { ...card, ...keys, speakerAliases: cleanAliases(speakerAliases) }
   const linked = !!person && bot.lore.some((entry) => entry.characterId === person.id)
+  function changeAliases(value: string[]) {
+    dirty()
+    setAliases(value)
+    fail('')
+  }
   function changeKeys(value: KeySettings) {
     dirty()
     setKeys(value)
@@ -386,6 +395,7 @@ function ActorForm({
   if (characterNameKey(local.group) === '미분류')
     errors.push('그룹을 지정하지 않으려면 입력란을 비워 주세요.')
   if (copy.keywords.some((word) => word.length > 100)) errors.push('각 키워드를 100자 이내로 줄여 주세요.')
+  if (invalidAliases(speakerAliases)) errors.push(speakerAliasesHint)
   const preview = [local.role, refresh ? actorProfile(copy) : card.description]
     .filter(Boolean)
     .map((value) => renderSelf(value, local.name).replace(/{{user}}/gi, () => userName))
@@ -411,7 +421,15 @@ function ActorForm({
         next = {
           ...bot,
           characters: bot.characters.map((c) =>
-            c.id === person.id ? { ...c, ...local, group: local.group || undefined, ...keys } : c,
+            c.id === person.id
+              ? {
+                  ...c,
+                  ...local,
+                  group: local.group || undefined,
+                  ...keys,
+                  speakerAliases: copy.speakerAliases,
+                }
+              : c,
           ),
         }
       } else next = insertActor(bot, copy, local, person?.id)
@@ -453,7 +471,7 @@ function ActorForm({
                     person.actorSource?.version +
                     '의 마크다운, 사진, 활성화 방식, 검색 범위와 연결 이미지를 원본 v' +
                     source.version +
-                    '으로 교체합니다. 아래 이름과 호출 키워드 등은 유지합니다.'
+                    '으로 교체합니다. 사본의 이름, 대사 인식용 별칭과 호출 키워드는 유지합니다.'
                   : '보관함 원본 v' + source.version + ' · 원본 변경은 직접 적용할 때만 반영됩니다.'}
             </small>
             {manage && source && source.version !== person.actorSource?.version && (
@@ -505,6 +523,16 @@ function ActorForm({
             onChange={(e) => update({ role: e.target.value })}
           />
         </label>
+        <SpeakerAliases value={speakerAliases} change={changeAliases} />
+        {refresh && person && source && (
+          <button
+            type="button"
+            className="secondary"
+            onClick={() => changeAliases(source.speakerAliases ?? [])}
+          >
+            원본의 대사 인식용 별칭 적용
+          </button>
+        )}
         {linked ? (
           <small>이 인물은 연결된 로어북의 활성화 조건을 따릅니다.</small>
         ) : (

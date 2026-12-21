@@ -1,0 +1,79 @@
+.transfer-open {
+  align-self: flex-start;
+  white-space: normal;
+}
+.settings-transfer {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-height: calc(90dvh - 95px);
+}
+.settings-transfer > :not(.transfer-list) {
+  flex-shrink: 0;
+}
+.settings-transfer .tabs button {
+  padding-inline: 4px;
+}
+.transfer-list {
+  min-height: 100px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.transfer-group,
+.transfer-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  line-height: 1.5;
+  min-height: 38px;
+}
+.transfer-group {
+  font-weight: 650;
+}
+.transfer-list .transfer-group {
+  background: var(--soft);
+  padding: 6px 10px;
+}
+.transfer-row {
+  padding: 5px 12px 5px 22px;
+  font-size: 13px;
+}
+.transfer-row:hover,
+.transfer-row:focus-within {
+  background: var(--bg);
+}
+.transfer-row > span:first-of-type {
+  flex: none;
+}
+.transfer-row > span:last-of-type {
+  color: var(--muted);
+  text-align: right;
+  margin-left: auto;
+  overflow-wrap: anywhere;
+}
+.transfer-row strong {
+  color: var(--accent);
+}
+@media (max-width: 490px) {
+  .transfer-row {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 2px 6px;
+    padding: 7px 10px;
+  }
+  .transfer-row > span:last-of-type {
+    grid-column: 2;
+    text-align: left;
+    margin-left: 0;
+  }
+  .settings-transfer .row {
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+  .settings-transfer .tabs button {
+    font-size: 13px;
+  }
+}

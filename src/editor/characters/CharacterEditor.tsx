@@ -7,6 +7,7 @@ import { imageAccept } from '../../shared/api/files.ts'
 import { ActorPicker } from '../../vault/characters/ActorPicker.tsx'
 import { CharacterActivation } from './CharacterActivation.tsx'
 import { CharacterImages } from '../../shared/ui/CharacterImages.tsx'
+import { SpeakerAliases } from '../../shared/ui/SpeakerFields.tsx'
 import { CharacterGroups } from './CharacterGroups.tsx'
 import { NamesakeNotice } from '../../shared/ui/CharacterLabel.tsx'
 import { WorkAssets } from '../assets/WorkAssets.tsx'
@@ -258,6 +259,10 @@ export function CharacterEditor({
                   />
                 </div>
               </div>
+              <SpeakerAliases
+                value={person.speakerAliases}
+                change={(speakerAliases) => update({ speakerAliases })}
+              />
               <CharacterGroups
                 characters={characters}
                 labels={labels}

@@ -1,10 +1,12 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { Ban, CirclePlus, Pin, Ellipsis, Pencil, RefreshCw, CheckCheck } from 'lucide-react'
 import type { Bot, Room } from '../../../shared/types.ts'
 import { jobLabel } from '../../../shared/jobs.ts'
 import type { AssetBinding } from '../../../shared/works/gallery.ts'
 import { lastPair, pairAt } from '../../../shared/chat/conversationPair.ts'
 import { RichText } from '../../shared/ui/RichText.tsx'
+import { SpeakerLabel } from '../../shared/ui/SpeakerLabel.tsx'
+import { speakerDisplay } from '../../../shared/chat/speakers.ts'
 import { setOnceRecall, type useRetryDraft } from '../../app/jobs.tsx'
 import { AnswerReceiptButton } from '../context/TokenReceipts.tsx'
 import { SearchChatSources } from './SearchChatSources.tsx'
@@ -12,9 +14,10 @@ import type { MenuAnchor } from './TurnMenu.tsx'
 import type { PairSelection } from './DeletePair.tsx'
 import type { useTranscriptScroll } from './useTranscriptScroll.ts'
 import type { ChatProgress } from '../ChatStatus.tsx'
+import { editPosition } from './readingPosition.ts'
 
 const noAssets: AssetBinding[] = []
-export type MessageEdit = { pos: number; content: string; baseUpdated: number }
+export type MessageEdit = { pos: number; content: string; baseUpdated: number; offset: number }
 
 export function useMessageActions() {
   const [receipt, showReceipt] = useState<number | 'room'>()
@@ -48,7 +51,6 @@ type Props = {
   highlight: ReturnType<typeof useTranscriptScroll>['highlight']
   retryInput: ReturnType<typeof useRetryDraft>
   onceIds: string[]
-  saveEdit: (edit: MessageEdit) => void
   clearRule: (answerId: string) => void
   closePopup: () => void
 }
@@ -62,19 +64,18 @@ export function MessageList({
   highlight,
   retryInput,
   onceIds,
-  saveEdit,
   clearRule,
   closePopup,
 }: Props) {
   const { prefs, messages } = room
+  const speakers = useMemo(() => speakerDisplay(bot, prefs), [bot, prefs])
   const { rendered, generating } = progress
   const { editing, modify, more, menu, copied, showReceipt, deleting } = actions
-  const { search, match, jump, jumpPair } = highlight
+  const { search, match, jump, jumpPair, start = 0, end } = highlight
   const highlighted =
     deleting && deleting.room.updated === room.updated ? lastPair(deleting.room, deleting.index) : undefined
-  const staleEdit = !!editing && editing.baseUpdated !== room.updated
-
-  return rendered.map((m, i) => {
+  return rendered.slice(start, end).map((m, index) => {
+    const i = start + index
     const answerId = pairAt(room, i)?.answerId
     const replacing =
       generating && i === messages.length - 1 && (progress.job?.kind === 'retry' || progress.draft?.retry)
@@ -112,6 +113,7 @@ export function MessageList({
             left: e.clientX || left,
             top: e.clientY || top,
             bottom: e.clientY || bottom,
+            offset: editPosition(i, m.content, { left: e.clientX, top: e.clientY }),
           })
         }}
         data-deleting={highlighted && (i === highlighted.pos || i === highlighted.pos + 1) ? '' : undefined}
@@ -124,54 +126,26 @@ export function MessageList({
             : '')
         }
       >
-        {m.role === 'user' && (
-          <div className="me">
-            {prefs.avatar && <img className="portrait" src={prefs.avatar} alt="" />}
-            {prefs.userName}
-          </div>
-        )}
-        {editing?.pos === i ? (
-          <div className="stack">
-            <textarea
-              autoFocus
-              rows={8}
-              value={editing.content}
-              onChange={(e) => modify({ ...editing, content: e.target.value })}
-            />
-            {staleEdit && (
-              <div className="error" role="alert">
-                편집 중 대화가 변경되었습니다. 필요한 내용을 복사한 뒤 취소하고 다시 수정하세요.
-              </div>
-            )}
-            <div className="row">
-              <button className="secondary" onClick={() => modify(undefined)}>
-                취소
-              </button>
-              <button
-                className="primary"
-                disabled={busy || staleEdit || !editing.content.trim()}
-                onClick={() => saveEdit(editing)}
-              >
-                저장
-              </button>
-            </div>
-          </div>
+        {m.role === 'user' ? (
+          <SpeakerLabel kind="user" name={prefs.userName} image={prefs.avatar} />
         ) : (
-          <RichText
-            bot={bot}
-            replyId={
-              prefs.externalImages !== false && m.role === 'assistant' && messages[i - 1]?.role === 'user'
-                ? room.messageIds?.[i]
-                : undefined
-            }
-            snapshot={room.turnAssets?.[i] ?? noAssets}
-            content={m.content}
-            dialogue={prefs.dialogue && m.role === 'assistant'}
-          />
+          <SpeakerLabel kind="work" name={bot.title} image={bot.cover} />
         )}
+        <RichText
+          bot={bot}
+          replyId={
+            prefs.externalImages !== false && m.role === 'assistant' && messages[i - 1]?.role === 'user'
+              ? room.messageIds?.[i]
+              : undefined
+          }
+          snapshot={room.turnAssets?.[i] ?? noAssets}
+          content={m.content}
+          dialogue={prefs.dialogue && m.role === 'assistant'}
+          speakers={m.role === 'assistant' ? speakers : undefined}
+        />
         {attribution && <SearchChatSources data={attribution} />}
-        {!generating && !editing && (
-          <div className="turn-actions row" inert={busy}>
+        {!generating && (
+          <div className="turn-actions row" inert={busy || !!editing}>
             {i === messages.length - 1 && lastPair(room) && (
               <button
                 className="icon"
@@ -186,7 +160,14 @@ export function MessageList({
             <button
               className="icon"
               title="메시지 수정"
-              onClick={() => modify({ pos: i, content: m.content, baseUpdated: room.updated })}
+              onClick={() =>
+                modify({
+                  pos: i,
+                  content: m.content,
+                  baseUpdated: room.updated,
+                  offset: editPosition(i, m.content),
+                })
+              }
             >
               <Pencil size={15} />
             </button>
@@ -257,19 +238,29 @@ export function DraftAnswer({
   progress,
   bot,
   assets,
-  dialogue,
+  prefs,
 }: {
   progress: ChatProgress
   bot: Bot
   assets: Bot['assets']
-  dialogue: boolean
+  prefs: Room['prefs']
 }) {
   const { draft, activeJob } = progress
+  const speakers = useMemo(() => speakerDisplay(bot, prefs), [bot, prefs])
   if (!draft) return null
   return (
-    <div className="turn">
+    <div className="turn assistant">
+      <SpeakerLabel kind="work" name={bot.title} image={bot.cover} />
       {draft.content ? (
-        <RichText content={draft.content} dialogue={dialogue} bot={bot} snapshot={assets ?? noAssets} />
+        <RichText
+          content={draft.content}
+          dialogue={prefs.dialogue}
+          bot={bot}
+          snapshot={assets ?? noAssets}
+          speakers={speakers}
+          replyId={prefs.externalImages !== false ? draft.imageId : undefined}
+          streaming
+        />
       ) : (
         <span className="pending">{activeJob && jobLabel(activeJob)}…</span>
       )}

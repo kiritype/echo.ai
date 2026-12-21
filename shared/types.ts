@@ -10,7 +10,9 @@ import type { AssetBinding } from './works/gallery.ts'
 import type { ConditionalLore } from './works/conditionalLore.ts'
 import type { WidgetTuple } from './widgets/widgetTuple.ts'
 import type { LabValues, RoomLabChoices } from '../labs/registry.ts'
+import type { defaultRecall } from './defaults.ts'
 export type { ModelConfig, Provider, Turn }
+export { defaultChunkTurns, defaultHistoryTurns, defaultRecall, defaultSensitivity, maxOnceTurns } from './defaults.ts'
 
 export type Character = {
   assets?: AssetBinding[]
@@ -28,6 +30,7 @@ export type Character = {
   // Missing on legacy characters whose name was always an implicit trigger.
   includeName?: boolean
   keywords?: string[]
+  speakerAliases?: string[]
   scanTurns?: number
   includeOpening?: boolean
 }
@@ -66,6 +69,7 @@ export type Bot = {
   title: string
   description: string
   prompt: string
+  speakerFormat?: string
   roomDefaults?: { loreBudget: number; summaryGuide: string }
   loreIncludeOpening?: boolean
   preferLongerNames?: boolean
@@ -271,13 +275,6 @@ export function copyNote({ id, version, title, content }: VaultItem): Prefs['not
   return { id: crypto.randomUUID(), title, content, enabled: true, source: { id, version } }
 }
 
-export const defaultChatInput = 100_000
-export const defaultHistoryTurns = 10
-export const defaultChunkTurns = 20
-export const defaultSensitivity = 50
-export const defaultRecall = { enabled: true, limit: 5, budget: 4096 }
-export const maxOnceTurns = 10
-
 export type Prefs = {
   searchChat?: boolean
   labs?: RoomLabChoices
@@ -319,6 +316,8 @@ export type Prefs = {
   textColors?: { text?: string; dialogue?: string; thought?: string }
   // Preserve the appearance of rooms saved with highlighting disabled.
   dialogue: boolean
+  // Omitted follows the work. An empty string explicitly disables speech bubbles.
+  speakerFormat?: string
   externalImages?: boolean
 }
 export type TurnRecallMode = 'pin' | 'exclude'
