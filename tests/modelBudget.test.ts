@@ -80,22 +80,34 @@ test('unified, independent and locally loaded context limits use the active rout
   )
 })
 
-test('an unseen chat model starts at 100,000 after switching away from a smaller context', (t) => {
+test('the initial chat budget reserves 8,000 output tokens and respects shared context limits', (t) => {
   const db = new Store(':memory:')
   t.after(() => db.db.close())
   const settings = connectedSettings(db.settings)
   const connectionId = settings.chat.connectionId!
   settings.modelCatalog = cacheModels(settings, {
-    [connectionId]: { options: [{ id: 'small', contextSize: 16384 }, { id: 'large', contextSize: 131072 }] },
+    [connectionId]: {
+      options: [
+        { id: 'tiny', contextSize: 8192 },
+        { id: 'small', contextSize: 16384 },
+        { id: 'large', contextSize: 131072 },
+      ],
+    },
   })
+  const tiny = selectModel(settings, 'chat', { connectionId, model: 'tiny' })
+  assert.equal(tiny.chat.maxTokens, 7168)
+  assert.equal(tiny.contextSize, 1024)
+  assert.equal(tiny.memorySize, 1024)
   const small = selectModel(settings, 'chat', { connectionId, model: 'small' })
-  assert.equal(small.contextSize, 13312)
+  assert.equal(small.chat.maxTokens, 8000)
+  assert.equal(small.contextSize, 8384)
+  assert.equal(requestBudget(small, 'memory').output, 8000)
   db.saveSettings(small)
   const reopened = connectedSettings(new Store(db.db).settings)
   const large = selectModel(reopened, 'chat', { connectionId, model: 'large' })
   assert.equal(large.contextSize, 100_000)
   assert.equal(large.memorySize, 8192)
-  assert.equal(large.chat.maxTokens, 3072)
+  assert.equal(large.chat.maxTokens, 8000)
   assert.equal(requestBudget(large, 'chat', 40_000).input, 91072)
   assert.equal(requestBudget(large, 'chat', 3072, { connectionId, model: 'large', tokens: 6000 }).input, 6000)
 })

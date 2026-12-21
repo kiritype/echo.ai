@@ -1007,6 +1007,7 @@ test('separate chat and recording routes preserve prices, limits and per-answer 
     interval: 1,
     contextSize: 6000,
     memorySize: 4096,
+    chat: { ...settings.chat, maxTokens: 3072 },
     connections: [...settings.connections, endpoint],
     memory: {
       ...settings.memory,
@@ -1750,7 +1751,7 @@ test('a missing last exchange requires confirmation before a send or retry start
   }
 })
 
-test('a first chat has a 100,000-token input limit in the preview and receipt', async (t) => {
+test('a first chat uses 100,000 input and 8,000 total output in the preview, request and receipt', async (t) => {
   const prompt = '가'.repeat(40_000)
   const { api, path, initial, send, replies, calls } = await setup(t, [{ ...seeds[0], prompt }])
   const draft = '나'.repeat(4096)
@@ -1759,12 +1760,16 @@ test('a first chat has a 100,000-token input limit in the preview and receipt', 
   assert.match(preview.system, /\[첫 대사\]/)
   assert.deepEqual(preview.messages, [{ role: 'user', content: draft }])
   assert.equal(preview.inputLimit, 100_000)
+  assert.equal(preview.route?.maxTokens, 8000)
   assert.ok(preview.estimatedTokens <= preview.inputLimit)
   replies.push('시작합니다.', '{"summary":"시작","facts":[],"relations":[]}')
   assert.ok((await send(initial.count, draft)).at(-1)?.done)
   assert.deepEqual(calls[0].messages, [{ role: 'system', content: preview.system }, ...preview.messages])
+  assert.equal(calls[0].max_tokens, 8000)
+  assert.equal(calls[1].max_tokens, 1536)
   const receipts = await api<TokenReceipt[]>(path + '/receipts')
   assert.equal(receipts.find((r) => r.kind === 'chat')?.inputLimit, 100_000)
+  assert.equal(receipts.find((r) => r.kind === 'chat')?.maxTokens, 8000)
   assert.equal(receipts.find((r) => r.kind === 'memory')?.inputLimit, 8192)
 })
 

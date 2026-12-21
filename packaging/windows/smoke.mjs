@@ -210,6 +210,9 @@ async function check(phase) {
     }
     const { bots, rooms, settings } = await api('library')
     assert.equal(settings.contextSize, 100_000)
+    assert.equal(settings.chat.maxTokens, 8000)
+    assert.equal(settings.memorySize, 8192)
+    assert.equal(settings.memory.maxTokens, 1536)
     assert.equal(settings.platformPrompt, defaultPrompts.platformPrompt)
     assert.doesNotMatch(settings.platformPrompt, /상대의 반응부터|명시하거나 위임하지 않은|사용자 차례가 오면/)
     const costDisplay = { currency: 'KRW', exchangeRate: 1412.54, extraPercent: 3.42 }
@@ -376,6 +379,7 @@ async function check(phase) {
         // Exercise the bundled server against a separate fixture in smoke-data.
         const sample = await api('bots/' + id + '/rooms', {})
         const path = 'rooms/' + sample.id
+        assert.equal(sample.prefs.maxTokens, 8000)
         assert.equal(sample.prefs.historyTurns, 6)
         assert.equal(sample.prefs.chunkTurns, 6)
         assert.equal(sample.prefs.recall.limit, 8)
@@ -399,6 +403,7 @@ async function check(phase) {
         assert.equal(requests, 14)
         const [receipt] = await api(path + '/receipts')
         assert.equal(receipt.inputLimit, 100_000)
+        assert.equal(receipt.maxTokens, 8000)
         assert.equal(receipt.historyIncluded, 6)
         assert.ok(receipt.recallReport.included.every((hit) => hit.source === 'chunk'))
         assert.deepEqual(receipt.recallReport.included.map((hit) => hit.turn), [1, 2, 3, 4, 5])

@@ -1,6 +1,6 @@
 // 배포 기본값. 저장된 모델별 한도와 채팅방 설정이 우선한다.
 // 기억 모델을 공유하면 전역 대화 모델의 출력 한도를 사용한다.
-export const chatDefaults = { input: 100_000, output: 3072, temperature: 0.8 }
+export const chatDefaults = { input: 100_000, output: 8000, temperature: 0.8 }
 export const memoryDefaults = { input: 8192, output: 1536, temperature: 0.2, separate: false, interval: 1 }
 
 // 최근 대화 원문 / 이전 청크 전문 / 더 오래된 검색 결과 상한(턴) / 검색 감도(%)
