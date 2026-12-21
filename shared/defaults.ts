@@ -22,3 +22,4 @@ export const defaultSearchMode = 'hybrid'
 export const defaultFactLimit = 20
 export const defaultSummaryLength = 300 // 턴당 글자 수
 export const defaultLoreBudget = 4000 // 작품에 지정한 값이 없을 때의 글자 수
+export const readingDefaults = { fontSize: 15, lineHeight: 1.95, dialogue: true }

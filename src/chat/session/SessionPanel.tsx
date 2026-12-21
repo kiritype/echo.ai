@@ -13,6 +13,7 @@ import {
   X,
 } from 'lucide-react'
 import { characterNameKey, type Bot, type Prefs, type Room, type Settings } from '../../../shared/types.ts'
+import { isSpeakerFormat, speakerFormatHint } from '../../../shared/chat/speakers.ts'
 import { OutputSettings, outputLimits } from './OutputSettings.tsx'
 import { MemorySettings } from './MemorySettings.tsx'
 import type { PinnedTurnActions } from '../messages/PinnedTurns.tsx'
@@ -21,6 +22,7 @@ import { upload as uploadImage } from '../../shared/api/files.ts'
 import { PersonaSettings } from './PersonaSettings.tsx'
 import { NoteSettings } from './NoteSettings.tsx'
 import { GeneralSettings } from './GeneralSettings.tsx'
+import { SettingsTransfer } from '../../settings/SettingsTransfer.tsx'
 import type { Panel } from './sessionTypes.ts'
 import { RoomQuick } from './RoomQuick.tsx'
 import { SceneOverview } from './SceneOverview.tsx'
@@ -47,6 +49,7 @@ type Props = {
   open: (panel: Panel) => void
   showReceipt?: () => void
   receiptKey?: string
+  pendingTranscript?: ReactNode
 }
 const tabs = [
   ['cast', '등장인물', Users],
@@ -76,6 +79,7 @@ export function SessionPanel({
   open,
   showReceipt,
   receiptKey,
+  pendingTranscript,
 }: Props) {
   const [draft, setDraft] = useState<Pick<Room, 'prefs' | 'title' | 'updated'>>()
   const { prefs, title, updated: baseUpdated } = draft ?? room
@@ -133,6 +137,11 @@ export function SessionPanel({
     if (busy) return
     if (next && !dirty) return open(next)
     if (locked || stale) return
+    if (!isSpeakerFormat(prefs.speakerFormat ?? '')) {
+      setActive('general')
+      setError(speakerFormatHint)
+      return
+    }
     if (invalidInput) {
       setActive('output')
       setError('입력 한도를 모델이 허용하는 범위로 조정하세요.')
@@ -310,7 +319,8 @@ export function SessionPanel({
             blockedName={blockedName}
           />
         )}
-        {active === 'memory' && (
+        {(active === 'memory' || active === 'general') && pendingTranscript}
+        {active === 'memory' && !pendingTranscript && (
           <MemorySettings {...editor} pinnedTurns={pinnedTurns} locked={locked} dirty={dirty} />
         )}
         {active === 'notes' && <NoteSettings prefs={prefs} edit={edit} />}
@@ -322,8 +332,18 @@ export function SessionPanel({
             limit={effective}
           />
         )}
-        {active === 'general' && (
-          <GeneralSettings {...editor} title={title} exportBook={dirty ? undefined : open} />
+        {active === 'general' && !pendingTranscript && (
+          <>
+            <SettingsTransfer
+              scope="room"
+              settings={settings}
+              prefs={prefs}
+              work={bot.roomDefaults}
+              edit={edit}
+              disabled={!!locked || !!busy || stale}
+            />
+            <GeneralSettings {...editor} title={title} workFormat={bot.speakerFormat} exportBook={dirty ? undefined : open} />
+          </>
         )}
       </fieldset>
       {(dirty || busy || error) && (
