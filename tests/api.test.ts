@@ -1228,7 +1228,7 @@ test('a retry keeps the original cost, marks estimates, and does not charge a ne
   assert.deepEqual(await api('rooms/' + branch.id + '/receipts'), [])
   await api(path + '/edit', { pos: initial.count + 1, content: '수정한 본문' })
   assert.deepEqual(await api(path + '/receipts'), entries)
-  await api(path + '/delete', {})
+  await api(path + '/delete', { baseUpdated: (await api(path)).updated })
   assert.deepEqual(await api(path + '/receipts'), [])
 })
 

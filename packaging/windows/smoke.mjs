@@ -465,7 +465,7 @@ async function check(phase) {
         assert.ok(pin.originalTokens > 0)
         assert.equal(requests, 14)
         console.log('Bundled exclusion, one-off override and full original pinned pair verified')
-        await api(path + '/delete', {})
+        await api(path + '/delete', { baseUpdated: (await api(path)).updated })
         console.log('Bundled default 6/6/8, wider 10/10/12 and older keyword recall verified')
         const original = await api('rooms/' + room.id)
         assert.equal(original.memory.facts[0].validFrom, 1)

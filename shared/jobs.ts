@@ -26,6 +26,7 @@ export type JobEvent =
 // In-memory change markers only. A replacement API key can keep the same connection ID.
 export type RouterRevision = { assignment: string; completed: number }
 export type JobFeedSnapshot = { snapshot: Job[]; router: RouterRevision }
+export type AnswerOutcome = { status: 'running' | 'saved' | 'failed' | 'unknown' }
 
 export function running(job?: Job) {
   return job?.stage === 'answer' || job?.stage === 'memory'

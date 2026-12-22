@@ -4,6 +4,7 @@ import { createEditorFields } from './EditorFields.tsx'
 import { CharacterEditor } from './characters/CharacterEditor.tsx'
 import { LoreSection, PromptSection } from './sections/RuleSections.tsx'
 import { loreDependencyIssue } from '../../shared/works/lore.ts'
+import { checkImportSize, checkWorkSize } from '../../shared/works/size.ts'
 import { exportLoreJSON, loreIssue, parseLore } from './lore/loreFiles.ts'
 import { changes, sectionLabels, type Section } from './editorState.ts'
 import { displayNames } from '../shared/ui/CharacterLabel.tsx'
@@ -148,7 +149,9 @@ export function BotEditor({ ref, bot, initialCast, settings, onSave, onState, de
     let success = false
     await run('저장 중…', async () => {
       // A background library refresh must not silently rebase this editor's draft.
-      const next = await onSave(prepareDraft(saved, draft), saved.updated ?? null)
+      const body = prepareDraft(saved, draft)
+      checkWorkSize({ ...body, baseUpdated: saved.updated ?? null })
+      const next = await onSave(body, saved.updated ?? null)
       setSaved(next)
       setDraft(next)
       compare(undefined)
@@ -160,12 +163,13 @@ export function BotEditor({ ref, bot, initialCast, settings, onSave, onState, de
 
   function importLore(file: File) {
     return run('로어북 읽는 중…', async () => {
-      if (file.size > 12 * 1024 * 1024) throw new Error('12MB 이하의 로어북 파일을 선택하세요.')
+      checkImportSize('로어북', file.size)
       const imported = parseLore(await file.text())
       const combined = [...lore, ...imported]
-      if (new Blob([JSON.stringify({ ...draft, lore: combined })]).size > 6 * 1024 * 1024) {
-        throw new Error('저장할 캐릭터 정보가 6MB를 넘습니다. 로어북 항목을 줄여 주세요.')
-      }
+      checkWorkSize({
+        ...prepareDraft(saved, { ...draft, lore: combined }),
+        baseUpdated: saved.updated ?? null,
+      })
       edit({ lore: combined })
       updateSelection({ id: imported[0].id, query: '' })
       setNotice(

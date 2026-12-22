@@ -1,10 +1,11 @@
 import { randomUUID } from 'node:crypto'
 import type { UsageEntry } from '../../shared/securityTypes.ts'
 import type { Response } from 'express'
-import type { Job, JobEvent, JobFeedSnapshot, RouterRevision } from '../../shared/jobs.ts'
+import type { AnswerOutcome, Job, JobEvent, JobFeedSnapshot, RouterRevision } from '../../shared/jobs.ts'
 import { connectedSettings, runsLocally } from '../../shared/models/modelRoutes.ts'
 import { memoryInterval, type ModelConfig, type Room, type Settings } from '../../shared/types.ts'
 import type { Store } from '../storage/store.ts'
+import { jobJournalSchema } from './jobJournal.ts'
 
 /** A single GPU is shared between rooms. Never hold it while waiting for a cloud response. */
 class LocalQueue {
@@ -65,9 +66,7 @@ export class JobManager {
     this.usage = usage
     this.store = store
     // One status per room. Never resume a potentially billed call on process restart.
-    store.db.exec(
-      'CREATE TABLE IF NOT EXISTS room_jobs (room_id TEXT PRIMARY KEY REFERENCES rooms(id) ON DELETE CASCADE, body TEXT NOT NULL)',
-    )
+    store.db.exec(jobJournalSchema)
     const unfinished = store.db
       .prepare("SELECT body FROM room_jobs WHERE json_extract(body,'$.stage') IN ('answer','memory')")
       .all()
@@ -127,6 +126,18 @@ export class JobManager {
   }
   has(roomId: string) {
     return this.active.has(roomId)
+  }
+  outcome(roomId: string, id: string): AnswerOutcome {
+    const job = this.active.get(roomId)?.job
+    if (job?.id === id) return { status: job.saved ? 'saved' : 'running' }
+    const row = this.store.db
+      .prepare(
+        `SELECT saved FROM answer_outcomes WHERE room_id=? AND job_id=?
+         UNION ALL SELECT json_extract(body,'$.saved') FROM room_jobs
+           WHERE room_id=? AND json_extract(body,'$.id')=?`,
+      )
+      .get(roomId, id, roomId, id)
+    return { status: !row ? 'unknown' : row.saved ? 'saved' : 'failed' }
   }
   usesConnection(id: string) {
     return [...this.active.values()].some((t) => t.connections.includes(id))
@@ -194,16 +205,21 @@ export class JobManager {
       memoryModel: memory.model,
       requested: [],
     }
-    if (
-      id &&
-      this.store.db
-        .prepare("SELECT 1 FROM room_jobs WHERE room_id=? AND json_extract(body,'$.id')=?")
-        .get(room.id, id)
-    )
-      throw new Error('이미 처리한 요청입니다.')
+    if (id && this.outcome(room.id, id).status !== 'unknown') throw new Error('이미 처리한 요청입니다.')
     const controller = new AbortController()
     const { signal } = controller
-    this.record(job)
+    // Archive the previous answer's commit bit atomically with the new job.
+    // Keep neither message text nor retry instructions in the lookup table.
+    this.store.write(() => {
+      this.store.db
+        .prepare(
+          `INSERT INTO answer_outcomes (room_id,job_id,saved)
+           SELECT room_id,json_extract(body,'$.id'),json_extract(body,'$.saved')
+           FROM room_jobs WHERE room_id=? AND json_extract(body,'$.kind') IN ('send','retry')`,
+        )
+        .run(room.id)
+      this.record(job)
+    })
     this.unrecorded.delete(room.id)
     const slots = connectedSettings(settings)
     const connections = [

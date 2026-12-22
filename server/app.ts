@@ -9,10 +9,11 @@ import { roomTier } from '../shared/models/serviceTier.ts'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
-import { maxOnceTurns, memoryInterval } from '../shared/types.ts'
+import { completedTurns, maxOnceTurns, memoryInterval } from '../shared/types.ts'
 import { roomOverrides } from '../labs/registry.ts'
 import type { Room, Turn, Settings } from '../shared/types.ts'
 import { SaveConflict, Store } from './storage/store.ts'
+import { workBodyLimit } from '../shared/works/size.ts'
 import { createEmbeddings } from './embeddings/embeddings.ts'
 import { galleryFile, readGallery, saveGallery } from './media/gallery.ts'
 import { displayAssets, galleryKey, localImagePath, referencedPaths } from '../shared/works/gallery.ts'
@@ -156,7 +157,7 @@ export function createApp(
   const importing = registerTransfers(app, db, dataDir, options.mediaKey)
   app.post(
     ['/api/bots', '/api/actors', '/api/gallery', '/api/rooms/:id/guests'],
-    express.json({ limit: '32mb' }),
+    express.json({ limit: workBodyLimit }),
   )
   app.use('/api', express.json({ limit: '6mb' }))
   registerMedia(app, dataDir, options.mediaKey)
@@ -166,6 +167,10 @@ export function createApp(
     return sendUpload(res, dataDir, path && galleryFile(db.db, path), options.mediaKey)
   })
   app.get('/api/jobs', (req, res) => {
+    if (req.query.jobId !== undefined) {
+      res.json(jobs.outcome(uuidSchema.parse(req.query.roomId), uuidSchema.parse(req.query.jobId)))
+      return
+    }
     res.json(req.query.feed === '1' ? jobs.feedSnapshot() : jobs.snapshot())
   })
   app.get('/api/jobs/events', (_, res) => jobs.subscribe(res))
@@ -297,7 +302,8 @@ export function createApp(
     res.json(libraryResponse(req))
   })
   app.post('/api/bots/:id/delete', (req, res) => {
-    db.transaction(() => db.deleteBot(req.params.id))
+    const updated = z.int().parse(req.body.baseUpdated)
+    db.transaction(() => db.deleteBot(req.params.id, updated))
     res.json(libraryResponse(req))
   })
   app.get('/api/bots/:id/history', (req, res) => {
@@ -423,9 +429,15 @@ export function createApp(
     res.json({ updated, disabledCharacterIds })
   })
   app.post('/api/rooms/:id/delete', (req, res) => {
-    const room = writable(req.params.id)
-    db.transaction(() => db.deleteRoom(room.id))
-    jobs.removed(room.id)
+    const id = req.params.id
+    const updated = z.int().parse(req.body.baseUpdated)
+    db.transaction(() => {
+      if (jobs.has(id)) throw new Error('이 채팅방에서 응답을 생성 중입니다.')
+      if (!db.roomUnchanged({ id, updated }))
+        throw new SaveConflict('채팅방이 변경되거나 삭제되었습니다. 최신 대화를 확인한 뒤 다시 시도하세요.')
+      db.deleteRoom(id)
+    })
+    jobs.removed(id)
     res.json(libraryResponse(req))
   })
   app.post('/api/rooms/:id/delete-pair', (req, res) => {
@@ -493,6 +505,8 @@ export function createApp(
   })
   app.post('/api/rooms/:id/summarize', async (req, res) => {
     const room = writable(req.params.id, req.body.baseUpdated)
+    if (!completedTurns(room.messages, room.messages.length, room.processed))
+      throw new Error('새로 요약할 문답이 없습니다.')
     const { background, jobId } = jobOptions.parse(req.body)
     const bot = roomBot(room)
     const s = db.settings
@@ -637,7 +651,7 @@ export function createApp(
           },
         )
         const saved = db.room(room.id)
-        const pending = saved.messages.slice(saved.processed).filter((m) => m.role === 'user').length
+        const pending = completedTurns(saved.messages, saved.messages.length, saved.processed)
         const interval = memoryInterval(saved.prefs, s)
         if (interval > 0 && pending >= interval) await summarize(db, saved, s, bot, work, batchId)
       },

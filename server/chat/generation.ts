@@ -140,7 +140,8 @@ export async function generateForRoom(
 
 export async function summarize(db: Store, room: Room, s: Settings, bot: Bot, work: Work, batchId?: string) {
   assertModelConsent(s, 'memory')
-  if (room.processed >= room.messages.length) throw new Error('새로 요약할 메시지가 없습니다.')
+  if (!completedTurns(room.messages, room.messages.length, room.processed))
+    throw new Error('새로 요약할 문답이 없습니다.')
   const p = room.prefs
   const previousIds: string[] = []
   const owners: RecordingOwners = new Map()
@@ -149,6 +150,8 @@ export async function summarize(db: Store, room: Room, s: Settings, bot: Bot, wo
   const processed = room.processed + spec.consumed
   const throughTurn = completedTurns(room.messages, processed)
   const pendingTurns = completedTurns(room.messages) - throughTurn
+  if (throughTurn === completedTurns(room.messages, room.processed))
+    throw new Error('기억 입력 한도에 문답 한 쌍이 들어가지 않습니다. 기억 입력 한도를 늘려 주세요.')
   await generateForRoom(
     db,
     work,

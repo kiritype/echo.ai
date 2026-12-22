@@ -15,6 +15,7 @@ import {
 } from 'lucide-react'
 import { characterNameKey, type Bot, type Prefs, type Room, type Settings } from '../../../shared/types.ts'
 import { isSpeakerFormat, speakerFormatHint } from '../../../shared/chat/speakers.ts'
+import { sessionDraft } from './sessionDraft.ts'
 import { OutputSettings, outputLimits } from './OutputSettings.tsx'
 import { MemorySettings } from './MemorySettings.tsx'
 import type { PinnedTurnActions } from '../messages/PinnedTurns.tsx'
@@ -87,7 +88,7 @@ export function SessionPanel({
   showReceipt,
   receiptKey,
 }: Props) {
-  const [draft, setDraft] = useState<Pick<Room, 'prefs' | 'title' | 'updated'>>()
+  const [draft, setDraft] = useState<ReturnType<typeof sessionDraft>>()
   const { prefs, title, updated: baseUpdated } = draft ?? room
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
@@ -132,11 +133,7 @@ export function SessionPanel({
 
   function edit(patch: Partial<Prefs>, nextTitle?: string) {
     setError('')
-    setDraft((old) => ({
-      updated: old?.updated ?? room.updated,
-      title: nextTitle ?? old?.title ?? room.title,
-      prefs: { ...(old?.prefs ?? room.prefs), ...patch },
-    }))
+    setDraft((old) => sessionDraft(room, old, patch, nextTitle))
   }
 
   async function upload(image: File) {

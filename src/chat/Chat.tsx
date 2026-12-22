@@ -40,9 +40,7 @@ import { RoomNameEditor } from './session/RoomNameEditor.tsx'
 import { SessionExport } from './export/SessionExport.tsx'
 import { Modal } from '../shared/ui/Modal.tsx'
 import { ChatHeader } from './ChatHeader.tsx'
-import { running } from '../../shared/jobs.ts'
 import {
-  getDraft,
   setOnceRecall,
   stopJob,
   submitJob,
@@ -157,7 +155,7 @@ export function Chat({
   const job = useRoomJob(room.id)
   const streamImages = useStreamImages(room.id, prefs.externalImages !== false, job)
   const composer = useChatInput(room)
-  const { input, setInput, set, area, popup, pop, error, warn } = composer
+  const { input, recovery, set, area, popup, pop, error, warn } = composer
   const [sending, setSending] = useState(false)
   const retryInput = useRetryDraft(room)
   const [shortfall, confirmShortfall] = useState<{
@@ -177,11 +175,6 @@ export function Chat({
     if (more && (more.updated !== room.updated || busy || editing)) menu(undefined)
   }, [more, room.updated, busy, editing])
   const submitted = useRef(false)
-  useEffect(() => {
-    if (!job || (running(job) && job.stage !== 'memory')) return
-    const current = getDraft(room.id)
-    if (!current.pending) setInput(current.value)
-  }, [room.id, job?.id, job?.stage])
   const external = !runsLocally(settings.chat)
   const {
     search,
@@ -402,27 +395,22 @@ export function Chat({
     }
     submitted.current = true
     setSending(true)
-    const value = message.trim()
-    if (!retry) setInput('')
     warn('')
     pop(undefined)
     menu(undefined)
     scroll()
     try {
-      await submitJob(room, retry ? 'retry' : 'send', retry ? '' : value, {
+      await submitJob(room, retry ? 'retry' : 'send', retry ? '' : message, {
         retryGuidance: retry ? retryInput.guidance : undefined,
         allowNoHistory,
       })
     } catch (e) {
       if (e instanceof HistoryShortfallError && !allowNoHistory) {
         confirmShortfall({ tokens: e.historyShortfall, retry, updated: room.updated, model })
-        if (!retry) set(message)
       } else if (e instanceof PinShortfallError) {
-        if (!retry) set(message)
         warn(e)
       } else {
         warn(errorText(e))
-        if (!retry) setInput(getDraft(room.id).value)
       }
     } finally {
       submitted.current = false
@@ -466,6 +454,7 @@ export function Chat({
             <TurnSearch
               key={search}
               room={room}
+              workTitle={combined.title}
               external={external}
               start={search}
               disabled={busy || !!editing}
@@ -570,6 +559,15 @@ export function Chat({
               dismiss(job?.id ?? '')
             }}
           />
+          {recovery && (
+            <div className="error" role="alert">
+              이전 메시지의 저장 여부를 확인하지 못했습니다. 대화를 확인한 뒤 초안을 복구할지 선택하세요.
+              <div className="row pin-recovery">
+                <button onClick={() => recovery(true)}>초안 복구</button>
+                <button onClick={() => recovery(false)}>초안 버리기</button>
+              </div>
+            </div>
+          )}
           {!!once.ids.length && (
             <div className="once-recall row" role="group" aria-label="이번 응답에 포함할 대화">
               <button disabled={busy || !!editing} onClick={() => setSearch('once')} title="선택 변경">
@@ -588,7 +586,6 @@ export function Chat({
             </div>
           )}
           <Composer
-            workTitle={bot.title}
             remote={remote}
             room={room}
             editWork={edit}
@@ -761,6 +758,7 @@ export function Chat({
         <TokenReceipts
           key={room.id + (job?.stage ?? '')}
           roomId={room.id}
+          botId={room.botId}
           position={receipt === 'room' ? undefined : receipt}
           messageId={receipt === 'room' ? undefined : room.messageIds?.[receipt]}
           close={() => actions.showReceipt(undefined)}

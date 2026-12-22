@@ -402,9 +402,10 @@ test('Serve requires the PC owner and a fresh code, isolates desktop credentials
   await phone('upload', {}, 415)
   await phone('works/import', {}, 415)
   for (const action of ['history', 'relations', 'settings']) await phone(path + '/' + action, {}, 403)
-  await phone(path + '/delete', {})
+  await phone(path + '/delete', { baseUpdated: room.updated })
   assert.equal((await pc('library')).rooms.length, 0)
-  await phone(work + '/delete', {})
+  const version = (await pc('library')).bots.find((b: { id: string }) => b.id === room.botId).updated
+  await phone(work + '/delete', { baseUpdated: version })
   assert.equal((await pc('library')).bots.length, 1)
   await phone('security/logout', {})
   await phone('jobs', undefined, 401)

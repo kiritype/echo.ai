@@ -88,6 +88,8 @@ export function App() {
   const [library, setLibrary] = useState<State>()
   usePhoneViewport(remote && !!library)
   const [room, setRoom] = useState<Room>()
+  const [roomError, setRoomError] = useState('')
+  const [roomAttempt, retryRoom] = useState(0)
   const [route, setRoute] = useState(() => fromHash(remote).path)
   const path = useRef(route)
   const [drawer, toggle] = useState(false)
@@ -205,6 +207,7 @@ export function App() {
       toggle(false)
       report('')
       setRoom(undefined)
+      setRoomError('')
       if (next === 'rooms' || next === 'studio' || next === 'favorites') {
         setLibraryTab(next === 'rooms' ? 'rooms' : 'works')
         filter(next === 'favorites')
@@ -245,17 +248,18 @@ export function App() {
   useEffect(() => {
     if (!isRoom(route)) return
     let live = true
+    setRoomError('')
     readChatRoom(id)
       .then((data) => {
         if (live) setRoom(data)
       })
       .catch((e) => {
-        if (live) report(errorText(e))
+        if (live) setRoomError(errorText(e))
       })
     return () => {
       live = false
     }
-  }, [route, id])
+  }, [route, id, roomAttempt])
   const completed = jobs
     .filter((j) => !running(j))
     .map((j) => j.id)
@@ -343,12 +347,32 @@ export function App() {
     })
   }
   function remove(what: 'rooms' | 'bots', key: string) {
-    const msg = what === 'rooms' ? '채팅방과 기억·관계 이력을 삭제할까요?' : '작품과 편집 이력을 삭제할까요?'
-    if (confirm(msg + ' 삭제 후 복구할 수 없습니다.'))
-      run(async () => {
-        apply(await request<State>(what + '/' + key + '/delete?view=cards', {}))
+    const target = what === 'rooms' ? rooms.find((r) => r.id === key) : work
+    if (!target || target.id !== key) return
+    const msg =
+      'count' in target
+        ? '채팅방 「' +
+          target.title +
+          '」의 문답 ' +
+          Math.floor(target.count / 2) +
+          '쌍과 기억·관계, 영수증을 삭제할까요?'
+        : '작품 「' +
+          target.title +
+          '」과 편집 이력을 삭제할까요?\n마지막 수정 ' +
+          new Date(target.updated).toLocaleString('ko-KR')
+    if (!confirm(msg + '\n삭제 후 복구할 수 없습니다.')) return
+    run(async () => {
+      try {
+        apply(await request<State>(what + '/' + key + '/delete?view=cards', { baseUpdated: target.updated }))
         if (what === 'bots' && group === key) select('')
-      })
+      } catch (err) {
+        if (err instanceof ConflictError) {
+          show(undefined)
+          run(refresh)
+        }
+        throw err
+      }
+    })
   }
   function edit(b: Bot | CardSummary, cast = false) {
     show(undefined)
@@ -657,7 +681,20 @@ export function App() {
             />
           ) : (
             <div className="empty">
-              {error || (room && !card) ? (
+              {roomError ? (
+                <div className="stack room-load-error" role="alert">
+                  <strong>대화를 불러오지 못했습니다.</strong>
+                  <span>{roomError}</span>
+                  <div className="row">
+                    <button className="primary" onClick={() => retryRoom((value) => value + 1)}>
+                      다시 시도
+                    </button>
+                    <button className="secondary" onClick={homePage}>
+                      대화 목록으로
+                    </button>
+                  </div>
+                </div>
+              ) : room && !card ? (
                 <button onClick={homePage}>대화 목록으로</button>
               ) : (
                 <LoaderCircle size={22} />

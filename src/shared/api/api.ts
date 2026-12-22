@@ -25,6 +25,7 @@ export async function localFetch(url: string, options?: RequestInit) {
 
 export class PinShortfallError extends Error {}
 export class ConflictError extends Error {}
+export class RequestRejectedError extends Error {}
 
 export class HistoryShortfallError extends Error {
   historyShortfall: number
@@ -54,6 +55,7 @@ export async function request<T>(path: string, body?: unknown, signal?: AbortSig
   if (response.status === 409 && Number.isSafeInteger(data.historyShortfall) && data.historyShortfall > 0)
     throw new HistoryShortfallError(data.error || '직전 대화를 포함할 수 없습니다.', data.historyShortfall)
   if (response.status === 409) throw new ConflictError(data.error || '다른 창에서 내용이 변경되었습니다.')
+  if (response.status === 400) throw new RequestRejectedError(data.error || '처리할 수 없습니다.')
   if (!response.ok) throw Error(data.error || '처리할 수 없습니다.')
   return data
 }
