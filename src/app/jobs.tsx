@@ -5,6 +5,7 @@ import {
   jobLabel,
   jobModels,
   running,
+  type AnswerOutcome,
   type Job,
   type JobEvent,
   type JobFeedSnapshot,
@@ -12,9 +13,11 @@ import {
 } from '../../shared/jobs.ts'
 import {
   answerRequest,
+  ConflictError,
   errorText,
   HistoryShortfallError,
   PinShortfallError,
+  RequestRejectedError,
   request,
 } from '../shared/api/api.ts'
 import { lastPair } from '../../shared/chat/conversationPair.ts'
@@ -92,47 +95,60 @@ export function useJobResult(
   return { pending: !!pending, preview, error, retry: () => fail(undefined) }
 }
 
-// Keep one retry instruction in this tab only. Visiting model settings may
-// unmount Chat, but changing the target, saving an answer or locking clears it.
+// Each room can have one retry target in this tab. Room navigation unmounts
+// Chat, so only discard a draft after seeing its own room's target change.
 type RetryDraft = {
-  roomId: string
+  inputId: string
   answerId: string
   input: string
   answer: string
   text: string
   jobId?: string
 }
-let retryDraft: RetryDraft | undefined
+const retryDrafts = new Map<string, RetryDraft>()
 
-export function useRetryDraft(room: Room) {
-  const target = lastPair(room)?.answerId
-  const draft = useSyncExternalStore(
-    subscribe,
-    () => retryDraft,
-    () => undefined,
-  )
+export function getRetryDraft(room: Room) {
+  const target = lastPair(room)
+  const draft = retryDrafts.get(room.id)
   // Edits and replacements can keep the message ID. A room-only preference
   // change, on the other hand, should re-estimate without losing typed text.
-  const input = room.messages.at(-2)?.content ?? ''
-  const answer = room.messages.at(-1)?.content ?? ''
-  const current =
+  if (
     draft &&
-    draft.roomId === room.id &&
-    draft.answerId === target &&
-    draft.input === input &&
-    draft.answer === answer
+    draft.answerId === target?.answerId &&
+    draft.inputId === target.inputId &&
+    draft.input === room.messages.at(-2)?.content &&
+    draft.answer === room.messages.at(-1)?.content
+  )
+    return draft
+}
+export function putRetryDraft(room: Room, text?: string) {
+  const target = lastPair(room)
+  if (text !== undefined && target)
+    retryDrafts.set(room.id, {
+      inputId: target.inputId,
+      answerId: target.answerId,
+      input: room.messages[target.pos].content,
+      answer: room.messages[target.pos + 1].content,
+      text,
+    })
+  else retryDrafts.delete(room.id)
+  notify()
+}
+export function useRetryDraft(room: Room) {
+  const draft = useSyncExternalStore(
+    subscribe,
+    () => retryDrafts.get(room.id),
+    () => undefined,
+  )
+  const current = draft && getRetryDraft(room)
+  useAnswerRecovery(room.id, current?.jobId)
   useEffect(() => {
-    if (draft && draft === retryDraft && !current) {
-      retryDraft = undefined
+    if (draft && draft === retryDrafts.get(room.id) && !current) {
+      retryDrafts.delete(room.id)
       notify()
     }
-  }, [draft, current])
-  function edit(text?: string) {
-    retryDraft =
-      text !== undefined && target ? { roomId: room.id, answerId: target, input, answer, text } : undefined
-    notify()
-  }
-  return { guidance: current ? draft.text : undefined, edit }
+  }, [room.id, draft, current])
+  return { guidance: current?.text, edit: (text?: string) => putRetryDraft(room, text) }
 }
 
 // Keep choices in this tab. IDs survive a reroll, so validate both texts as well.
@@ -195,14 +211,17 @@ export function useOnceRecall(room: Room) {
 }
 
 // An encrypted library must not leave unencrypted drafts in browser storage.
-type Draft = { value: string; pending?: string; count?: number }
+type Draft = { value: string; pending?: string }
+const emptyDraft: Draft = { value: '' }
 const fallback = new Map<string, Draft>()
+const posting = new Set<string>()
 let memoryOnly = false
 export function protectDrafts(encrypted: boolean, locked: boolean) {
   if (locked) {
-    retryDraft = undefined
+    retryDrafts.clear()
     onceDrafts.clear()
     fallback.clear()
+    posting.clear()
     active.clear()
     all = initial
   }
@@ -220,18 +239,22 @@ export function protectDrafts(encrypted: boolean, locked: boolean) {
 export function getDraft(roomId: string): Draft {
   const found = fallback.get(roomId)
   if (found) return found
-  if (memoryOnly) return { value: '' }
+  if (memoryOnly) return emptyDraft
   try {
     const draft = JSON.parse(sessionStorage.getItem('echo-input-' + roomId) ?? 'null')
-    if (typeof draft?.value === 'string') return draft
+    if (typeof draft?.value === 'string') {
+      fallback.set(roomId, draft)
+      return draft
+    }
   } catch {
     /* Storage can be disabled. */
   }
-  return { value: '' }
+  return emptyDraft
 }
-export function putDraft(id: string, value: string, pending?: string, count?: number) {
-  const draft = { value, pending, count }
+export function putDraft(id: string, value: string, pending?: string) {
+  const draft = { value, pending }
   fallback.set(id, draft)
+  notify()
   if (memoryOnly) return
   try {
     if (value) sessionStorage.setItem('echo-input-' + id, JSON.stringify(draft))
@@ -240,12 +263,71 @@ export function putDraft(id: string, value: string, pending?: string, count?: nu
     /* Still retained during in-app navigation. */
   }
 }
+
+// Typing or clearing a draft removes its pending ID, even if the user
+// intentionally retyped exactly the same text. Ignore late results then.
+function settleAnswer(roomId: string, id: string, saved: boolean) {
+  if (saved && id === onceDrafts.get(roomId)?.jobId) onceDrafts.delete(roomId)
+  const retry = retryDrafts.get(roomId)
+  if (retry?.jobId === id) {
+    if (saved) retryDrafts.delete(roomId)
+    else retryDrafts.set(roomId, { ...retry, jobId: undefined })
+  }
+  const draft = getDraft(roomId)
+  if (draft.pending === id) putDraft(roomId, saved ? '' : draft.value)
+}
 function settle(job: Job) {
-  if (job.saved && job.id === onceDrafts.get(job.roomId)?.jobId) onceDrafts.delete(job.roomId)
-  if (job.saved && job.id === retryDraft?.jobId) retryDraft = undefined
-  const draft = getDraft(job.roomId)
-  if (draft.pending === job.id && (!running(job) || job.saved))
-    putDraft(job.roomId, job.saved ? '' : draft.value)
+  if (job.saved || !running(job)) settleAnswer(job.roomId, job.id, job.saved)
+}
+
+export async function checkAnswer(roomId: string, id: string, signal?: AbortSignal) {
+  const query = new URLSearchParams({ roomId, jobId: id })
+  const { status } = await request<AnswerOutcome>('jobs?' + query, undefined, signal)
+  if (!signal?.aborted && (status === 'saved' || status === 'failed')) {
+    settleAnswer(roomId, id, status === 'saved')
+    notify()
+  }
+  return status
+}
+
+function useAnswerRecovery(roomId: string, id?: string) {
+  // Skip the lookup while the POST is still in flight or this job is in
+  // the live feed. A new snapshot retries a missed lookup on reconnect.
+  const snapshot = useSyncExternalStore(
+    subscribe,
+    () => (id && !posting.has(id) && active.get(roomId)?.id !== id ? all : undefined),
+    () => undefined,
+  )
+  const [unknown, setUnknown] = useState<string>()
+  useEffect(() => {
+    if (!id || !snapshot) return
+    const controller = new AbortController()
+    const { signal } = controller
+    checkAnswer(roomId, id, signal)
+      .catch(() => 'unknown')
+      .then((status) => {
+        if (!signal.aborted) setUnknown(status === 'unknown' ? id : undefined)
+      })
+    return () => controller.abort()
+  }, [roomId, id, snapshot])
+  return !!id && !!snapshot && unknown === id
+}
+
+export function useMessageDraft(roomId: string) {
+  const draft = useSyncExternalStore(
+    subscribe,
+    () => getDraft(roomId),
+    () => emptyDraft,
+  )
+  const id = draft.pending
+  const unknown = useAnswerRecovery(roomId, id)
+  function resolve(restore: boolean) {
+    if (id && getDraft(roomId).pending === id) putDraft(roomId, restore ? draft.value : '')
+  }
+  return {
+    input: id ? '' : draft.value,
+    recovery: unknown ? resolve : undefined,
+  }
 }
 function accept(event: JobEvent) {
   if ('delta' in event) {
@@ -263,7 +345,7 @@ function accept(event: JobEvent) {
     } else if ('removed' in event) {
       active.delete(event.removed)
       onceDrafts.delete(event.removed)
-      if (retryDraft?.roomId === event.removed) retryDraft = undefined
+      retryDrafts.delete(event.removed)
       putDraft(event.removed, '')
     } else {
       const job = event.job
@@ -360,8 +442,13 @@ export async function submitJob(
   const once = kind === 'summary' ? undefined : onceDrafts.get(room.id)
   const onceIds = once && validChoices(room, once).map((c) => c.id)
   if (once) once.jobId = jobId
-  if (isSend) putDraft(room.id, value, jobId, room.count)
-  if (kind === 'retry' && retryDraft?.roomId === room.id) retryDraft.jobId = jobId
+  if (kind !== 'summary') posting.add(jobId)
+  if (isSend) putDraft(room.id, value, jobId)
+  const retryDraft = kind === 'retry' && getRetryDraft(room)
+  if (retryDraft) {
+    retryDrafts.set(room.id, { ...retryDraft, jobId })
+    notify()
+  }
   try {
     const result = await request<Job>('rooms/' + room.id + (kind === 'summary' ? '/summarize' : '/send'), {
       jobId,
@@ -369,7 +456,7 @@ export async function submitJob(
       count: room.count,
       ...answerRequest(
         room,
-        isSend ? value : '',
+        isSend ? value.trim() : '',
         kind === 'retry' ? (options.retryGuidance ?? '') : undefined,
         onceIds,
       ),
@@ -378,9 +465,14 @@ export async function submitJob(
     const old = active.get(room.id)
     if (old?.id !== jobId) accept({ job: result })
   } catch (e) {
-    if (e instanceof HistoryShortfallError || e instanceof PinShortfallError) {
+    if (
+      e instanceof HistoryShortfallError ||
+      e instanceof PinShortfallError ||
+      e instanceof ConflictError ||
+      e instanceof RequestRejectedError
+    ) {
       // This request is rejected before the server starts a job.
-      if (isSend && getDraft(room.id).pending === jobId) putDraft(room.id, value)
+      if (kind !== 'summary') settleAnswer(room.id, jobId, false)
       throw e
     }
     if (active.get(room.id)?.id === jobId) return
@@ -388,17 +480,18 @@ export async function submitJob(
       // A lost acknowledgement must not cause us to repeat a model call.
       try {
         const snapshot = await request<Job[]>('jobs')
-        const accepted = snapshot.find((item) => item.id === jobId)
+        const accepted = snapshot.find((item) => item.roomId === room.id && item.id === jobId)
         if (accepted) {
           accept({ job: accepted })
           return
         }
-        if (isSend && getDraft(room.id).pending === jobId) putDraft(room.id, value)
       } catch {
         /* Retain the draft until reconnected. */
       }
     }
     throw e
+  } finally {
+    if (posting.delete(jobId)) notify()
   }
 }
 export const stopJob = (job: Job) => request('rooms/' + job.roomId + '/stop', { jobId: job.id })

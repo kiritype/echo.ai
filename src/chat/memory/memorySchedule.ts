@@ -1,16 +1,12 @@
-import type { Room } from '../../../shared/types.ts'
+import { completedTurns, type Room } from '../../../shared/types.ts'
 
 export function intervalLabel(interval: number) {
   if (!Number.isInteger(interval) || interval < 0 || interval > 100) return '주기 확인 필요'
   return interval === 0 ? '수동' : interval === 1 ? '매 턴' : interval + '턴마다'
 }
 
-// The server checks the number of user inputs since the last processed message.
-// A greeting or an assistant reply left over from a partial summary is not a turn.
 export function pendingTurns(room: Room, processed = room.processed) {
-  let count = 0
-  for (let i = processed; i < room.messages.length; i++) if (room.messages[i].role === 'user') count++
-  return count
+  return completedTurns(room.messages, room.messages.length, processed)
 }
 
 export function memoryGap(pending: number, history: number, interval: number) {

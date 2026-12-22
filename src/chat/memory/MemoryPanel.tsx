@@ -77,10 +77,10 @@ export function MemoryPanel({
   const suggestions = facts.filter((fact) => fact.pending).length
   const model = activeModel(settings, 'memory')
   const modelName = model.model
-  const pending = Math.max(0, room.messages.length - processed)
+  const pending = pendingTurns(room, processed)
   const interval = memoryInterval(room.prefs, settings)
   const source = room.prefs.memoryInterval === undefined ? '전체 설정' : '이 방 설정'
-  const schedule = `${source} · ${intervalLabel(interval)} 갱신 · 미반영 ${pendingTurns(room, processed)}턴`
+  const schedule = `${source} · ${intervalLabel(interval)} 갱신 · 미반영 ${pending}턴`
   const costHint = !runsLocally(model) && ' 외부 API로 미반영 대화를 보내며 추가 비용이 발생할 수 있습니다.'
   const distinguishNamesakes = labEnabled(settings, 'namesakes', room.prefs)
   const people = relationPeople(bot.characters, userName, relations, bot.title, distinguishNamesakes)
@@ -243,10 +243,12 @@ export function MemoryPanel({
               </button>
             </div>
             <div className="hint">
-              {draft
-                ? '수정한 내용을 저장한 뒤 요약할 수 있습니다.'
-                : '미반영 대화를 읽고 턴별 요약과 사실, 관계를 갱신합니다.'}
-              {costHint}
+              {!pending
+                ? '새 문답이 한 쌍 이상 쌓이면 요약할 수 있습니다.'
+                : draft
+                  ? '수정한 내용을 저장한 뒤 요약할 수 있습니다.'
+                  : '미반영 대화를 읽고 턴별 요약과 사실, 관계를 갱신합니다.'}
+              {pending > 0 && costHint}
             </div>
           </section>
           <label className="field">
@@ -307,8 +309,10 @@ export function MemoryPanel({
               <p className="hint">
                 {schedule}
                 <br />
-                미반영 메시지 {pending}개 · 대화에서 확인된 관계 변화만 기록합니다.
-                {costHint}
+                {pending
+                  ? '대화에서 확인된 관계 변화만 기록합니다.'
+                  : '새 문답이 한 쌍 이상 쌓이면 갱신할 수 있습니다.'}
+                {pending > 0 && costHint}
               </p>
             </div>
             <button

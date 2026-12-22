@@ -56,15 +56,15 @@ GitHub Actions는 PR과 주요 브랜치에서 `npm run manual:check`로 검증�
 
 | 장 | 본문에 쓰는 캡처 파일명 (.jpg) |
 | --- | --- |
-| [시작하기](pages/start.md) | `security-start` · `security-password` · `google-welcome` · `google-connect` · `vertex-connect` · `vertex-models` · `openrouter-connect` · `openrouter-key` · `openrouter-models` · `google-models` · `google-consent` · `google-example` · `google-start` · `google-compose` · `google-chat` · `menu-connect` · `app-menu` |
+| [시작하기](pages/start.md) | `security-start` · `security-password` · `tutorial-start` · `google-welcome` · `tutorial-resume` · `tutorial-google` · `tutorial-router` · `tutorial-approved` · `tutorial-key` · `tutorial-models` · `tutorial-router-models` · `tutorial-google-compare` · `tutorial-compare` · `tutorial-google-consent` · `tutorial-consent` · `tutorial-done` · `tutorial-router-done` · `google-connect` · `vertex-connect` · `vertex-models` · `openrouter-connect` · `openrouter-key` · `openrouter-models` · `google-models` · `google-consent` · `google-example` · `google-start` · `google-compose` · `google-chat` · `menu-connect` · `app-menu` |
 | [대화](pages/library.md) | `menu-library` · `chat-navigation` · `home` · `menu-mobile` · `mobile-sessions` · `library-search` · `rooms` · `favorites` · `details` · `menu-scenes` · `mobile-start` · `menu-jobs` |
-| [보관함](pages/characters.md) | `mobile-vault` · `actor-new` · `actor-markdown` · `actor-activation` · `image-library` · `image-details` · `image-insert` · `image-template` · `cast-room` · `menu-profile` · `menu-user-notes` |
-| [채팅하기](pages/chat.md) | `conversation` · `composer` · `mobile-chat` · `chat-tools` · `chat-edit` · `chat-retry` · `turn-find` · `turn-results` · `turn-menu` · `chat-branch` · `token-receipt` · `recall-receipt` · `rename-session` |
-| [채팅방 설정](pages/session.md) | `mobile-settings` · `cast-room` · `output` · `output-options` · `persona` · `chunk-memory` · `pinned-turns` · `recall` · `prompt-override` · `notes` · `room` · `speaker-format` · `speaker-bubbles` · `session-export` · `export-ready` |
-| [기억과 관계](pages/memory.md) | `context` · `extraction` · `memory` · `facts` · `fact-new` · `relations` · `timeline` · `memory-history` |
+| [보관함](pages/characters.md) | `mobile-vault` · `actor-new` · `actor-markdown` · `actor-search` · `actor-activation` · `image-library` · `image-details` · `image-insert` · `image-template` · `cast-room` · `menu-profile` · `menu-user-notes` |
+| [채팅하기](pages/chat.md) | `conversation` · `composer` · `mobile-chat` · `chat-names` · `chat-tools` · `draft-recovery` · `chat-edit` · `chat-retry` · `turn-find` · `turn-results` · `turn-names` · `turn-menu` · `chat-branch` · `token-receipt` · `recall-receipt` · `rename-session` |
+| [채팅방 설정](pages/session.md) | `mobile-settings` · `speaker-format` · `speaker-bubbles` · `cast-room` · `output` · `output-options` · `persona` · `chunk-memory` · `pinned-turns` · `recall` · `prompt-override` · `notes` · `room` · `export-settings` · `session-export` · `export-ready` |
+| [기억과 관계](pages/memory.md) | `context` · `extraction` · `memory-empty` · `memory` · `facts` · `fact-new` · `relations-empty` · `relations` · `timeline` · `memory-history` |
 | [작품 편집](pages/studio.md) | `studio` · `studio-new` · `mobile-editor` · `menu-basic` · `menu-cast` · `cast-groups` · `gallery` · `menu-opening` · `menu-prompt` · `menu-lore` · `lore-test` · `menu-assets` · `menu-jsx` · `menu-versions` · `work-export` · `work-import` |
-| [전체 설정](pages/settings.md) | `menu-models` · `model-limits` · `model-cost` · `menu-connect` · `menu-defaults` · `program` · `menu-security-settings` · `security-lock` · `security-remote` · `mobile-login` · `labs` · `settings-transfer` |
-| [문제 해결](pages/troubleshooting.md) | `menu-connect` · `menu-jobs` · `program` · `studio-card` |
+| [전체 설정](pages/settings.md) | `menu-models` · `model-limits` · `model-cost` · `menu-connect` · `menu-defaults` · `usage-overview` · `usage-models` · `program` · `menu-security-settings` · `security-lock` · `security-remote` · `mobile-login` · `labs` · `settings-transfer` |
+| [문제 해결](pages/troubleshooting.md) | `menu-connect` · `room-retry` · `menu-jobs` · `program` · `studio-card` |
 
 **그림으로 따라하기**의 순서는 각 장의 그림 배치 순서를 따릅니다. 첫 화면에서 시작해 이전·다음 버튼과 좌우 방향키로 끝까지 이동하고, 각 단계의 설명만 읽어도 어느 버튼을 눌러야 하는지 확인하세요. 그림을 다시 누르면 원본 크기로 볼 수 있습니다. 사진을 공유하는 장에서는 그 장의 작업에 맞게 설명을 따로 적으세요.
 
@@ -84,6 +84,8 @@ GitHub Actions는 PR과 주요 브랜치에서 `npm run manual:check`로 검증�
 2. 라이트 모드에서 1280 × 800 이상으로 창을 열고 **자정의 주파수**를 엽니다. 대화 도구는 **최근 세션**에서 방을 열고, 작품 편집은 **대화 목록 → 작품 카드 아래 편집**에서 확인하세요. 예시 모델 목록과 컨텍스트 미리보기는 사용할 수 있습니다. 모델 호출과 저장은 차단되며 대화, 모델 이름과 답변은 설명용입니다.
 3. 브라우저의 페이지 또는 해당 메뉴 영역만 캡처합니다. 화면의 텍스트와 저장 버튼이 잘리지 않는지 확인하고 `manual/images/`에 JPEG로 저장합니다. `menu-mobile`, `mobile-*`, `session-export`는 390 × 844에서 휴대폰의 접근 범위에 맞춰 촬영합니다. 보안 화면에는 계정, 연결 주소, QR이나 일회용 코드를 노출하지 마세요. 고정한 턴, 청크와 영수증은 실제 외부 호출 없이 일관된 예시 입력과 사용량으로 준비하세요.
 4. 빌드 후 목차, 검색(`/` 또는 `Ctrl+K`), 이미지 확대, 모바일 메뉴를 확인하세요. 320px에서 로고와 표를 확인하고 모바일 목차의 같은 장과 다른 장으로 각각 이동하세요. 이전 링크와 오프라인 검색도 확인하세요. 공개 전 원고와 화면에 실제 작품, 계정, 비밀키, 개인 대화가 없는지 검토하세요.
+
+시작하기의 **Google AI Studio 첫 설정**과 **OpenRouter 첫 설정**은 같은 장에서 서비스별 그림을 골라 보여 줍니다. 촬영 순서나 파일명이 바뀌면 [빌드의 그림 순서](build.mjs)도 맞추세요. 브라우저 승인과 기존 키 입력은 둘 중 하나를 선택하는 단계입니다. 두 경로를 끝까지 넘긴 뒤 **그림으로 따라하기**를 열어 전체 순서가 처음부터 나오는지 확인하세요.
 
 ## 장 추가하기
 

@@ -172,6 +172,25 @@ for (const name of images.keys()) {
 }
 
 const search = []
+// Use the chapter's own images and captions for the two shorter setup tours.
+function pictureGuides(page, index) {
+  if (!page.html.includes('class="shot"')) return ''
+  const routes = [
+    ['Google AI Studio', ['start', 'google', 'models', 'google-compare', 'google-consent', 'done']],
+    ['OpenRouter', ['start', 'router', 'approved', 'key', 'router-models', 'compare', 'consent', 'router-done']],
+  ]
+  const choices = index
+    ? ''
+    : routes.map(([name, steps]) => {
+        const paths = steps.map((step) => 'images/tutorial-' + step + '.jpg')
+        for (const path of paths) {
+          if (!page.html.includes(`class="shot" href="${path}"`)) throw Error(name + ' 안내 그림 누락 ' + path)
+        }
+        return `<button data-guide="${paths.join(' ')}">${name} 첫 설정 ${icon(ArrowRight, 16)}</button>`
+      }).join('')
+  return `<div class="picture-guides" role="group" aria-label="그림으로 따라하기" hidden>
+    <button id="walkthrough">${icon(Images)}그림으로 따라하기 ${icon(ArrowRight, 16)}</button>${choices}</div>`
+}
 function renderPage(page, index) {
   const chapter = String(index + 1).padStart(2, '0')
   const side = pages
@@ -294,7 +313,7 @@ ${moved}
 <div class="chapter ${index ? '' : 'first'}"><div class="eyebrow"><a href="index.html">Echo AI</a> <span>/</span> ${chapter}</div><h1>${escape(page.title)}</h1></div>
 ${steps}
 <details class="local-nav"><summary>이 페이지에서</summary>${toc}</details>
-${page.html.includes('class="shot"') ? `<button id="walkthrough" hidden>${icon(Images)}그림으로 따라하기 ${icon(ArrowRight, 16)}</button>` : ''}
+${pictureGuides(page, index)}
 <article>${article}</article>
 <footer>${footer}</footer>
 </main>

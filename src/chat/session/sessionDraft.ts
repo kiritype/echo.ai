@@ -1,0 +1,30 @@
+import type { Prefs, Room } from '../../../shared/types.ts'
+import { defaultParagraphSpacing } from '../../../shared/chat/reading.ts'
+import { sameValue } from '../../../shared/sameValue.ts'
+
+type Draft = Pick<Room, 'prefs' | 'title' | 'updated'>
+
+// A cleared colour and a never-customised colour have the same effect.
+function comparable(prefs: Prefs) {
+  return {
+    ...prefs,
+    textColors: prefs.textColors ?? {},
+    fontFamily: prefs.fontFamily ?? 'pretendard',
+    paragraphSpacing: prefs.paragraphSpacing ?? defaultParagraphSpacing,
+    loreVariables: prefs.loreVariables ?? {},
+    labs: Object.fromEntries(Object.entries(prefs.labs ?? {}).filter(([, v]) => v != null)),
+    flex: prefs.flex ?? {},
+    searchChat: prefs.searchChat ?? false,
+  }
+}
+
+export function sessionDraft(room: Draft, draft: Draft | undefined, patch: Partial<Prefs>, title?: string) {
+  const before = draft ?? room
+  const next = {
+    updated: before.updated,
+    title: title ?? before.title,
+    prefs: { ...before.prefs, ...patch },
+  }
+  if (room.title === next.title && sameValue(comparable(room.prefs), comparable(next.prefs))) return
+  return next
+}

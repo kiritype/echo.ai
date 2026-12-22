@@ -287,22 +287,6 @@
     display: none;
   }
 }
-.composer-preview {
-  max-height: min(12dvh, 88px);
-  overflow: auto;
-  overflow-wrap: anywhere;
-  white-space: pre-wrap;
-  padding: 5px 8px;
-  border-radius: 8px;
-  background: var(--soft);
-  color: var(--muted);
-  font-size: 13px;
-  line-height: 1.55;
-}
-.composer-preview strong {
-  color: var(--accent);
-  margin-right: 5px;
-}
 .composer-format {
   grid-column: 1 / -1;
   display: grid;

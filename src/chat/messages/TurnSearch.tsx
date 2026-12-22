@@ -21,6 +21,7 @@ import {
   type TurnChunk,
   type TurnRecallMode,
 } from '../../../shared/types.ts'
+import { renderNames, type NameRange } from '../../../shared/chat/names.ts'
 
 type TurnSearchActions = {
   start?: 'find' | 'list' | 'once'
@@ -36,8 +37,24 @@ const filters = { all: '전체', pin: '고정', exclude: '검색 제외', once: 
 type Filter = keyof typeof filters
 const pageSize = 6
 
+// Match the bubble's name expansion, including protected code, addresses
+// and greetings whose names were frozen when the room was created.
+export function indexMessages(messages: Turn[], userName?: string, title?: string, opening?: NameRange[]) {
+  return messages.map(({ role, content }, i) => {
+    const displayed =
+      (i === 0 && opening) || userName === undefined ? content : renderNames(content, { userName, title })
+    const raw = characterNameKey(content)
+    const key = displayed === content ? raw : characterNameKey(displayed) + '\n' + raw
+    return { role, content, displayed, key }
+  })
+}
+
 // Use the same turn numbers as recall, but only expose complete exchanges.
-export function indexTurns(messages: Turn[], chunks: TurnChunk[] = [], facts: Memory['facts'] = []) {
+export function indexTurns(
+  messages: (Turn & { key?: string })[],
+  chunks: TurnChunk[] = [],
+  facts: Memory['facts'] = [],
+) {
   const chunksByTurn = new Map(chunks.map((chunk) => [chunk.turn, chunk]))
   const factsById = new Map(facts.map((fact) => [fact.id, fact]))
   let turn = 0
@@ -71,8 +88,8 @@ export function indexTurns(messages: Turn[], chunks: TurnChunk[] = [], facts: Me
         {
           turn,
           inputIndex,
-          input: characterNameKey(message.content),
-          answer: characterNameKey(answer.content),
+          input: message.key ?? characterNameKey(message.content),
+          answer: answer.key ?? characterNameKey(answer.content),
           ...(memory && {
             memory,
             metadata: characterNameKey(
@@ -120,6 +137,30 @@ export function searchTurns(
   return { terms, results, counts }
 }
 
+// Prefer what the reader saw. Show original notation when only the raw
+// message can explain a match, including a mixed name and notation query.
+export function MessageExcerpt({
+  message: { content, displayed },
+  terms,
+}: {
+  message: ReturnType<typeof indexMessages>[number]
+  terms: string[]
+}) {
+  if (displayed === content) return <TurnExcerpt content={content} terms={terms} />
+  const shown = characterNameKey(displayed)
+  const raw = characterNameKey(content)
+  const originalOnly = terms.filter((term) => !shown.includes(term) && raw.includes(term))
+  if (!originalOnly.length) return <TurnExcerpt content={displayed} terms={terms} />
+  if (terms.every((term) => !shown.includes(term) || raw.includes(term)))
+    return <TurnExcerpt content={content} terms={terms} />
+  return (
+    <span>
+      <TurnExcerpt content={displayed} terms={terms} /> · 원문{' '}
+      <TurnExcerpt content={content} terms={originalOnly} />
+    </span>
+  )
+}
+
 // Only build excerpts for the visible page. Never interpret transcript markup or load remote media.
 export function TurnExcerpt({ content, terms, full }: { content: string; terms: string[]; full?: boolean }) {
   const normalized = content.normalize('NFKC').trim()
@@ -161,6 +202,7 @@ export function TurnExcerpt({ content, terms, full }: { content: string; terms: 
 
 export function TurnSearch({
   room,
+  workTitle,
   external,
   disabled,
   start = 'list',
@@ -170,7 +212,7 @@ export function TurnSearch({
   onOnce,
   onJump,
   onTurnRecall,
-}: TurnSearchActions & { room: Room; external?: boolean; disabled?: boolean }) {
+}: TurnSearchActions & { room: Room; workTitle?: string; external?: boolean; disabled?: boolean }) {
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState<Filter>(start === 'once' ? 'once' : 'all')
   const [expanded, expandList] = useState(start !== 'find')
@@ -178,7 +220,11 @@ export function TurnSearch({
   const [error, warn] = useState('')
   const panel = useRef<HTMLDivElement>(null)
   const [page, setPage] = useState(1)
-  const { messages, prefs, turnRecall, messageIds } = room
+  const { prefs, turnRecall, messageIds } = room
+  const messages = useMemo(
+    () => indexMessages(room.messages, prefs.userName, workTitle, room.openingNames),
+    [room.messages, prefs.userName, workTitle, room.openingNames],
+  )
   const index = useMemo(
     () => indexTurns(messages, room.chunks, room.memory.facts),
     [messages, room.chunks, room.memory.facts],
@@ -194,8 +240,7 @@ export function TurnSearch({
       const paired =
         message.role === 'user' ? messages[i + 1]?.role === 'assistant' : messages[i - 1]?.role === 'user'
       if (paired) return []
-      const text = characterNameKey(message.content)
-      return terms.every((term) => text.includes(term)) ? [i] : []
+      return terms.every((term) => message.key.includes(term)) ? [i] : []
     })
   }, [messages, terms, filter])
   const hits = useMemo(() => {
@@ -203,8 +248,8 @@ export function TurnSearch({
     if (!key) return []
     const found = [...standalone]
     for (const { inputIndex } of results) {
-      const input = characterNameKey(messages[inputIndex].content)
-      const answer = characterNameKey(messages[inputIndex + 1].content)
+      const input = messages[inputIndex].key
+      const answer = messages[inputIndex + 1].key
       const inInput = input.includes(key)
       const inAnswer = answer.includes(key)
       if (inInput) found.push(inputIndex)
@@ -415,7 +460,7 @@ export function TurnSearch({
                       원문 이동 <ArrowUpRight size={15} />
                     </button>
                   </div>
-                  <TurnExcerpt content={messages[i].content} terms={terms} />
+                  <MessageExcerpt message={messages[i]} terms={terms} />
                 </article>
               )
             }
@@ -464,11 +509,11 @@ export function TurnSearch({
                   <>
                     <p>
                       <b>입력</b>
-                      <TurnExcerpt content={messages[inputIndex].content} terms={terms} />
+                      <MessageExcerpt message={messages[inputIndex]} terms={terms} />
                     </p>
                     <p>
                       <b>답변</b>
-                      <TurnExcerpt content={messages[inputIndex + 1].content} terms={terms} />
+                      <MessageExcerpt message={messages[inputIndex + 1]} terms={terms} />
                     </p>
                   </>
                 )}

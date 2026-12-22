@@ -23,7 +23,8 @@ import {
 import type { Bot, Card, CardSummary, Catalog as State, RoomInfo } from '../../shared/types.ts'
 import { running, jobLabel, type Job } from '../../shared/jobs.ts'
 import { libraryView, type LibraryTab } from './libraryView.ts'
-import { quickProviders, type QuickProvider } from '../settings/models/ProviderMark.tsx'
+import type { QuickProvider } from '../settings/models/ProviderMark.tsx'
+import { FirstSetup } from '../settings/models/FirstSetup.tsx'
 import { blank, visibleCharacters } from '../shared/works.ts'
 
 export function Recent({ room, bot, select }: { room: RoomInfo; bot: CardSummary; select: () => void }) {
@@ -46,6 +47,7 @@ type Props = {
   studio: boolean
   jobs: Job[]
   connect: (provider: QuickProvider) => void
+  saveSettings: (settings: State['settings'], baseRevision?: string) => Promise<void>
   example: () => void
   tab: LibraryTab
   switchTab: (tab: LibraryTab) => void
@@ -204,15 +206,13 @@ export function Library({
   start,
   jobs,
   connect,
+  saveSettings,
   example,
   tab,
   switchTab,
   position,
 }: Props) {
-  const { rooms, bots } = library
-  const [dismissed, skip] = useState(
-    () => typeof window !== 'undefined' && localStorage.getItem('echo-start') === 'skip',
-  )
+  const { bots } = library
   const needle = query.trim()
   const { works, sessions, counts, selected, byId } = useMemo(
     () => libraryView(library, { query, group, stars, studio }),
@@ -329,33 +329,8 @@ export function Library({
           position.current.works = e.currentTarget.scrollTop
         }}
       >
-        {!dismissed && !library.settings.chat.model && !rooms.length && !needle && !stars && (
-          <div className="welcome-panel stack">
-            <h3>대화를 어디서 생성할까요?</h3>
-            <p className="hint">
-              내 PC에서는 LM Studio나 Strata를 실행하세요. 외부 API를 사용하면 모델 제공사에 대화와 작품
-              정보가 전달되고 요금이 발생할 수 있습니다.
-            </p>
-            <div className="row">
-              {quickProviders.map(({ id, name }) => (
-                <button
-                  key={id}
-                  className={id === 'lmstudio' ? 'primary' : 'secondary'}
-                  onClick={() => connect(id)}
-                >
-                  {name}
-                </button>
-              ))}
-              <button
-                onClick={() => {
-                  skip(true)
-                  localStorage.setItem('echo-start', 'skip')
-                }}
-              >
-                작품 먼저 준비하기
-              </button>
-            </div>
-          </div>
+        {!needle && !stars && typeof window !== 'undefined' && (
+          <FirstSetup {...{ library, saveSettings, connect, example }} />
         )}
         {works.length ? (
           <div className="work-grid">

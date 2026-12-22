@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import { BookUser, Check, RefreshCw, Search, SlidersHorizontal, Trash2 } from 'lucide-react'
 import {
   actorProfile,
+  matchesActor,
   checkActor,
   insertActor,
   removeActor,
@@ -156,13 +157,7 @@ export function ActorPicker(props: PickerProps) {
   const choices = manage
     ? (room?.prefs.guestCharacters ?? [])
     : cards.filter((c) => !folder || (c.folderId ?? 'none') === folder)
-  const visible = choices.filter(
-    (c) =>
-      !term ||
-      [c.name, labels.get(c.id) ?? '', ...(c.keywords ?? []), c.description].some((s) =>
-        characterNameKey(s).includes(term),
-      ),
-  )
+  const visible = choices.filter((c) => matchesActor(c, labels.get(c.id), term))
   const selected = replace ?? visible.find((c) => c.id === choice) ?? visible[0]
   const person =
     replace ?? (manage ? room?.prefs.guestCharacters?.find((c) => c.id === selected?.id) : undefined)
@@ -225,7 +220,7 @@ export function ActorPicker(props: PickerProps) {
                   <input
                     type="search"
                     aria-label="캐릭터 검색"
-                    placeholder="이름, 키워드, 설정 검색"
+                    placeholder="이름, 별칭, 키워드, 프로필 검색"
                     value={query}
                     disabled={busy}
                     onChange={(e) => {

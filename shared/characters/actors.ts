@@ -49,6 +49,15 @@ export function actorProfile(card: ActorCard) {
     .join('\n')
 }
 
+// Searching the library must not add speaker aliases to prompt activation rules.
+export function matchesActor(card: ActorCard | Character, label: string | undefined, term: string) {
+  if (!term) return true
+  const profile = 'appearance' in card ? actorProfile(card) : card.description
+  return [card.name, label ?? '', ...(card.speakerAliases ?? []), ...(card.keywords ?? []), profile].some(
+    (text) => characterNameKey(text).includes(term),
+  )
+}
+
 export function renderSelf(text: string, name: string) {
   return renderNames(text, { self: name })
 }

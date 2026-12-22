@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { ReceiptText } from 'lucide-react'
 import { summarizeCache } from '../../../shared/chat/cacheUsage.ts'
+import { searchCostUsd } from '../../../shared/chat/usage.ts'
 import {
   inputLabels,
   summarizeReceipts,
@@ -300,13 +301,13 @@ function SearchUsage({ entries, compact = false }: { entries: TokenReceipt[]; co
     // Older models bill once per grounded response, including when the
     // response contains evidence of grounding without a query count.
     if (search.billing === 'request') requests++
-    const units = search.billing === 'request' ? 1 : search.billing === 'query' ? search.queries : undefined
-    if (units === undefined || search.unitUsd === undefined) {
+    const amount = searchCostUsd(search)
+    if (amount === undefined) {
       unknown++
       continue
     }
     priced++
-    usd += units * search.unitUsd
+    usd += amount
   }
   const first = searches[0]
   const sameRate = searches.every((s) => s.billing === first.billing && s.unitUsd === first.unitUsd)
@@ -681,10 +682,12 @@ function ReceiptList({
 
 export function ReceiptContent({
   roomId,
+  botId,
   position,
   messageId,
 }: {
   roomId: string
+  botId?: string
   position?: number
   messageId?: string
 }) {
@@ -710,7 +713,16 @@ export function ReceiptContent({
       </p>
     )
   if (!entries) return <p className="hint">불러오는 중…</p>
-  return <ReceiptList entries={entries} roomId={roomId} position={position} messageId={messageId} />
+  return (
+    <>
+      {botId && (
+        <a className="usage-link" href={'#usage/' + botId}>
+          이 작품의 사용 통계 보기 →
+        </a>
+      )}
+      <ReceiptList entries={entries} roomId={roomId} position={position} messageId={messageId} />
+    </>
+  )
 }
 
 export function TokenReceipts({

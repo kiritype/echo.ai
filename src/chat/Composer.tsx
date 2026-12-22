@@ -20,25 +20,23 @@ import {
 } from 'lucide-react'
 import { composerRuns, enterSends } from './composerInput.ts'
 import { readingStyle } from '../../shared/chat/reading.ts'
-import { renderNames } from '../../shared/chat/names.ts'
 import type { Room, Settings } from '../../shared/types.ts'
 import type { Job } from '../../shared/jobs.ts'
 import { QuickModels } from './QuickModels.tsx'
 import { RoomShortcuts } from './session/RoomQuick.tsx'
-import { getDraft, putDraft } from '../app/jobs.tsx'
+import { putDraft, useMessageDraft } from '../app/jobs.tsx'
 import { PinShortfallError } from '../shared/api/api.ts'
 import type { SessionDrawer } from './session/useSessionDrawer.ts'
 import type { Panel } from './session/sessionTypes.ts'
 import type { ChatProgress } from './ChatStatus.tsx'
 
 export function useChatInput(room: Room) {
-  const [input, setInput] = useState(() => getDraft(room.id).value)
+  const { input, recovery } = useMessageDraft(room.id)
   const [popup, pop] = useState<'plus'>()
   const area = useRef<HTMLTextAreaElement>(null)
   function set(text: string) {
     if (error instanceof PinShortfallError) warn('')
     putDraft(room.id, text)
-    setInput(text)
   }
   const [error, warn] = useState<string | PinShortfallError>('')
   useEffect(() => {
@@ -55,12 +53,11 @@ export function useChatInput(room: Room) {
       el.setSelectionRange(i + 1, j + 1)
     })
   }
-  return { input, setInput, set, area, popup, pop, wrap, error, warn }
+  return { input, recovery, set, area, popup, pop, wrap, error, warn }
 }
 
 type Props = {
   room: Room
-  workTitle: string
   remote?: boolean
   editWork: () => void
   draft: ReturnType<typeof useChatInput>
@@ -77,7 +74,6 @@ type Props = {
 
 export function Composer({
   room,
-  workTitle,
   remote,
   editWork,
   draft,
@@ -97,8 +93,6 @@ export function Composer({
   const recording = activeJob?.stage === 'memory'
   const value = activeJob?.kind === 'send' && !recording ? '' : input
   const { prefs } = room
-  const message = value.trim()
-  const preview = renderNames(message, { title: workTitle, userName: prefs.userName })
   const [composing, setComposing] = useState(false)
   const mirror = useRef<HTMLDivElement>(null)
   const runs = useMemo(() => composerRuns(value, prefs.dialogue), [value, prefs.dialogue])
@@ -192,11 +186,6 @@ export function Composer({
           </button>
         )}
       </div>
-      {preview !== message && (
-        <div className="composer-preview" aria-label="이름 적용 미리보기">
-          <strong>이름 적용</strong> {preview}
-        </div>
-      )}
       <div className="quick row">
         <QuickModels settings={settings} open={() => open('settings')} save={saveSettings} remote={remote} />
         <RoomShortcuts room={room} settings={settings} show={panel} />

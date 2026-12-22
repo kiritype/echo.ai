@@ -15,6 +15,10 @@
       "maxOutput": 65536,
       "rates": { "input": 0.1, "output": 0.4, "cacheRead": 0.01 }
     },
+    "gemini-4-neon": {
+      "checkedAt": "2026-12-22",
+      "rates": { "input": 3, "output": 15, "cacheRead": 0.15 }
+    },
     "gemini-4-carbon": {
       "contextWindow": 1048576,
       "maxOutput": 65536,

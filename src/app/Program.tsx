@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import {
   BookOpen,
+  ChartColumn,
   Bug,
   CodeXml,
   Download,
@@ -207,7 +208,15 @@ function Links({ close }: { close?: () => void }) {
   )
 }
 
-export function AppMenu({ openSettings, logout }: { openSettings: () => void; logout?: () => void }) {
+export function AppMenu({
+  openSettings,
+  openUsage,
+  logout,
+}: {
+  openSettings: () => void
+  openUsage: () => void
+  logout?: () => void
+}) {
   const { info, run, error } = useContext(Program)!
   const [open, setOpen] = useState(false)
   const area = useRef<HTMLDivElement>(null)
@@ -260,6 +269,15 @@ export function AppMenu({ openSettings, logout }: { openSettings: () => void; lo
           </div>
           <UpdateActions />
           {error && <small role="alert">{error}</small>}
+          <button
+            onClick={() => {
+              setOpen(false)
+              openUsage()
+            }}
+          >
+            <ChartColumn size={16} />
+            사용 통계
+          </button>
           <button
             onClick={() => {
               setOpen(false)

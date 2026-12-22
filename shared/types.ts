@@ -133,9 +133,10 @@ export function currentFact(fact: MemoryFact) {
   return fact.validUntil === undefined && !fact.pending
 }
 
-export function completedTurns(messages: Turn[], end = messages.length) {
+export function completedTurns(messages: Turn[], end = messages.length, start = 0) {
   let turns = 0
-  for (let i = 1; i < end; i++) {
+  // If a legacy recording stopped on a user input, its answer still completes a pair.
+  for (let i = Math.max(1, start); i < end; i++) {
     if (messages[i].role === 'assistant' && messages[i - 1].role === 'user') turns++
   }
   return turns

@@ -688,16 +688,28 @@ body:has(dialog[open]) {
   font-size: 13px;
   line-height: 1.5;
 }
-#walkthrough:not([hidden]) {
-  background: var(--tint);
-  color: var(--accent);
-  padding: 8px 14px;
+.picture-guides:not([hidden]) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
   margin: 0 0 18px;
+}
+.picture-guides button {
+  background: var(--soft);
+  padding: 8px 14px;
   font-size: 14px;
   font-weight: 650;
 }
-#walkthrough[hidden] {
-  display: none;
+#walkthrough,
+.picture-guides button:hover {
+  background: var(--tint);
+  color: var(--accent);
+}
+@media (max-width: 540px) {
+  .picture-guides button {
+    width: 100%;
+    justify-content: space-between;
+  }
 }
 #zoom[open] {
   display: grid;
@@ -992,7 +1004,7 @@ body:has(dialog[open]) {
   }
 }
 @media print {
-  #walkthrough {
+  .picture-guides {
     display: none !important;
   }
   header,
