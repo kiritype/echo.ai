@@ -55,6 +55,7 @@ type Task = { job: Job; controller: AbortController; connections: string[] }
 export class JobManager {
   private store: Store
   private local = new LocalQueue()
+  private sceneModels = new Set<ModelConfig>()
   private active = new Map<string, Task>()
   private unrecorded = new Map<string, Job>()
   private clients = new Set<Response>()
@@ -140,7 +141,31 @@ export class JobManager {
     return { status: !row ? 'unknown' : row.saved ? 'saved' : 'failed' }
   }
   usesConnection(id: string) {
-    return [...this.active.values()].some((t) => t.connections.includes(id))
+    return (
+      [...this.active.values()].some((t) => t.connections.includes(id)) ||
+      [...this.sceneModels].some((model) => model.connectionId === id)
+    )
+  }
+  // A scene can run after the reply was committed. Share the local slot but
+  // never install a second foreground chat job or change the saved answer.
+  async runScene<T>(model: ModelConfig, signal: AbortSignal, run: () => Promise<T>) {
+    const local = runsLocally(model)
+    if (local) await this.local.take(signal)
+    this.sceneModels.add(model)
+    try {
+      signal.throwIfAborted()
+      if (!local)
+        this.usage?.({ at: Date.now(), provider: model.provider, model: model.model, role: 'scene' })
+      return await run()
+    } finally {
+      this.sceneModels.delete(model)
+      if (local) this.local.release()
+      if (model.provider === 'openrouter') {
+        this.invalidateCredits?.()
+        this.router = { ...this.router, completed: this.router.completed + 1 }
+        this.emit({ router: this.router })
+      }
+    }
   }
   stop(roomId: string, id: string) {
     const task = this.active.get(roomId)

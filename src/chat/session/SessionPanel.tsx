@@ -63,7 +63,6 @@ const icons = {
 }
 const shortLabels: Partial<Record<RoomTab, string>> = {
   reading: '읽기',
-  cast: '인물',
   memory: '기억',
 }
 const tabs = Object.keys(roomTabs) as RoomTab[]

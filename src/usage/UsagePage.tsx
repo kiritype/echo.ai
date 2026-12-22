@@ -19,6 +19,7 @@ import {
 import { count, Switch, tokens, UsageSummary, UsageTrend } from './UsageSummary.tsx'
 
 const tiers = { standard: '일반', flex: 'Flex', priority: '우선', other: '기타' }
+const usageProviders = { ...providers, comfyui: 'ComfyUI' }
 const initial = { bot: '', model: '', kind: '', day: '', from: '', to: '' }
 type Props = { initialBot?: string; library: Catalog; revision: string }
 
@@ -92,8 +93,8 @@ export function UsageDashboard({
   const bots = new Map(library.bots.map((bot) => [bot.id, bot.title]))
   const rooms = new Map(library.rooms.map((room) => [room.id, room.title]))
   const connections = new Map(library.settings.connections?.map((c) => [c.id, c.name]))
-  function rowLabel({ id, group }: UsageRow) {
-    const provider = providers[group.provider]
+  function rowLabel({ id, group, totals }: UsageRow) {
+    const provider = usageProviders[group.provider]
     const work = bots.get(group.botId) ?? '작품 이름 미확인'
     const { requestedTier, serviceTier, connectionId } = group
     switch (by) {
@@ -110,12 +111,19 @@ export function UsageDashboard({
           </button>
         )
       case 'room':
+        if (totals.requests === totals.sceneRequests)
+          return (
+            <>
+              {rooms.get(id) ?? '세션 이름 미확인'}
+              <small>{work}</small>
+            </>
+          )
         return (
           <>
-            <button title="세션 전체 영수증 보기" onClick={() => setRoom(id)}>
+            <button title="대화와 기억·관계 영수증 보기" onClick={() => setRoom(id)}>
               {rooms.get(id) ?? '세션 이름 미확인'} →
             </button>
-            <small>{work} · 전체 영수증</small>
+            <small>{work} · 대화·기억 영수증</small>
           </>
         )
       case 'model':
@@ -136,6 +144,7 @@ export function UsageDashboard({
       case 'kind':
         return purposes[group.kind]
       case 'route':
+        if (group.provider === 'comfyui') return '로컬 ComfyUI'
         return (
           <>
             {connectionId ? (connections.get(connectionId) ?? '이전 연결') : '연결 미확인'} · {provider}
@@ -152,7 +161,7 @@ export function UsageDashboard({
   return (
     <>
       <div className="usage-line">
-        <small>보관 중인 방의 영수증 · PC 현지 날짜 기준</small>
+        <small>보관 중인 방의 사용 기록 · PC 현지 날짜 기준</small>
         <button className="usage-link" onClick={reset}>
           필터 초기화
         </button>
@@ -191,7 +200,7 @@ export function UsageDashboard({
           {filter.model && !models.has(filter.model) && <option value={filter.model}>이전 모델</option>}
           {Array.from(models, ([id, g]) => (
             <option key={id} value={id}>
-              {g.model} · {providers[g.provider]}
+              {g.model} · {usageProviders[g.provider]}
             </option>
           ))}
         </select>
@@ -225,8 +234,8 @@ export function UsageDashboard({
       ) : !days.length ? (
         <p className="usage-empty" role="status">
           {report.groups.length
-            ? '선택한 조건에 해당하는 영수증이 없습니다.'
-            : '아직 영수증이 없습니다. 대화나 기억·관계 요청이 기록되면 여기에서 확인할 수 있어요.'}
+            ? '선택한 조건에 해당하는 사용 기록이 없습니다.'
+            : '아직 영수증이 없습니다. 대화, 기억·관계 요청과 장면 일러스트 사용량을 여기에서 확인할 수 있어요.'}
         </p>
       ) : (
         <>
@@ -242,10 +251,10 @@ export function UsageDashboard({
               </small>
             )}
           </div>
-          {total.requests > 0 ? (
+          {total.requests > 0 || total.images > 0 ? (
             <UsageSummary total={total} />
           ) : (
-            <p>선택한 날짜에 남아 있는 영수증이 없습니다.</p>
+            <p>선택한 날짜에 남아 있는 사용 기록이 없습니다.</p>
           )}
           <UsageTrend days={days} selected={filter.day} select={(day) => change({ day })} />
           <section>
@@ -257,7 +266,7 @@ export function UsageDashboard({
               <thead>
                 <tr>
                   <th>{breakdowns[by]}</th>
-                  <th>요청 수</th>
+                  <th>{total.images ? '요청 · 그림' : '요청 수'}</th>
                   <th>입력 토큰</th>
                   <th>총 출력 토큰</th>
                   <th>토큰 비용</th>
@@ -272,23 +281,24 @@ export function UsageDashboard({
                     <tr key={by + row.id}>
                       <th scope="row">{rowLabel(row)}</th>
                       <td>
-                        요청 {count(t.requests)}건
+                        {t.requests > 0 && <>요청 {count(t.requests)}건</>}
+                        {t.images > 0 && <small>그림 {count(t.images)}장</small>}
                         {t.failed > 0 && <small>실패 기록 {count(t.failed)}건</small>}
                       </td>
                       <td>
                         <span>입력 </span>
-                        {tokens(t.input, t.inputs)}
+                        {t.requests ? tokens(t.input, t.inputs) : '—'}
                         {t.inputs > 0 && t.inputs < t.requests && <small>{count(t.inputs)}건만 보고</small>}
                       </td>
                       <td>
                         <span>총 출력 </span>
-                        {tokens(t.output, t.outputs)}
+                        {t.requests ? tokens(t.output, t.outputs) : '—'}
                         {t.outputs > 0 && t.outputs < t.requests && (
                           <small>{count(t.outputs)}건만 보고</small>
                         )}
                       </td>
                       <td>
-                        <b>{money(amount)}</b>
+                        <b>{t.requests ? money(amount) : '—'}</b>
                         {amount !== undefined && (
                           <small>
                             {t.estimated > 0 ? '추정 포함' : '제공사 보고'} · 평균 {money(amount / priced)}

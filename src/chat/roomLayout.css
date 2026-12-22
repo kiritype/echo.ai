@@ -235,6 +235,18 @@
     margin-inline: 4px 0;
     font-size: 14px;
   }
+  .chat .chat-head button.cast-shortcut {
+    display: inline-flex;
+    padding: 0;
+    margin: 0;
+    width: 36px;
+    min-height: 40px;
+    background: transparent;
+    border: none;
+  }
+  .chat-head .cast-shortcut span {
+    display: none;
+  }
   .room-name-editor button {
     padding-inline: 12px;
     min-height: 42px;
@@ -296,6 +308,38 @@
   .chat .head-turn,
   .chat .scene-open {
     display: none;
+  }
+}
+@media (max-width: 390px) {
+  .chat .chat-head:has(.router-balance):not(:has(.scene-switch)) {
+    flex-wrap: wrap;
+    height: auto;
+    padding-bottom: 4px;
+    & .room-title {
+      flex: 1 1 0;
+      text-align: left;
+    }
+    & .spacer {
+      order: 1;
+      flex-basis: 100%;
+    }
+    & :is(.cast-shortcut, .router-balance) {
+      order: 2;
+    }
+    & .router-balance {
+      margin-left: auto;
+    }
+    & .cast-shortcut {
+      width: auto;
+      padding-inline: 8px;
+    }
+    & .cast-shortcut span {
+      display: inline;
+    }
+  }
+  .chat .chat-head:has(.scene-switch) :is(.icon, .chat-home, .cast-shortcut) {
+    min-width: 33px;
+    width: 33px;
   }
 }
 @media (max-width: 355px) {

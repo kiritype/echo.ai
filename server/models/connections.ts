@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util'
 import {
   activeModel,
   connectedSettings,
@@ -31,6 +32,9 @@ export function mobileModelAllowed(config: ModelConfig, saved: Settings, role: R
 }
 
 export function mobileSettingsAllowed(next: Settings, saved: Settings) {
+  if (next.illustration && !isDeepStrictEqual(next.illustration, saved.illustration)) return false
+  if (next.labs?.illustrations !== undefined && next.labs.illustrations !== !!saved.labs?.illustrations)
+    return false
   const masked = forStorage(saved, true)
   if (!next.connections) {
     return (

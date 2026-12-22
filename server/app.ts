@@ -3,6 +3,9 @@ import { z } from 'zod'
 import { mkdirSync } from 'node:fs'
 import { registerMedia, sendUpload } from './media/media.ts'
 import { registerReplyImages } from './media/replyImages.ts'
+import { registerIllustrations } from './media/illustrations.ts'
+import { registerAppearances } from './media/appearances.ts'
+import { sceneStream } from '../labs/illustrations/scene.ts'
 import type { UsageEntry } from '../shared/securityTypes.ts'
 import { activeModel, runsLocally } from '../shared/models/modelRoutes.ts'
 import { roomTier } from '../shared/models/serviceTier.ts'
@@ -20,6 +23,7 @@ import { galleryFile, readGallery, saveGallery } from './media/gallery.ts'
 import { displayAssets, galleryKey, localImagePath, referencedPaths } from '../shared/works/gallery.ts'
 import { allowsExpressions } from '../shared/characters/actors.ts'
 import { guestChangeSchema, readActors, saveActors, withGuests } from './works/actors.ts'
+import { promotePerson } from './works/promotePerson.ts'
 import { forRoom, toggleCast } from '../shared/characters/cast.ts'
 import { modelInfo, requestBudget, roomInput } from '../shared/models/modelCatalog.ts'
 import { roomReasoning } from '../shared/models/reasoning.ts'
@@ -163,6 +167,8 @@ export function createApp(
   app.use('/api', express.json({ limit: '6mb' }))
   registerMedia(app, dataDir, options.mediaKey)
   registerReplyImages(app, db.db, undefined, jobs)
+  const illustrations = registerIllustrations(app, db, jobs, dataDir, options.mediaKey, options.isPaired)
+  registerAppearances(app, db, options.isPaired)
   app.get(/^\/images\//i, (req, res) => {
     const path = localImagePath(req.path)
     return sendUpload(res, dataDir, path && galleryFile(db.db, path), options.mediaKey)
@@ -251,6 +257,7 @@ export function createApp(
       credits.reset()
       jobs.routerChanged()
     }
+    if (!db.settings.labs?.illustrations) illustrations.cancelWaiting()
     connections?.forEach((item) => approval.consume(item.apiKey))
     res.json(libraryResponse(req))
   })
@@ -350,6 +357,9 @@ export function createApp(
     const room = db.roomSettings(req.params.id)
     checkWritable(room, req.body.baseUpdated)
     const prefs = prefsSchema.parse(req.body.prefs)
+    if (prefs.illustrations === undefined) prefs.illustrations = room.prefs.illustrations
+    if (prefs.illustrations && !room.prefs.illustrations && !db.settings.labs?.illustrations)
+      throw Error('먼저 실험실에서 장면 일러스트를 켜세요.')
     // A pre-upgrade tab omits the field. New clients send {} to clear both.
     if (prefs.flex === undefined) prefs.flex = room.prefs.flex
     const settings = db.settings
@@ -407,6 +417,7 @@ export function createApp(
       guestImages: room.prefs.guestImages,
     }
     const updated = db.savePrefs(room, title, nextPrefs)
+    if (room.prefs.illustrations && !nextPrefs.illustrations) illustrations.cancelWaiting(room.id)
     if (req.query.view !== 'changes') return res.json(db.room(room.id))
     const chunks =
       nextPrefs.summaryLength === room.prefs.summaryLength
@@ -419,6 +430,12 @@ export function createApp(
     const room = writable(req.params.id, change.baseUpdated)
     db.savePrefs(room, room.title, withGuests(db.bot(room.botId), room.prefs, change))
     res.json(db.room(room.id))
+  })
+  app.post('/api/rooms/:id/people/promote', (req, res) => {
+    if (options.isPaired?.(req)) throw Error('인물 등록은 Echo를 실행한 PC에서만 할 수 있습니다.')
+    const id = req.params.id
+    if (jobs.has(id)) throw Error('이 채팅방에서 응답을 생성 중입니다.')
+    res.json(db.transaction(() => promotePerson(db, id, req.body)))
   })
   app.post('/api/rooms/:id/cast', (req, res) => {
     const { ids, enabled, baseUpdated } = castChangeSchema.parse(req.body)
@@ -564,12 +581,22 @@ export function createApp(
     const selection = turnSelection(room, pos, request.onceIds)
     const version = generation
     const messages = room.messages.slice(0, pos).concat(turns)
-    const context = await compose(engine, bot, source, s, messages, selection, retryGuidance)
+    const sceneMode = illustrations.plan(room, s)
+    const context = await compose(
+      engine,
+      bot,
+      source,
+      s,
+      messages,
+      selection,
+      retryGuidance,
+      retry ? 'manual' : sceneMode,
+    )
     // Locking, changing the model or editing the story while a cold worker starts invalidates this request.
     if (version !== generation || db.settings !== s || !isDeepStrictEqual(roomBot(source), bot))
       throw new Error('설정이나 작품이 변경되었습니다. 채팅방을 다시 열어 주세요.')
     if (!db.roomUnchanged(room)) throw new Error('대화가 변경되었습니다. 다시 확인해 주세요.')
-    return { pos, turns, bot, context }
+    return { pos, turns, bot, context, sceneMode }
   }
   app.post('/api/rooms/:id/context', async (req, res) => {
     const request = contextRequest.parse(req.body)
@@ -589,7 +616,7 @@ export function createApp(
     if (count !== room.count) throw new Error('대화가 변경되었습니다. 채팅방을 다시 열어 주세요.')
     if (!retry && !request.content) throw new Error('보낼 내용을 입력해 주세요.')
     assertModelConsent(s, 'chat')
-    const { pos, turns, bot, context } = await prepareChat(room, s, request)
+    const { pos, turns, bot, context, sceneMode } = await prepareChat(room, s, request)
     if (res.destroyed) return
     if (jobs.has(room.id)) throw new Error('이 채팅방에서 응답을 생성 중입니다.')
     const { pinShortfall } = context
@@ -628,9 +655,12 @@ export function createApp(
       turns[0]?.content ?? '',
       jobId,
       async (work) => {
+        const stream = sceneStream(sceneMode, work.delta)
+        let scene: string | undefined
+        let draw = false
         await generateForRoom(
           db,
-          work,
+          { ...work, delta: stream.delta },
           {
             roomId: room.id,
             model,
@@ -641,8 +671,11 @@ export function createApp(
             batchId,
             position: pos + turns.length,
           },
-          (answer) => {
-            turns.push({ role: 'assistant', content: setStatusTurn(bot, answer, context.turnNumber) })
+          (text) => {
+            const parsed = stream.finish(text)
+            scene = parsed.scene
+            draw = !!parsed.draw
+            turns.push({ role: 'assistant', content: setStatusTurn(bot, parsed.answer, context.turnNumber) })
             const activated = new Set(context.activatedCharacters)
             const available = displayAssets(
               { ...bot, characters: bot.characters.filter((c) => activated.has(c.id)) },
@@ -651,10 +684,21 @@ export function createApp(
                 prompt: [bot.prompt || bot.title, roomInstructions(room)].filter(Boolean).join('\n\n'),
               }),
             )
+            // A retry can return the exact same text with the same answer ID.
+            if (retry && room.messageIds?.length) {
+              db.db.prepare('DELETE FROM scene_illustrations WHERE turn_id=?').run(room.messageIds.at(-1)!)
+              db.db.prepare('DELETE FROM scene_prompts WHERE turn_id=?').run(room.messageIds.at(-1)!)
+            }
             db.replaceAfter(room.id, pos, turns, { available })
           },
         )
         const saved = db.room(room.id)
+        try {
+          if (!retry) illustrations.auto(saved, s, sceneMode, scene, draw)
+        } catch {
+          // The reply is committed. A full image queue must not fail the chat or its memory update.
+          console.warn('장면 그림을 대기열에 추가하지 못했습니다.')
+        }
         const pending = completedTurns(saved.messages, saved.messages.length, saved.processed)
         const interval = memoryInterval(saved.prefs, s)
         if (interval > 0 && pending >= interval) await summarize(db, saved, s, bot, work, batchId)
@@ -680,11 +724,12 @@ export function createApp(
   })
   function resetApprovals() {
     generation++
+    illustrations.stop()
     credits.reset()
     if (routerTargets(db.settings).length) jobs.routerChanged()
     db.clearSources()
     engine.clear()
     approval.clear()
   }
-  return { app, db, jobs, resetApprovals, importing }
+  return { app, db, jobs, resetApprovals, importing, illustrations }
 }

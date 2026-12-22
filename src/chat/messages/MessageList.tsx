@@ -10,6 +10,7 @@ import { speakerDisplay } from '../../../shared/chat/speakers.ts'
 import { setOnceRecall, type useRetryDraft } from '../../app/jobs.tsx'
 import { AnswerReceiptButton } from '../context/TokenReceipts.tsx'
 import { SearchChatSources } from './SearchChatSources.tsx'
+import { SceneImage, type useIllustrations } from './SceneImage.tsx'
 import type { MenuAnchor } from './TurnMenu.tsx'
 import type { PairSelection } from './DeletePair.tsx'
 import type { useTranscriptScroll } from './useTranscriptScroll.ts'
@@ -43,6 +44,7 @@ export function useMessageActions() {
 }
 
 type Props = {
+  illustrations?: ReturnType<typeof useIllustrations>
   room: Room
   bot: Bot
   progress: ChatProgress
@@ -56,6 +58,7 @@ type Props = {
 }
 
 export function MessageList({
+  illustrations,
   room,
   bot,
   progress,
@@ -146,6 +149,13 @@ export function MessageList({
           speakers={m.role === 'assistant' ? speakers : undefined}
         />
         {attribution && <SearchChatSources data={attribution} />}
+        {illustrations &&
+          m.role === 'assistant' &&
+          !replacing &&
+          editing?.pos !== i &&
+          room.messageIds?.[i] && (
+            <SceneImage scenes={illustrations} turnId={room.messageIds[i]} content={m.content} />
+          )}
         {!generating && (
           <div className="turn-actions row" inert={busy || !!editing}>
             {i === messages.length - 1 && lastPair(room) && (

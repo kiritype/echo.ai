@@ -96,7 +96,13 @@ export function cacheModels(s: Settings, catalogs: Record<string, { options: Mod
     }
     for (const old of s.modelCatalog ?? []) if (old.connectionId === c.id) put(old)
   }
-  const selected = (e: CatalogEntry) => Number(same(s.chat, e) || same(s.memory, e))
+  const scene = s.illustration?.promptModel
+  const selected = (e: CatalogEntry) =>
+    Number(
+      same(s.chat, e) ||
+        same(s.memory, e) ||
+        (scene?.source === 'custom' && scene.connectionId === e.connectionId && scene.model === e.model),
+    )
   return entries.sort((a, b) => selected(b) - selected(a)).slice(0, 3000)
 }
 

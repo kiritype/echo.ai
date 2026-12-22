@@ -190,6 +190,9 @@ a.usage-link {
 .usage-trend[data-metric='requests'] span {
   background: light-dark(#278071, #68c8b0);
 }
+.usage-trend[data-metric='images'] span {
+  background: light-dark(#8558ab, #c59ee8);
+}
 .usage-table {
   width: 100%;
   border-collapse: collapse;

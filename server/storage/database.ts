@@ -7,6 +7,8 @@ import { bindRelations } from '../../shared/characters/characterNames.ts'
 import { widgetIdentity } from '../../shared/widgets/widgetKey.ts'
 import { importedBot, readRelations, snapshotMapper, writeMemory } from './records.ts'
 import { uuidSchema } from './schema.ts'
+import { sceneUsageSchema } from '../chat/sceneUsage.ts'
+import { initAppearances } from '../media/appearances.ts'
 
 const version = 3
 const hex = '[0-9a-f]'
@@ -249,6 +251,20 @@ export function initializeDatabase(db: DatabaseSync) {
     db.exec('PRAGMA user_version=' + version)
   }
   db.exec(factStateSchema)
+  db.exec(sceneUsageSchema)
+  initAppearances(db)
+  db.exec(`CREATE TABLE IF NOT EXISTS scene_auto_turns(
+    turn_id TEXT PRIMARY KEY NOT NULL REFERENCES turns(id) ON DELETE CASCADE
+  );
+  CREATE TABLE IF NOT EXISTS scene_prompts(
+    turn_id TEXT PRIMARY KEY NOT NULL REFERENCES turns(id) ON DELETE CASCADE,
+    fingerprint TEXT NOT NULL, prompt TEXT NOT NULL
+  );
+  CREATE TRIGGER IF NOT EXISTS invalidate_scene_prompt AFTER UPDATE OF content,role ON turns
+  WHEN NEW.content IS NOT OLD.content OR NEW.role IS NOT OLD.role
+  BEGIN
+    DELETE FROM scene_prompts WHERE turn_id=OLD.id;
+  END;`)
   db.exec('CREATE TABLE IF NOT EXISTS actor_library (id INTEGER PRIMARY KEY CHECK(id=1), body TEXT NOT NULL)')
   db.exec('CREATE TABLE IF NOT EXISTS image_gallery (id INTEGER PRIMARY KEY CHECK(id=1), body TEXT NOT NULL)')
   db.exec(`CREATE TABLE IF NOT EXISTS image_packs (
@@ -277,6 +293,16 @@ export function initializeDatabase(db: DatabaseSync) {
     turn_id TEXT PRIMARY KEY NOT NULL REFERENCES turns(id) ON DELETE CASCADE,
     body TEXT NOT NULL
   )`)
+  // Text edits and retries may reuse a turn UUID, even with identical text.
+  db.exec(`CREATE TABLE IF NOT EXISTS scene_illustrations (
+    turn_id TEXT PRIMARY KEY NOT NULL REFERENCES turns(id) ON DELETE CASCADE,
+    image TEXT, width INTEGER, height INTEGER, prompt TEXT,
+    request_id TEXT, error TEXT
+  );
+  CREATE INDEX IF NOT EXISTS by_scene_image ON scene_illustrations(image);
+  CREATE TRIGGER IF NOT EXISTS invalidate_scene AFTER UPDATE OF content, role ON turns
+    WHEN NEW.content IS NOT OLD.content OR NEW.role IS NOT OLD.role
+    BEGIN DELETE FROM scene_illustrations WHERE turn_id=OLD.id; END;`)
   db.exec(`CREATE TABLE IF NOT EXISTS turn_recall (
     answer_id TEXT PRIMARY KEY NOT NULL REFERENCES turns(id) ON DELETE CASCADE,
     mode TEXT NOT NULL CHECK(mode IN ('pin','exclude'))

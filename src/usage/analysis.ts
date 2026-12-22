@@ -1,6 +1,12 @@
 import { emptyUsage, type UsageGroup, type UsageReport, type UsageTotals } from '../../shared/chat/usage.ts'
 
-export const purposes = { chat: '새 대화', retry: '재생성', memory: '기억·관계' }
+export const purposes = {
+  chat: '새 대화',
+  retry: '재생성',
+  memory: '기억·관계',
+  scene: '장면 설명',
+  image: '그림 생성',
+}
 export const breakdowns = {
   bot: '작품별',
   room: '세션별',
@@ -8,7 +14,8 @@ export const breakdowns = {
   kind: '용도별',
   route: '연결·등급별',
 }
-export const metrics = { cost: '비용', tokens: '토큰', requests: '요청' }
+export const languageMetrics = { cost: '비용', tokens: '토큰', requests: '요청' }
+export const metrics = { ...languageMetrics, images: '그림' }
 export const periods = {
   all: '전체 기간',
   month: '이번 달',
@@ -39,6 +46,7 @@ export function cost(t: UsageTotals) {
 }
 
 export function metricValue(t: UsageTotals, metric: Metric) {
+  if (metric === 'images') return t.images
   if (metric === 'cost') return cost(t)
   if (metric === 'tokens') return t.inputs + t.outputs ? t.input + t.output : undefined
   return t.requests
@@ -102,7 +110,10 @@ export function analyzeUsage(report: UsageReport, filter: UsageFilter, by: Break
     models,
     days: Array.from(days).sort(([a], [b]) => a.localeCompare(b)),
     rows: Array.from(rows.values()).sort(
-      (a, b) => (cost(b.totals) ?? -1) - (cost(a.totals) ?? -1) || b.totals.requests - a.totals.requests,
+      (a, b) =>
+        (cost(b.totals) ?? -1) - (cost(a.totals) ?? -1) ||
+        b.totals.requests - a.totals.requests ||
+        b.totals.images - a.totals.images,
     ),
   }
 }

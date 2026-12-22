@@ -29,5 +29,5 @@ export type UsageEntry = {
   at: number
   provider: string
   model: string
-  role: 'chat' | 'memory' | 'models' | 'credits'
+  role: 'chat' | 'memory' | 'models' | 'credits' | 'scene'
 }

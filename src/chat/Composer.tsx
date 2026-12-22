@@ -263,7 +263,7 @@ export function Composer({
               }}
             >
               <Users size={16} />
-              등장인물
+              인물 관리
             </button>
             <button
               onClick={() => {

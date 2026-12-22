@@ -5,6 +5,8 @@ import type { TokenReceipt } from './tokenReceipt.ts'
 export function emptyUsage() {
   return {
     requests: 0,
+    sceneRequests: 0,
+    images: 0,
     failed: 0,
     input: 0,
     inputs: 0,
@@ -25,10 +27,9 @@ export function emptyUsage() {
 }
 
 export type UsageTotals = ReturnType<typeof emptyUsage>
-export type UsageGroup = Pick<
-  TokenReceipt,
-  'provider' | 'model' | 'kind' | 'connectionId' | 'requestedTier' | 'serviceTier'
-> & {
+export type UsageGroup = Pick<TokenReceipt, 'model' | 'connectionId' | 'requestedTier' | 'serviceTier'> & {
+  kind: TokenReceipt['kind'] | 'scene' | 'image'
+  provider: TokenReceipt['provider'] | 'comfyui'
   day: string
   botId: string
   roomId: string

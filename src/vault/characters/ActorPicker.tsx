@@ -1,6 +1,6 @@
 import { useEffect, useId, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { BookUser, Check, RefreshCw, Search, SlidersHorizontal, Trash2 } from 'lucide-react'
+import { BookUser, Check, RefreshCw, Search, Trash2 } from 'lucide-react'
 import {
   actorProfile,
   matchesActor,
@@ -27,13 +27,16 @@ type PickerProps = {
   userName: string
   room?: Room
   manage?: boolean
+  guestId?: string
   replace?: Character
   locked?: boolean
   save: (next: Bot, id: string) => Promise<void> | void
   close: () => void
 }
 
-export function RoomActors({
+export function RoomActorDialog({
+  close,
+  guestId,
   bot,
   room,
   locked,
@@ -42,11 +45,11 @@ export function RoomActors({
   bot: Bot
   room: Room
   locked: boolean
+  close: () => void
+  guestId?: string
   save: (patch: Pick<Prefs, 'guestCharacters' | 'guestImages'>) => Promise<void>
 }) {
-  const [mode, open] = useState<'add' | 'manage'>()
   const { prefs } = room
-  const count = prefs.guestCharacters?.length ?? 0
   async function apply(next: Bot) {
     const people = new Set(bot.characters.map((c) => c.id))
     const images = new Set(bot.images.map((image) => image.id))
@@ -56,28 +59,16 @@ export function RoomActors({
     })
   }
   return (
-    <div className="room-actors">
-      <button type="button" className="secondary" disabled={locked} onClick={() => open('add')}>
-        <BookUser size={15} />
-        보관함에서 추가
-      </button>
-      {count > 0 && (
-        <button type="button" className="secondary" disabled={locked} onClick={() => open('manage')}>
-          <SlidersHorizontal size={15} />방 전용 관리 {count}
-        </button>
-      )}
-      {mode && (
-        <ActorPicker
-          room={room}
-          bot={combinedBot(bot, prefs)}
-          locked={locked}
-          manage={mode === 'manage'}
-          userName={prefs.userName}
-          close={() => open(undefined)}
-          save={apply}
-        />
-      )}
-    </div>
+    <ActorPicker
+      room={room}
+      bot={combinedBot(bot, prefs)}
+      locked={locked}
+      manage={!!guestId}
+      guestId={guestId}
+      userName={prefs.userName}
+      close={close}
+      save={apply}
+    />
   )
 }
 
@@ -158,7 +149,11 @@ export function ActorPicker(props: PickerProps) {
     ? (room?.prefs.guestCharacters ?? [])
     : cards.filter((c) => !folder || (c.folderId ?? 'none') === folder)
   const visible = choices.filter((c) => matchesActor(c, labels.get(c.id), term))
-  const selected = replace ?? visible.find((c) => c.id === choice) ?? visible[0]
+  const selected =
+    replace ??
+    (props.guestId
+      ? visible.find((c) => c.id === props.guestId)
+      : (visible.find((c) => c.id === choice) ?? visible[0]))
   const person =
     replace ?? (manage ? room?.prefs.guestCharacters?.find((c) => c.id === selected?.id) : undefined)
   const source = cards.find((c) => c.id === (person ? person.actorSource?.id : selected?.id))
@@ -172,7 +167,7 @@ export function ActorPicker(props: PickerProps) {
   const missing = replace && !source
 
   return createPortal(
-    <Modal title={title} close={close} width={replace ? 550 : 796}>
+    <Modal title={title} close={close} width={replace || props.guestId ? 550 : 796}>
       {!library ? (
         error ? (
           <div className="row">
@@ -213,7 +208,7 @@ export function ActorPicker(props: PickerProps) {
               : '작품을 저장하면 모든 채팅방에 적용됩니다. 작품 ZIP에 프로필과 이미지가 포함됩니다.'}
           </small>
           <div className="actor-cols">
-            {!replace && (
+            {!replace && !props.guestId && (
               <div className="actor-browser">
                 <label className="actor-search">
                   <Search size={15} />
@@ -337,6 +332,10 @@ function ActorForm({
   const distinguishNamesakes = useLab('namesakes')
   const groups = useId()
   const [refresh, setRefresh] = useState(!manage)
+  // Promoted room characters have no library original to edit. Keep deleted
+  // library copies on their existing path, even when the source cannot load.
+  const localProfile = !!room && !!manage && !!person && !person.actorSource
+  const [description, setDescription] = useState(person?.description ?? '')
   const [error, fail] = useState('')
   const [options, setOptions] = useState<ActorOptions>({
     name: person?.name ?? source!.name,
@@ -352,7 +351,12 @@ function ActorForm({
   })
   const card = refresh && source ? source : localCard(person!, bot)
   const [speakerAliases, setAliases] = useState(() => (person ?? source!).speakerAliases)
-  const copy = { ...card, ...keys, speakerAliases: cleanAliases(speakerAliases) }
+  const copy = {
+    ...card,
+    ...keys,
+    description: localProfile ? description : card.description,
+    speakerAliases: cleanAliases(speakerAliases),
+  }
   const linked = !!person && bot.lore.some((entry) => entry.characterId === person.id)
   function changeAliases(value: string[]) {
     dirty()
@@ -391,7 +395,7 @@ function ActorForm({
     errors.push('그룹을 지정하지 않으려면 입력란을 비워 주세요.')
   if (copy.keywords.some((word) => word.length > 100)) errors.push('각 키워드를 100자 이내로 줄여 주세요.')
   if (invalidAliases(speakerAliases)) errors.push(speakerAliasesHint)
-  const preview = [local.role, refresh ? actorProfile(copy) : card.description]
+  const preview = [local.role, refresh ? actorProfile(copy) : copy.description]
     .filter(Boolean)
     .map((value) => renderNames(value, { title: bot.title, userName, self: local.name }))
     .join('\n\n')
@@ -420,6 +424,7 @@ function ActorForm({
               ? {
                   ...c,
                   ...local,
+                  description: copy.description,
                   group: local.group || undefined,
                   ...keys,
                   speakerAliases: copy.speakerAliases,
@@ -446,7 +451,9 @@ function ActorForm({
           <span>
             <b>{refresh ? sourceLabel : personLabel}</b>
             <small>
-              {refresh ? '보관함 원본' : '방 전용 사본'} v{card.version}
+              {localProfile
+                ? '방 전용 캐릭터'
+                : (refresh ? '보관함 원본' : '방 전용 사본') + ' v' + card.version}
               {' · '}
               {linked ? '로어북 연동' : card.always ? '항상 포함' : '최근 ' + card.scanTurns + '턴 검색'}
             </small>
@@ -460,7 +467,9 @@ function ActorForm({
             )}
             <small>
               {!source
-                ? '보관함 원본이 삭제됐습니다. 이 사본은 계속 수정할 수 있습니다.'
+                ? person?.actorSource
+                  ? '보관함 원본이 삭제됐습니다. 이 사본은 계속 수정할 수 있습니다.'
+                  : '이 방에서 등록한 인물입니다.'
                 : refresh
                   ? '사본 v' +
                     person.actorSource?.version +
@@ -508,6 +517,22 @@ function ActorForm({
             </datalist>
           </label>
         </div>
+        {localProfile && (
+          <label className="field">
+            이 방의 프로필
+            <textarea
+              rows={4}
+              value={description}
+              maxLength={70000}
+              placeholder="성격, 배경, 말투 등 기억할 특징을 적어 주세요."
+              onChange={(e) => {
+                dirty()
+                setDescription(e.target.value)
+                fail('')
+              }}
+            />
+          </label>
+        )}
         <label className="field">
           {labels}의 배역
           <textarea
@@ -595,10 +620,12 @@ function ActorForm({
           </summary>
           <p>{preview || '설명이 없습니다.'}</p>
         </details>
-        <small>
-          대화와 기억은 가져오지 않습니다. 작품과 충돌하는 내용은 배역에서 조정하고 채팅의 컨텍스트에서 최종
-          입력을 확인하세요.
-        </small>
+        {!localProfile && (
+          <small>
+            대화와 기억은 가져오지 않습니다. 작품과 충돌하는 내용은 배역에서 조정하고 채팅의 컨텍스트에서 최종
+            입력을 확인하세요.
+          </small>
+        )}
       </fieldset>
       {(error || errors.length > 0) && (
         <div className="error" role="alert">
