@@ -1,4 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite'
+import { sameValue } from '../../shared/sameValue.ts'
 import { z } from 'zod'
 import { actorProfile, retireExpression, type ActorLibrary } from '../../shared/characters/actors.ts'
 import { combinedBot } from '../../shared/characters/cast.ts'
@@ -65,9 +66,9 @@ export function saveActors(db: DatabaseSync, input: unknown): ActorLibrary {
     const before = existing.get(item.id)
     if (item.assets) item.assets = resolveAssets(actorProfile(item), item.assets).assets
     item.version = before?.version ?? 1
-    if (before && JSON.stringify({ ...item, folderId: before.folderId }) !== JSON.stringify(before))
-      item.version++
+    if (before && !sameValue({ ...item, folderId: before.folderId }, before)) item.version++
   }
+  if (sameValue(next, current)) return current
   next.revision++
   db.prepare('INSERT OR REPLACE INTO actor_library(id,body) VALUES(1,?)').run(JSON.stringify(next))
   return next

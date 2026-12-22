@@ -135,8 +135,8 @@ test('a stale editor cannot replace newer room records or enqueue a summary', as
 test('an empty library can opt into one example without calling any model', async (t) => {
   const { db, req, read, room, path, calls } = await fixture(t)
   assert.equal((await req('example', {})).status, 400)
-  await read(path + '/delete', {})
-  await read('bots/' + room.botId + '/delete', {})
+  await read(path + '/delete', { baseUpdated: room.updated })
+  await read('bots/' + room.botId + '/delete', { baseUpdated: db.workCard(room.botId).updated })
   const { id } = await read<{ id: string }>('example', {})
   assert.notEqual(id, seeds[0].id)
   assert.equal(db.library().bots.length, 1)
@@ -198,7 +198,7 @@ test('leaving a stream and reconnecting during both stages commits one answer an
   assert.match(new TextDecoder().decode((await viewer.read()).value), /중간/)
   await viewer.cancel()
   assert.equal((await req(path + '/send', { count: room.count, retry: false, content: '두 번' })).status, 400)
-  assert.equal((await req(path + '/delete', {})).status, 400)
+  assert.equal((await req(path + '/delete', { baseUpdated: room.updated })).status, 400)
   const cast = await req(path + '/cast', { ids: ['lead'], enabled: false, baseUpdated: room.updated })
   assert.equal(cast.status, 400)
   assert.match((await cast.json()).error, /생성 중/)
@@ -288,7 +288,8 @@ test('manual memory work survives disconnect; interrupted retry keeps the origin
   assert.equal(updated.last, '중간 원문')
   assert.deepEqual((await jobs())[0].requested, ['memory'])
   assert.equal((await req(path + '/summarize', { jobId: id, background: true })).status, 400)
-  await read(path + '/delete', {})
+  assert.equal((await req(path + '/delete', { baseUpdated: room.updated })).status, 409)
+  await read(path + '/delete', { baseUpdated: updated.updated })
   assert.equal((await jobs()).length, 0)
 })
 
@@ -305,4 +306,51 @@ test('queue advances on stop, closing the page cannot block an independent room'
   await stage('done', other.id)
   assert.deepEqual(await read(path), room)
   assert.equal((await read('rooms/' + other.id)).last, '중간 두번째')
+})
+
+test('a missed send is identified by room and job after a later send, summary and restart', async (t) => {
+  const { db, read, req, send, path, jobs, settings, room, calls, stage, reply } = await fixture(t)
+  const outcome = (id: string, roomId = room.id) => read('jobs?roomId=' + roomId + '&jobId=' + id)
+  await read('settings', { ...settings, interval: 0 })
+  const first = await send()
+  await until(() => calls.length === 1)
+  assert.deepEqual(await outcome(first.id), { status: 'running' })
+  await reply(0, ' 답변')
+  await stage('done')
+  const saved = await read(path)
+  // The second submission deliberately uses the same text.
+  const second = await send(saved)
+  await until(() => calls.length === 2)
+  await read(path + '/stop', { jobId: second.id })
+  await stage('stopped')
+  await read(path + '/summarize', { background: true, baseUpdated: saved.updated })
+  await reply(2, recorded)
+  await stage('done')
+  const latest = await read(path)
+  assert.deepEqual(
+    (await jobs()).map((j) => j.kind),
+    ['summary'],
+  )
+  assert.deepEqual(await outcome(first.id), { status: 'saved' })
+  assert.deepEqual(await outcome(second.id), { status: 'failed' })
+  assert.deepEqual(await outcome(first.id, randomUUID()), { status: 'unknown' })
+  assert.deepEqual(await outcome(randomUUID()), { status: 'unknown' })
+  assert.equal((await req('jobs?jobId=invalid')).status, 400)
+  const restarted = new JobManager(db)
+  assert.deepEqual(restarted.outcome(room.id, first.id), { status: 'saved' })
+  assert.deepEqual(restarted.outcome(room.id, second.id), { status: 'failed' })
+  const repeated = await req(path + '/send', {
+    count: latest.count,
+    baseUpdated: latest.updated,
+    retry: false,
+    jobId: first.id,
+    background: true,
+    content: '첫 입력',
+  })
+  assert.equal(repeated.status, 400)
+  assert.match((await repeated.json()).error, /이미 처리한 요청/)
+  assert.equal(calls.length, 3)
+  await read(path + '/delete', { baseUpdated: latest.updated })
+  assert.deepEqual(await outcome(first.id), { status: 'unknown' })
+  assert.equal(db.db.prepare('SELECT * FROM answer_outcomes').all().length, 0)
 })

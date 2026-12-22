@@ -51,14 +51,14 @@ export function GeneralSettings({
   const [error, setError] = useState('')
   useEffect(() => () => pending.current?.abort(), [room.id, room.updated])
   async function saveText(type: 'json' | 'txt') {
-    if (pending.current) return
+    if (!exportBook || pending.current) return
     const controller = new AbortController()
     pending.current = controller
     setLoading(true)
     setError('')
     try {
-      const data = await transcriptText({ ...room, title, prefs }, type, controller.signal)
-      if (!controller.signal.aborted) download(title, type, data)
+      const data = await transcriptText(room, type, controller.signal)
+      if (!controller.signal.aborted) download(room.title, type, data)
     } catch (e) {
       if (!controller.signal.aborted) setError(errorText(e))
     } finally {
@@ -121,12 +121,17 @@ export function GeneralSettings({
           {!room.messages.length
             ? '저장된 메시지가 없습니다.'
             : !exportBook
-              ? '설정 변경을 저장하거나 취소한 뒤 PDF와 EPUB을 만들 수 있습니다.'
+              ? '설정 변경을 저장하거나 취소한 뒤 PDF, EPUB, JSON, TXT로 내보낼 수 있습니다.'
               : 'PDF와 EPUB에는 시작 메시지부터 전체 대화와 이미지가 들어갑니다.'}
         </small>
         <div className="sp-options">
           {(['json', 'txt'] as const).map((type) => (
-            <button key={type} type="button" disabled={loading} onClick={() => saveText(type)}>
+            <button
+              key={type}
+              type="button"
+              disabled={loading || !exportBook || !room.messages.length}
+              onClick={() => saveText(type)}
+            >
               {type.toUpperCase()}
             </button>
           ))}

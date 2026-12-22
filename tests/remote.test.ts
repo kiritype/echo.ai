@@ -402,9 +402,10 @@ test('Serve requires the PC owner and a fresh code, isolates desktop credentials
   await phone('upload', {}, 415)
   await phone('works/import', {}, 415)
   for (const action of ['history', 'relations', 'settings']) await phone(path + '/' + action, {}, 403)
-  await phone(path + '/delete', {})
+  await phone(path + '/delete', { baseUpdated: room.updated })
   assert.equal((await pc('library')).rooms.length, 0)
-  await phone(work + '/delete', {})
+  const version = (await pc('library')).bots.find((b: { id: string }) => b.id === room.botId).updated
+  await phone(work + '/delete', { baseUpdated: version })
   assert.equal((await pc('library')).bots.length, 1)
   await phone('security/logout', {})
   await phone('jobs', undefined, 401)
@@ -583,6 +584,18 @@ test('a paired phone edits room settings and cast without changing the work, glo
   })
   assert.deepEqual(reset.prefs.textColors, {})
   assert.deepEqual((await pc(path)).prefs, reset.prefs)
+})
+
+test('usage statistics require pairing and grant only read access on the phone', async (t) => {
+  const { pc, phone, start, pair } = await setup(t)
+  const code = await start()
+  await phone('usage', undefined, 401)
+  await pair(code)
+  const report = await phone('usage')
+  assert.deepEqual(report.groups, [])
+  assert.deepEqual(report, await pc('usage'))
+  await phone('usage', {}, 403)
+  await phone('usage/raw', undefined, 403)
 })
 
 test('PC and phone share cost display preferences across restarts and reject invalid edits', async (t) => {

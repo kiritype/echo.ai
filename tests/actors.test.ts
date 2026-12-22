@@ -7,6 +7,7 @@ import { dirname, join, resolve } from 'node:path'
 import test from 'node:test'
 import {
   actorProfile,
+  matchesActor,
   checkActor,
   insertActor,
   removeActor,
@@ -16,6 +17,7 @@ import {
 import { forRoom } from '../shared/characters/cast.ts'
 import { createApp } from '../server/app.ts'
 import { readActors, saveActors } from '../server/works/actors.ts'
+import { actorChanged } from '../src/vault/characters/actorDraft.ts'
 import { buildContext } from '../server/memory/memory.ts'
 import { participants } from '../server/memory/prompt.ts'
 import { Store } from '../server/storage/store.ts'
@@ -54,6 +56,30 @@ function card(): ActorCard {
     ],
   }
 }
+test('restored actor fields do not dirty the editor or invalidate an open library', (t) => {
+  const { db } = new Store(':memory:')
+  t.after(() => db.close())
+  const item = { ...card(), speakerAliases: ['별명'] }
+  const saved = saveActors(db, { ...readActors(db), items: [item] })
+  assert.equal(actorChanged(item, { ...item, name: ' 슬기 ', keywords: ['작가님', '작가님'] }), false)
+  assert.equal(actorChanged(item, { ...item, speakerAliases: [] }), true)
+  assert.equal(actorChanged(item, structuredClone(item)), false)
+  assert.deepEqual(saveActors(db, structuredClone(saved)), saved)
+  const changed = saveActors(db, { ...saved, items: [{ ...item, personality: '침착함' }] })
+  assert.equal(changed.revision, saved.revision + 1)
+  assert.equal(changed.items[0].version, 2)
+  assert.throws(() => saveActors(db, saved), /보관함이 변경/)
+})
+
+test('actor search matches the display label, speaker aliases, keywords and profile without changing activation', () => {
+  const item = { ...card(), speakerAliases: ['별명'] }
+  const before = structuredClone(item)
+  for (const word of ['표시명', '슬기', '별명', '작가님', '신중함', '짧은', '목소리', '여기', '책'])
+    assert.equal(matchesActor(item, '표시명', word), true, word)
+  assert.equal(matchesActor(item, undefined, '없는단어'), false)
+  assert.deepEqual(item, before)
+})
+
 test('library namesakes keep separate UUIDs, edits, versions, and deletions', (t) => {
   const { db } = new Store(':memory:')
   t.after(() => db.close())

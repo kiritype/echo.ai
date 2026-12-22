@@ -11,6 +11,8 @@ import { CharacterLabel } from '../../shared/ui/CharacterLabel.tsx'
 import { Picker } from '../../shared/ui/FilePicker.tsx'
 import { downloadJSON } from '../../shared/api/files.ts'
 import { parseCharacters, exportCharacters } from './characterFiles.ts'
+import { checkImportSize, checkWorkSize } from '../../../shared/works/size.ts'
+import { prepareDraft } from '../editorDraft.ts'
 
 export type CharacterIndexControls = {
   bot: Bot
@@ -100,15 +102,14 @@ export function CharacterIndex({
 
   function importFile(file: File) {
     return run('등장인물 읽는 중…', async () => {
-      if (file.size > 6 * 1024 * 1024)
-        throw new Error('6MB 이하의 JSON, TXT 또는 Markdown 파일을 선택하세요.')
+      checkImportSize('캐릭터', file.size)
       const text = await file.text()
       const data = /\.(txt|md)$/i.test(file.name)
         ? JSON.stringify([{ name: file.name.replace(/\.[^.]+$/, ''), description: text, ...newActivation() }])
         : text
       const list = parseCharacters(data, characters)
-      if (new Blob([JSON.stringify({ ...bot, characters: [...characters, ...list] })]).size > 6 * 1024 * 1024)
-        throw new Error('작품 정보가 6MB를 넘습니다. 파일을 줄여 주세요.')
+      const next = prepareDraft(bot, { ...bot, characters: [...characters, ...list] })
+      checkWorkSize({ ...next, baseUpdated: 'updated' in bot ? bot.updated : null })
       append(list)
       notify('캐릭터 ' + list.length + '명을 추가했습니다. 저장하면 적용됩니다.')
     })

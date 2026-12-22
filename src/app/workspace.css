@@ -3,6 +3,23 @@
   --rail: clamp(244px, 23vw, 305px);
   --page: 1460px;
 }
+.room-load-error {
+  margin: 0 auto;
+  max-width: 420px;
+  overflow-wrap: anywhere;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  padding: 24px 16px;
+}
+.room-load-error strong {
+  color: var(--text);
+  font-size: 16px;
+}
+.room-load-error .row {
+  justify-content: center;
+  flex-wrap: wrap;
+}
 .workspace .top {
   padding-inline: clamp(14px, 2vw, 32px);
   gap: 14px;

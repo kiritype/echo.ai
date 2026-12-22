@@ -41,7 +41,10 @@ function builtin(m: Route): ModelInfo {
       : m.model.replace(/^(?:publishers\/google\/models\/|google\/|models\/)/, '')
   if (key === 'google' && id === 'gemini-3.8-flash') return { rates: flashRates(), checkedAt: '2026-12-19' }
   return entries && Object.hasOwn(entries, id)
-    ? { ...entries[id], checkedAt: key === 'openrouter' ? router.asOf : reference.asOf }
+    ? {
+        ...entries[id],
+        checkedAt: entries[id].checkedAt ?? (key === 'openrouter' ? router.asOf : reference.asOf),
+      }
     : {}
 }
 export function liveInfo(c: Pick<ModelConnection, 'provider'>, o: ModelOption): ModelInfo {

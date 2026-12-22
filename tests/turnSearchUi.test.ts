@@ -66,13 +66,41 @@ test('room search and memory panel', async (t) => {
     optimizeDeps: { noDiscovery: true },
   })
   t.after(() => vite.close())
-  const { indexTurns, searchTurns, TurnSearch, TurnExcerpt } = await vite.ssrLoadModule(
-    '/src/chat/messages/TurnSearch.tsx',
-  )
+  const { indexMessages, indexTurns, searchTurns, TurnSearch, TurnExcerpt, MessageExcerpt } =
+    await vite.ssrLoadModule('/src/chat/messages/TurnSearch.tsx')
   const { MemoryPanel } = await vite.ssrLoadModule('/src/chat/memory/MemoryPanel.tsx')
   const index = indexTurns(messages)
   const search = (query: string, filter = 'all') =>
     searchTurns(index, room.turnRecall, room.messageIds, ['a2'], query, filter)
+
+  await t.test('bubble names and raw placeholders share a hit and use the matching excerpt', () => {
+    const source = [
+      { role: 'assistant', content: '첫 장면 {{user}}' },
+      { role: 'user', content: '{{user}}과 {{CHAR}}의 하린' },
+      { role: 'assistant', content: '{{char}}에서' },
+      { role: 'user', content: '`{{user}}`' },
+      { role: 'assistant', content: '<Card name="{{char}}" />' },
+    ]
+    const indexed = indexMessages(source, '하린', '푸른별관', [[5, 13]])
+    assert.equal(indexed[0].displayed, source[0].content)
+    assert.equal(indexed[1].displayed, '하린과 푸른별관의 하린')
+    assert.equal(indexed[2].displayed, '푸른별관에서')
+    assert.equal(indexed[3].displayed, source[3].content)
+    assert.equal(indexed[4].displayed, source[4].content)
+    const pairs = indexTurns(indexed)
+    const find = (q: string) => searchTurns(pairs, {}, room.messageIds, [], q, 'all')
+    assert.equal(find('하린').counts.all, 1)
+    assert.equal(find('푸른별관').counts.all, 1)
+    assert.equal(find('{{char}}').counts.all, 2)
+    assert.equal(find('{{user}}').counts.all, 2)
+    assert.equal(find('푸른별관 {{user}}').counts.all, 1)
+    const excerpt = (query: string) =>
+      renderToStaticMarkup(createElement(MessageExcerpt, { message: indexed[1], terms: find(query).terms }))
+    assert.match(excerpt('푸른별관'), /<mark>푸른별관<\/mark>/)
+    assert.match(excerpt('{{char}}'), /<mark>{{CHAR}}<\/mark>/)
+    assert.match(excerpt('푸른별관 {{user}}'), /<mark>푸른별관<\/mark>.*<mark>{{user}}<\/mark>/)
+    assert.equal(source[1].content, '{{user}}과 {{CHAR}}의 하린')
+  })
 
   await t.test('query across both sides, match Korean substrings and return the exact input index', () => {
     assert.deepEqual(search('  열쇠  abc   부두 ').results, [

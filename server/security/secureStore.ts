@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { existsSync, lstatSync, mkdirSync, readdirSync, renameSync, rmSync, unlinkSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { Store } from '../storage/store.ts'
+import { jobJournalSchema } from '../chat/jobJournal.ts'
 import { upgradeBackupName } from '../storage/database.ts'
 import type { Settings } from '../../shared/types.ts'
 import { isUploadUrl } from '../../shared/works/gallery.ts'
@@ -139,9 +140,7 @@ export function loadStorage(root: string, profile: Profile, key?: Buffer): Stora
     }
     const store = new Store(db)
     db.exec(keyTable)
-    db.exec(
-      'CREATE TABLE IF NOT EXISTS room_jobs (room_id TEXT PRIMARY KEY REFERENCES rooms(id) ON DELETE CASCADE, body TEXT NOT NULL)',
-    )
+    db.exec(jobJournalSchema)
     hydrate(store, profile.rememberKeys ? key : undefined)
     // An encrypted file needs to include any schema changes before the first write.
     if (profile.encryptData) saveMemory(join(folder, protectedDB), db, key!)
