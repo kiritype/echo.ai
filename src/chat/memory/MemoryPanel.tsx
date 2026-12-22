@@ -310,7 +310,7 @@ export function MemoryPanel({
                 {schedule}
                 <br />
                 {pending
-                  ? '대화에서 확인된 관계 변화만 기록합니다.'
+                  ? '미등록 인물도 대화에 이름과 관계 변화가 나오면 기록합니다.'
                   : '새 문답이 한 쌍 이상 쌓이면 갱신할 수 있습니다.'}
                 {pending > 0 && costHint}
               </p>

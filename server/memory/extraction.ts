@@ -12,6 +12,7 @@ import {
   type Observation,
 } from './facts.ts'
 import { narrative, tokens } from '../chat/transcript.ts'
+import { evidence, isUnnamed, mentions } from './mentions.ts'
 import { maskNames, type NameRange } from '../../shared/chat/names.ts'
 import { characterLabels, relationPair } from '../../shared/characters/characterNames.ts'
 import { namesakeRecording } from '../../labs/namesakes/recording.ts'
@@ -33,6 +34,7 @@ type SummaryOptions = {
   relationPrompt?: string
   onPreviousFact?: (id: string) => void
   owners?: FactWindow['owners']
+  relationEvidence?: Map<number, string>
   distinguishNamesakes?: boolean
 }
 const outputShape = z.strictObject({
@@ -81,6 +83,7 @@ export function extractionPrompt(
     relationPrompt = defaultPrompts.relationPrompt,
     onPreviousFact,
     owners = new Map(),
+    relationEvidence,
     distinguishNamesakes = false,
   }: SummaryOptions = { summaryLength: defaultSummaryLength, summaryGuide: '' },
 ): { system: string; messages: Turn[]; consumed: number } {
@@ -95,7 +98,7 @@ export function extractionPrompt(
     namesakes?.instruction,
     summaryGuide.trim() && '[추가 요약 기준]\n' + render(summaryGuide.trim()),
     '한국어 JSON 객체 하나만 출력하세요. turns의 user와 assistant 한 쌍마다 chunks 한 건씩, turn은 1부터 pairCount까지. 단독 첫 인사는 제외하고 쌍이 없으면 {"chunks":[]}로 답하세요.',
-    'summary에는 해당 턴만 요약하고 keywords에는 검색할 이름·장소·사건, characters에는 등장한 participants 이름을 쓰세요. 사실과 관계 변화도 턴별로 기록하고 없으면 빈 배열을 쓰세요.',
+    'summary에는 해당 턴만 요약하고 keywords에는 검색할 이름·장소·사건, characters에는 등장인물 이름을 쓰세요. 사실과 관계 변화도 턴별로 기록하고 없으면 빈 배열을 쓰세요.',
     'facts의 단일 상태는 subject에 대상 이름만, attribute에 값이 바뀌어도 그대로 유지되는 속성명만 적으세요. 주소·장소·직업의 실제 값은 content에만 적으세요. 이사 전후의 attribute는 모두 "거주지"입니다. 단일 상태가 아니면 둘 다 빈칸으로 두세요.',
     '같은 대상의 같은 속성이 바뀌면 이전 속성명을 그대로 쓰고 previous에는 해당 previousFacts의 순번을 적으세요(1부터, 없으면 0).',
     '{"chunks":[{"turn":1,"summary":"","keywords":[],"characters":[],"facts":[{"content":"","keywords":[],"subject":"","attribute":"","previous":0}],"relations":[{"from":"","to":"","label":"","detail":""}]}]}',
@@ -146,7 +149,12 @@ export function extractionPrompt(
       break
     }
     used += cost
-    if (pair) data.pairCount++
+    if (pair) {
+      data.pairCount++
+      // Keep only complete pairs that fit this request, after substitutions
+      // and widget removal. Never trust names in a model-generated summary.
+      relationEvidence?.set(data.pairCount, batch.map((turn) => evidence(turn.content)).join('\n'))
+    }
     data.turns.push(...batch)
     index += batch.length
   }
@@ -204,7 +212,14 @@ export function mergeExtraction(
   memory: Memory,
   raw: string,
   allowed?: Map<string, Participant>,
-  window: FactWindow = { firstTurn: 0, throughTurn: 0, previousIds: [] },
+  window: FactWindow & {
+    relationEvidence?: ReadonlyMap<number, string>
+    formerPersonas?: ReadonlySet<string>
+  } = {
+    firstTurn: 0,
+    throughTurn: 0,
+    previousIds: [],
+  },
   onChunk?: (chunk: TurnChunk) => void,
 ): Memory {
   const invalid = new Error('기억 모델의 응답이 올바른 JSON 형식이 아닙니다. 기존 기억은 유지됩니다.')
@@ -270,6 +285,15 @@ export function mergeExtraction(
   }
   const observations: Observation[] = []
   const relations = [...memory.relations]
+  // Unbound endpoints already have a room-local identity in relationPair.
+  // Preserve the spelling of manual entries and earlier observations.
+  const localNames = new Map<string, string>()
+  for (const r of relations) {
+    if (!r.fromId) localNames.set(normalize(r.from), r.from)
+    if (!r.toId) localNames.set(normalize(r.to), r.to)
+  }
+  const evidenceByTurn = window.relationEvidence
+  const aggregate = legacy && evidenceByTurn ? [...evidenceByTurn.values()].join('\n') : ''
   const chunks = new Map<number, TurnChunk>()
   // Only positions relative to this request are trusted. Relation changes
   // for the same direction must be applied in the order of the exchanges.
@@ -335,6 +359,20 @@ export function mergeExtraction(
       })
     }
     const changes = new Map<string, TurnChunk['relations'][number]>()
+    const unregistered = new Set<string>()
+    const prose = legacy ? aggregate : evidenceByTurn?.get(relative)
+    function relationPerson(value: string) {
+      const person = resolve(value)
+      if (person || !prose) return person
+      const name = field(value, 100)
+      const key = normalize(name)
+      // A disabled or ambiguous cast member must never re-enter as a
+      // name-only speaker. Reserve both literal names and disambiguated labels.
+      if (names.has(key) || namesakes.has(key) || window.formerPersonas?.has(key) || isUnnamed(name)) return
+      if (!/^\p{L}[\p{L}\p{M}\p{N} .·・'’\-]*$/u.test(name) || !mentions(prose, name)) return
+      const label = localNames.get(key) ?? name
+      return { name: label, label, id: undefined }
+    }
     for (const item of list(entry.relations, 12)) {
       if (
         !record(item) ||
@@ -344,12 +382,18 @@ export function mergeExtraction(
         (!legacy && 'detail' in item && typeof item.detail !== 'string')
       )
         throw invalid
-      const source = resolve(item.from)
-      const target = resolve(item.to)
+      const source = relationPerson(item.from)
+      const target = relationPerson(item.to)
       const label = field(item.label, 100)
       const detail = correctLabels(field(item.detail, 500), 500)
       if (!source?.name || !target?.name || !label || normalize(source.label) === normalize(target.label))
         continue
+      for (const person of [source, target]) {
+        if (allowed && !names.has(normalize(person.label))) {
+          localNames.set(normalize(person.label), person.label)
+          unregistered.add(person.label)
+        }
+      }
       const pair = {
         from: source.name,
         to: target.name,
@@ -378,6 +422,7 @@ export function mergeExtraction(
         if (person?.label) characters.add(person.label)
       }
       for (const owner of factOwners) characters.add(owner)
+      for (const name of unregistered) characters.add(name)
       if (bindings) for (const labels of bindings.values()) for (const label of labels) characters.add(label)
       // Bind only labels validated against this room. Model-supplied identifiers are untrusted.
       const labels = new Set([...characters, ...[...changes.values()].flatMap((r) => [r.from, r.to])])
@@ -391,6 +436,7 @@ export function mergeExtraction(
         summary,
         characters: [...characters],
         ...(participants.length && { participants }),
+        ...(unregistered.size && { unregistered: [...unregistered] }),
         keywords: strings(entry.keywords, 8, 80),
         factIds: [],
         relations: [...changes.values()],

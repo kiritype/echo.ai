@@ -11,6 +11,7 @@ import { defaultPrompts } from '../../shared/types.ts'
 import { isSpeakerFormat, speakerFormatHint } from '../../shared/chat/speakers.ts'
 import { maxRecallTurns } from '../../shared/defaults.ts'
 import { labIds, roomLabIds } from '../../labs/registry.ts'
+import { illustrationConfigSchema } from '../../labs/illustrations/schema.ts'
 import type { Bot, MemorySnapshot, ModelConfig, Prefs, Settings } from '../../shared/types.ts'
 
 import { asset, portrait, titleSchema, uuidSchema } from '../../shared/validation.ts'
@@ -286,6 +287,7 @@ export const settingsSchema = z
       })
       .optional(),
     labs: z.partialRecord(z.enum(labIds), z.boolean()).optional(),
+    illustration: illustrationConfigSchema.optional(),
     distinguishNamesakes: z.boolean().optional(), // Clients predating the registry.
     platformPrompt: z.string().max(30000).default(defaultPrompts.platformPrompt),
     memoryPrompt: z.string().max(30000).default(defaultPrompts.memoryPrompt),
@@ -338,6 +340,7 @@ const readingColor = z.string().regex(/^#[0-9a-fA-F]{6}$/).optional()
 export const prefsSchema = z.object({
   ...profile,
   labs: z.partialRecord(z.enum(roomLabIds), z.boolean().nullable()).optional(),
+  illustrations: z.boolean().optional(),
   avatar: portrait,
   personaSource: source.optional(),
   note: text,

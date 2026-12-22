@@ -4,6 +4,7 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { createServer } from 'vite'
 import { usageReport } from '../server/chat/usageReport.ts'
+import { recordSceneImage, recordSceneUsage } from '../server/chat/sceneUsage.ts'
 import { seeds } from '../server/storage/seeds.ts'
 import { Store } from '../server/storage/store.ts'
 import type { TokenReceipt } from '../shared/chat/tokenReceipt.ts'
@@ -124,6 +125,67 @@ test('branches, session renames and deletes count only receipts still stored for
   assert.equal(report().groups.length, 0)
 })
 
+test('scene prompts and completed images are counted independently of chat receipts and each other', (t) => {
+  const { store, room, add, report } = fixture(t)
+  const { db } = store
+  const model = {
+    ...store.settings.chat,
+    apiKey: 'fixture-only-key',
+    baseUrl: 'https://fixture.invalid',
+    connectionId: 'dm',
+    model: 'sketch',
+  }
+  add({ provider: model.provider, model: model.model })
+  const rates = { input: 2, cacheRead: 1, output: 4 }
+  recordSceneUsage(db, room.id, model, { input: 200, cacheRead: 30, output: 80 }, rates, false, midnight - 1)
+  recordSceneUsage(db, room.id, model, { input: 120, output: 60, costUsd: 0.03 }, rates, false, midnight)
+  recordSceneUsage(db, room.id, model, {}, undefined, true, midnight)
+  recordSceneImage(db, room.id, midnight, 'watercolor')
+  recordSceneImage(db, room.id, midnight, 'watercolor')
+  recordSceneImage(db, room.id, midnight, 'pencil')
+  const data = report()
+  assert.doesNotMatch(JSON.stringify(data), /fixture-only-key|fixture\.invalid/)
+  const bodies = db.prepare('SELECT body FROM scene_usage').all()
+  assert.doesNotMatch(JSON.stringify(bodies), /fixture-only-key|fixture\.invalid/)
+  const groups = analyzeUsage(data, all, 'kind')
+  assert.equal(groups.total.requests, 4)
+  assert.equal(groups.total.sceneRequests, 3)
+  assert.equal(groups.total.images, 3)
+  assert.equal(groups.month.images, 3)
+  assert.equal(groups.month.sceneRequests, 2)
+  assert.equal(groups.rows.length, 3)
+  const prompts = analyzeUsage(data, { ...all, kind: 'scene' }, 'model')
+  assert.equal(prompts.rows.length, 1)
+  assert.equal(prompts.total.input, 320)
+  assert.equal(prompts.total.output, 140)
+  assert.equal(prompts.total.failed, 1)
+  assert.equal(prompts.total.images, 0)
+  assert.equal(prompts.total.estimated, 1)
+  assert.equal(prompts.total.reported, 1)
+  assert.equal(cost(prompts.total), 0.03 + 690 / 1e6)
+  const images = analyzeUsage(data, { ...all, kind: 'image' }, 'model')
+  assert.deepEqual(
+    images.rows.map(({ id, totals }) => [id, totals.images]),
+    [
+      ['comfyui:watercolor', 2],
+      ['comfyui:pencil', 1],
+    ],
+  )
+  assert.equal(metricValue(images.total, 'images'), 3)
+  assert.equal(images.total.requests, 0)
+  assert.equal(cost(images.total), undefined)
+  const selected = analyzeUsage(data, { ...all, model: 'comfyui:watercolor' }, 'kind')
+  assert.equal(selected.total.images, 2)
+  const branch = store.create(seeds[0], room, room.count)
+  assert.equal(analyzeUsage(report(), all, 'room').rows.length, 1)
+  store.deleteRoom(room.id)
+  recordSceneUsage(db, room.id, model, {}, undefined, true, midnight)
+  recordSceneImage(db, room.id, midnight)
+  assert.equal(report().groups.length, 0)
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM scene_usage').get()?.n, 0)
+  store.deleteRoom(branch.id)
+})
+
 test('large histories collapse into daily groups and do not lose sub-cent costs', (t) => {
   const { room, report, store } = fixture(t)
   store.db
@@ -148,7 +210,7 @@ test('dashboard renders empty and unknown states separately from a genuine zero 
   })
   t.after(() => vite.close())
   const { UsageDashboard } = await vite.ssrLoadModule('/src/usage/UsagePage.tsx')
-  const { store, report, add } = fixture(t)
+  const { store, room, report, add } = fixture(t)
   const render = () =>
     renderToStaticMarkup(createElement(UsageDashboard, { report: report(), library: store.library() }))
   assert.match(render(), /아직 영수증이 없습니다/)
@@ -163,4 +225,25 @@ test('dashboard renders empty and unknown states separately from a genuine zero 
   assert.match(known, /요청당 0원/)
   assert.match(known, /2024-03-01 · 비용 0원 · 일부 미확인/)
   assert.match(known, /이 작품의 세션별 내역 보기/)
+  recordSceneUsage(
+    store.db,
+    room.id,
+    { ...store.settings.chat, model: 'studio' },
+    { input: 4, output: 5 },
+    undefined,
+    false,
+    midnight,
+  )
+  recordSceneImage(store.db, room.id, midnight, 'sketch')
+  const mixed = render()
+  assert.match(mixed, /장면 설명 <b>1건/)
+  assert.match(mixed, /완성된 그림 <b>1장/)
+  assert.match(mixed, /sketch · ComfyUI/)
+  store.db.exec(
+    "DELETE FROM token_receipts; DELETE FROM scene_usage WHERE json_extract(body,'$.kind')='scene'",
+  )
+  const imageOnly = render()
+  assert.match(imageOnly, /그림 1장 완성/)
+  assert.match(imageOnly, /2024-03-01 · 그림 1장/)
+  assert.doesNotMatch(imageOnly, /비용 미확인|실패 기록|요청당|>0원|비용 0원/)
 })

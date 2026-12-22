@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, useLayoutEffect, useMemo } from 'react'
-import { ArrowDown, ArrowUp, BookOpen, X } from 'lucide-react'
+import { ArrowDown, ArrowUp, BookOpen, BookUser, Users, X } from 'lucide-react'
 import {
   completedTurns,
   type Bot,
@@ -19,7 +19,7 @@ import { TurnMenu } from './messages/TurnMenu.tsx'
 import { TurnSearch } from './messages/TurnSearch.tsx'
 import { Composer, useChatInput } from './Composer.tsx'
 import { RoomCast } from './session/RoomCast.tsx'
-import { RoomActors } from '../vault/characters/ActorPicker.tsx'
+import { RoomActorDialog } from '../vault/characters/ActorPicker.tsx'
 import { combinedBot, forRoom, toggleCast } from '../../shared/characters/cast.ts'
 import { ContextPreview } from './context/ContextPreview.tsx'
 import { HistoryWarning, RetryPanel } from './messages/RetryPanel.tsx'
@@ -52,6 +52,8 @@ import {
 import { ChatStatus, chatProgress } from './ChatStatus.tsx'
 import { DraftAnswer, MessageList, useMessageActions } from './messages/MessageList.tsx'
 import { MessageEditor } from './messages/MessageEditor.tsx'
+import { useIllustrations } from './messages/SceneImage.tsx'
+import { PeopleManager, type PeopleEntry, type AppearanceState } from './messages/Appearances.tsx'
 import { editPosition } from './messages/readingPosition.ts'
 import { useFullTranscript, useTranscriptData } from './messages/useTranscriptData.ts'
 import { useTranscriptScroll } from './messages/useTranscriptScroll.ts'
@@ -123,6 +125,18 @@ export function Chat({
   const off = new Set(pendingCast ?? prefs.disabledCharacterIds)
   const onCount = visibleCast.filter((person) => !off.has(person.id)).length
   const { settings } = library
+  const sceneLab = !!settings.labs?.illustrations
+  const [appearanceState, setAppearanceState] = useState<AppearanceState>('clean')
+  const [people, showPeople] = useState<PeopleEntry>()
+  const [actorDialog, showActor] = useState<{ guestId?: string }>()
+  const illustrations = useIllustrations(
+    room,
+    sceneLab && !!prefs.illustrations,
+    settings,
+    remote,
+    showPeople,
+  )
+  const [switching, switchingScene] = useState(false)
   const model = settings.chat.model
   const path = 'rooms/' + room.id
   const savingCast = !!pendingCast || savingGuest
@@ -146,12 +160,20 @@ export function Chat({
   const actions = useMessageActions()
   const { receipt, more, menu, deleting, editing } = actions
   useLayoutEffect(() => {
-    onDirty?.(drawer.hasDraft || renaming || editDirty || memoryState !== 'clean')
-  }, [onDirty, drawer.hasDraft, renaming, editDirty, memoryState])
+    onDirty?.(
+      drawer.hasDraft || renaming || editDirty || memoryState !== 'clean' || appearanceState !== 'clean',
+    )
+  }, [onDirty, drawer.hasDraft, renaming, editDirty, memoryState, appearanceState])
   useLayoutEffect(() => {
-    onSaving?.(editSaving || memoryState === 'busy' || drawer.panelState === 'busy')
+    onSaving?.(
+      switching ||
+        editSaving ||
+        memoryState === 'busy' ||
+        drawer.panelState === 'busy' ||
+        appearanceState === 'busy',
+    )
     return () => onSaving?.(false)
-  }, [editSaving, memoryState, drawer.panelState, onSaving])
+  }, [switching, editSaving, memoryState, drawer.panelState, onSaving, appearanceState])
   const job = useRoomJob(room.id)
   const streamImages = useStreamImages(room.id, prefs.externalImages !== false, job)
   const composer = useChatInput(room)
@@ -169,7 +191,7 @@ export function Chat({
   const [dismissed, dismiss] = useState('')
   const progress = chatProgress(room, job, result, sending, dismissed)
   const { activeJob, generating, draft } = progress
-  const working = generating || savingCast || savingRule
+  const working = generating || savingCast || savingRule || switching
   const busy = working || drawer.hasDraft || renaming
   useEffect(() => {
     if (more && (more.updated !== room.updated || busy || editing)) menu(undefined)
@@ -321,24 +343,30 @@ export function Chat({
       setPendingCast(undefined)
     }
   }
+  const inspectPerson = (subject?: string) => showPeople({ subject })
   const castPanel = (
     <>
-      <RoomActors
-        bot={bot}
-        room={room}
-        locked={busy || !!editing}
-        save={async (patch) => {
-          if (busy || editing || submitted.current) throw Error('현재 작업을 마친 후 다시 시도하세요.')
-          setCastError('')
-          setSavingGuest(true)
-          try {
-            await update('guests', { ...patch, baseUpdated: room.updated })
-          } finally {
-            setSavingGuest(false)
-          }
-        }}
-      />
+      <div className="room-actors">
+        <button
+          className="secondary"
+          type="button"
+          disabled={busy || !!editing}
+          onClick={() => inspectPerson()}
+        >
+          <Users size={15} /> 전체 인물 보기
+        </button>
+        <button
+          className="secondary"
+          type="button"
+          disabled={busy || !!editing}
+          onClick={() => showActor({})}
+        >
+          <BookUser size={15} />
+          보관함에서 추가
+        </button>
+      </div>
       <RoomCast
+        inspect={inspectPerson}
         characters={combined.characters}
         lore={combined.lore}
         userName={prefs.userName}
@@ -422,6 +450,48 @@ export function Chat({
       className={'chat ' + (full ? 'focused' : '') + (docked && tab ? ' with-drawer' : '')}
       data-hide-headers={(!renaming && !tab && headersHidden) || undefined}
     >
+      {people && (
+        <PeopleManager
+          key={room.id}
+          entry={people}
+          room={room}
+          bot={combined}
+          remote={!!remote}
+          illustrations={!!illustrations && !remote}
+          scene={illustrations?.scene ?? ''}
+          positive={illustrations?.config?.positive ?? ''}
+          locked={busy || !!editing}
+          onState={setAppearanceState}
+          toggle={togglePeople}
+          castError={castError}
+          editWork={editCast}
+          editGuest={(id) => showActor({ guestId: id })}
+          addGuest={() => showActor({})}
+          editPersona={() => panel('persona')}
+          openGraph={() => open('relations')}
+          change={change}
+          close={() => showPeople(undefined)}
+        />
+      )}
+      {actorDialog && (
+        <RoomActorDialog
+          bot={bot}
+          room={room}
+          guestId={actorDialog.guestId}
+          close={() => showActor(undefined)}
+          locked={busy || !!editing}
+          save={async (patch) => {
+            if (busy || editing || submitted.current) throw Error('현재 작업을 마친 후 다시 시도하세요.')
+            setCastError('')
+            setSavingGuest(true)
+            try {
+              await update('guests', { ...patch, baseUpdated: room.updated })
+            } finally {
+              setSavingGuest(false)
+            }
+          }}
+        />
+      )}
       <div className="reading" inert={!!tab && !docked}>
         {renaming ? (
           <RoomNameEditor
@@ -435,13 +505,33 @@ export function Chat({
           />
         ) : (
           <ChatHeader
+            illustrations={
+              sceneLab
+                ? {
+                    enabled: !!prefs.illustrations,
+                    toggle: () =>
+                      run(async () => {
+                        switchingScene(true)
+                        try {
+                          await savePrefs(
+                            { ...prefs, illustrations: !prefs.illustrations },
+                            room.title,
+                            room.updated,
+                          )
+                        } finally {
+                          switchingScene(false)
+                        }
+                      }),
+                  }
+                : undefined
+            }
             turns={turns}
             pendingJobs={pendingJobs}
             title={room.title}
             renameButton={renameButton}
             rename={() => setRenaming(true)}
             drawer={drawer}
-            cast={{ onCount, total: visibleCast.length }}
+            cast={{ onCount, total: visibleCast.length, open: () => inspectPerson() }}
             locked={busy || !!editing}
             searching={!!search}
             toggleSearch={() => setSearch(search ? undefined : 'find')}
@@ -484,7 +574,13 @@ export function Chat({
               )}
               <WidgetChat.Provider value={{ user: prefs.userName, send: sendWidget }}>
                 {highlight.start === 0 && <RoomIntro bot={combined} first={progress.rendered[0]?.role} />}
+                {illustrations?.error && (
+                  <div className="error" role="alert">
+                    {illustrations.error} <button onClick={illustrations.refresh}>그림 다시 불러오기</button>
+                  </div>
+                )}
                 <MessageList
+                  illustrations={illustrations}
                   room={room}
                   bot={combined}
                   progress={progress}

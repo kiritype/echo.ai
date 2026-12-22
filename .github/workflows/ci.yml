@@ -53,7 +53,7 @@ jobs:
       - name: Check branch commits
         if: github.event_name != 'pull_request' && github.ref_type == 'branch'
         run: npm run check:git
-      - name: Verify release version and main history
+      - name: Verify release version and source branch
         if: github.ref_type == 'tag'
         run: node scripts/check-release.ts
 
@@ -126,6 +126,16 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha)" = "$GITHUB_SHA"
+          if [[ "$TAG" == *-rc.* ]]; then
+            test "$(gh api "repos/$GITHUB_REPOSITORY/commits/staging" --jq .sha)" = "$GITHUB_SHA"
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag \
+              --prerelease --latest=false --title "Echo AI $TAG · 시험판" \
+              --notes "수동 설치용 Windows x64 시험판입니다. 같은 Windows 계정에서는 정식판과 데이터를 공유합니다. 트레이에서 Echo를 종료하고 [데이터 폴더 전체를 백업](https://echoai.cftm.net/#저장-위치와-백업)하세요. ZIP을 모두 풀고 Echo.exe를 실행하세요.
+
+          [시험판 변경 기록](https://github.com/$GITHUB_REPOSITORY/blob/$TAG/manual/pages/changelog.md) · [문제 제보](https://github.com/$GITHUB_REPOSITORY/issues/new/choose)" \
+              Echo-AI-windows-x64.zip Echo-AI-windows-x64.zip.sha256
+            exit 0
+          fi
           gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag \
             --title "Echo AI $TAG" --generate-notes \
             --notes 'Windows x64용 `Echo-AI-windows-x64.zip`을 모두 풀고 `Echo.exe`를 실행하세요. 시계 옆 Echo AI 트레이 아이콘에서 **브라우저 열기**를 선택하세요.

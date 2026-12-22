@@ -28,6 +28,7 @@ import type { QuickProvider } from './models/ProviderMark.tsx'
 import { errorText } from '../shared/api/api.ts'
 import { SecurityPanel } from './security/SecurityPanel.tsx'
 import { LabsPanel } from './labs/LabsPanel.tsx'
+import { resolveSceneModel, sceneConsentScope } from '../../labs/illustrations/model.ts'
 import { ProgramSettings } from '../app/Program.tsx'
 import { useSecurity } from './security/Security.tsx'
 import { SettingsNavigation, tabs, type SettingsTab } from './SettingsNavigation.tsx'
@@ -206,6 +207,10 @@ export function SettingsPanel({
     report(undefined)
     const next = { ...draft, ...patch }
     if (consentScope(next) !== scope) delete next.externalConsent
+    const scene = next.illustration?.promptModel
+    if (!remote && next.illustration && scene?.consent && scene.consent !== sceneConsentScope(next)) {
+      next.illustration = { ...next.illustration, promptModel: { ...scene, consent: undefined } }
+    }
     setEdits(next)
   }
   function add(provider: Provider) {
@@ -308,6 +313,20 @@ export function SettingsPanel({
     if (needsConsent && (tab === 'models' || scope !== consentScope(saved))) {
       go('models', { error: '외부로 보내는 내용과 요금 안내를 확인하고 전송에 동의해 주세요.' })
       return
+    }
+    if (
+      !remote &&
+      draft.labs?.illustrations &&
+      (tab === 'labs' ||
+        draft.illustration !== saved.illustration ||
+        sceneConsentScope(draft) !== sceneConsentScope(saved))
+    ) {
+      try {
+        resolveSceneModel(draft)
+      } catch (e) {
+        go('labs', { error: errorText(e) })
+        return
+      }
     }
     report(undefined)
     setSaving(true)
@@ -436,7 +455,7 @@ export function SettingsPanel({
                   {...{ open, add, update, remove, registry, canAdd, canEdit }}
                 />
               ) : tab === 'labs' ? (
-                <LabsPanel draft={draft} edit={edit} />
+                <LabsPanel draft={draft} edit={edit} remote={remote} registry={registry} />
               ) : (
                 <PromptFields draft={draft} edit={edit} />
               )}
