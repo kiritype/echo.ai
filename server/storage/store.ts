@@ -532,7 +532,12 @@ export class Store {
     this.sources.delete(id)
     this.previews.delete(id)
   }
-  deleteBot(id: string) {
+  deleteBot(id: string, updated?: number) {
+    if (
+      updated !== undefined &&
+      !this.db.prepare('SELECT 1 FROM bots WHERE id=? AND updated=?').get(id, updated)
+    )
+      throw new SaveConflict('작품이 변경되거나 삭제되었습니다. 최신 내용을 확인한 뒤 다시 시도하세요.')
     if (this.db.prepare('SELECT 1 FROM rooms WHERE bot_id=?').get(id))
       throw new Error('대화가 있는 캐릭터입니다. 채팅방을 먼저 정리해 주세요.')
     this.db.prepare('DELETE FROM bots WHERE id=?').run(id)

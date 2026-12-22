@@ -191,3 +191,105 @@ test('one-off turns follow the current tab and room until the chosen answer is s
   await submitJob(room, 'retry')
   assert.equal(payloads.at(-1), undefined)
 })
+
+test('draft recovery follows the same room and request without replacing subsequent edits', async (t) => {
+  const vite = await createServer({
+    configFile: false,
+    server: { middlewareMode: true, hmr: false, ws: false, watch: null },
+    optimizeDeps: { noDiscovery: true },
+  })
+  t.after(() => vite.close())
+  const { submitJob, getDraft, putDraft, getRetryDraft, putRetryDraft, protectDrafts, checkAnswer } =
+    await vite.ssrLoadModule('/src/app/jobs.tsx')
+  const oldFetch = globalThis.fetch
+  t.after(() => {
+    globalThis.fetch = oldFetch
+    protectDrafts(true, true)
+  })
+  protectDrafts(true, false)
+  const original = '  전송한 문장\n'
+  for (const key of ['historyShortfall', 'pinShortfall']) {
+    await t.test('late ' + key + ' restores only an untouched draft, including whitespace', async () => {
+      for (const edit of [undefined, '새 문장', '', original]) {
+        let respond!: (reply: Response) => void
+        globalThis.fetch = (_url, options) => {
+          assert.equal(JSON.parse(String(options?.body)).content, original.trim())
+          return new Promise<Response>((resolve) => {
+            respond = resolve
+          })
+        }
+        const sent = submitJob(room, 'send', original)
+        assert.ok(getDraft(room.id).pending)
+        if (edit !== undefined) putDraft(room.id, edit)
+        respond(Response.json({ error: '한도 부족', [key]: 80 }, { status: 409 }))
+        await assert.rejects(sent, /한도 부족/)
+        assert.equal(getDraft(room.id).value, edit ?? original)
+        assert.equal(getDraft(room.id).pending, undefined)
+      }
+    })
+  }
+  await t.test('a reconnect only reads status and leaves unknown sends pending for a choice', async () => {
+    let status = 'unknown'
+    globalThis.fetch = async (url, options) => {
+      assert.equal(options?.body, undefined)
+      assert.equal(String(url), '/api/jobs?roomId=demo&jobId=old')
+      return Response.json({ status })
+    }
+    putDraft(room.id, original, 'old')
+    assert.equal(await checkAnswer(room.id, 'old'), 'unknown')
+    assert.equal(getDraft(room.id).pending, 'old')
+    status = 'failed'
+    await checkAnswer(room.id, 'old')
+    assert.equal(getDraft(room.id).pending, undefined)
+    assert.equal(getDraft(room.id).value, original)
+    status = 'saved'
+    putDraft(room.id, original, 'old')
+    await checkAnswer(room.id, 'old')
+    assert.equal(getDraft(room.id).value, '')
+    putDraft(room.id, original, 'old')
+    const resolving = checkAnswer(room.id, 'old')
+    putDraft(room.id, original, 'new')
+    await resolving
+    assert.equal(getDraft(room.id).value, original)
+    assert.equal(getDraft(room.id).pending, 'new')
+  })
+  await t.test(
+    'retry guidance is scoped to a room and both exact messages until saved or discarded',
+    async () => {
+      const other = { ...room, id: 'other' }
+      putRetryDraft(room, '첫 지침')
+      putRetryDraft(other, '다른 지침')
+      assert.equal(getRetryDraft({ ...room, updated: 124 }).text, '첫 지침')
+      assert.equal(getRetryDraft(other).text, '다른 지침')
+      for (const position of [3, 4]) {
+        const messages = room.messages.map((m, i) => (i === position ? { ...m, content: '편집' } : m))
+        const messageIds = room.messageIds!.map((id, i) => (i === position ? 'replacement' : id))
+        assert.equal(getRetryDraft({ ...room, messages }), undefined)
+        assert.equal(getRetryDraft({ ...room, messageIds }), undefined)
+      }
+      let saved = false
+      globalThis.fetch = async (_url, options) => {
+        const body = JSON.parse(String(options?.body))
+        return Response.json({
+          id: body.jobId,
+          roomId: room.id,
+          kind: 'retry',
+          stage: saved ? 'done' : 'stopped',
+          started: saved ? 2 : 1,
+          saved,
+        })
+      }
+      await submitJob(room, 'retry', '', { retryGuidance: '첫 지침' })
+      assert.equal(getRetryDraft(room).text, '첫 지침')
+      saved = true
+      await submitJob(room, 'retry', '', { retryGuidance: '첫 지침' })
+      assert.equal(getRetryDraft(room), undefined)
+      assert.equal(getRetryDraft(other).text, '다른 지침')
+      putRetryDraft(other)
+      assert.equal(getRetryDraft(other), undefined)
+      putRetryDraft(room, '잠금 전')
+      protectDrafts(true, true)
+      assert.equal(getRetryDraft(room), undefined)
+    },
+  )
+})

@@ -1,0 +1,309 @@
+.usage-page {
+  width: min(1080px, 100%);
+  margin-inline: auto;
+  padding: clamp(16px, 3vw, 32px) clamp(12px, 3vw, 28px) 56px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  font-variant-numeric: tabular-nums;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+  container: usage / inline-size;
+}
+.usage-page h1,
+.usage-line,
+.usage-switch,
+.usage-basis {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.usage-page h1 {
+  font-size: 21px;
+}
+.usage-page h2 {
+  font-size: 17px;
+}
+.usage-line {
+  justify-content: space-between;
+}
+.usage-link,
+.usage-page h1 svg,
+.usage-basis strong,
+.usage-metrics > div:last-child strong {
+  color: var(--accent);
+}
+.usage-link {
+  font-size: 13px;
+  font-weight: 620;
+  text-decoration: none;
+}
+a.usage-link {
+  display: inline-block;
+  margin-bottom: 10px;
+}
+.usage-link:hover,
+.usage-table button:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.usage-empty {
+  padding: 56px 18px;
+  text-align: center;
+  line-height: 1.7;
+  background: var(--soft);
+  border-radius: 14px;
+}
+.usage-filters {
+  display: grid;
+  gap: 10px;
+  grid-template-columns: 1fr 1.35fr 1.7fr 1fr;
+}
+.usage-filters select {
+  text-overflow: ellipsis;
+}
+.usage-filters label {
+  min-width: 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+.usage-filters input[type='date'] {
+  margin-top: 5px;
+  color: var(--text);
+  padding-inline: 6px;
+}
+.usage-metrics {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  background: var(--soft);
+  border-radius: 14px;
+  row-gap: 16px;
+  padding: 18px 4px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.usage-metrics > div {
+  padding: 0 clamp(10px, 2cqw, 22px);
+}
+.usage-metrics > div + div {
+  border-left: 1px solid var(--line);
+}
+.usage-metrics strong {
+  display: block;
+  font-size: clamp(17px, 3cqw, 23px);
+  line-height: 1.6;
+  letter-spacing: -0.04em;
+  color: var(--text);
+}
+.usage-page small,
+.usage-basis,
+.usage-page .hint {
+  font-size: 12.5px;
+}
+.usage-basis {
+  gap: 3px 18px;
+  color: var(--muted);
+  margin: 8px 0 3px;
+  line-height: 1.5;
+}
+.usage-basis b {
+  color: var(--text);
+}
+.usage-page section + section {
+  border-top: 1px solid var(--line);
+  padding-top: 15px;
+}
+.usage-switch {
+  gap: 3px;
+}
+.usage-switch button {
+  border-radius: 8px;
+  color: var(--muted);
+  font-size: 13px;
+  padding: 8px 10px;
+  font-weight: 560;
+}
+.usage-switch button:hover {
+  background: var(--soft);
+}
+.usage-switch button[aria-pressed='true'] {
+  color: var(--accent);
+  background: var(--tint);
+  font-weight: 700;
+}
+.usage-trend {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: calc((100% + 4px) / var(--visible-days, 1) - 4px);
+  scroll-snap-type: x mandatory;
+  scroll-padding-inline: 3px;
+  gap: 4px;
+  overflow-x: auto;
+  padding: 5px 3px;
+  position: relative;
+  isolation: isolate;
+  margin: 9px 0;
+}
+.usage-trend::before {
+  content: '';
+  position: absolute;
+  inset: 31px 0 33px;
+  background: repeating-linear-gradient(
+    to top,
+    var(--line) 0,
+    var(--line) 1px,
+    transparent 1px,
+    transparent 25%
+  );
+  z-index: -1;
+}
+.usage-trend button {
+  flex-direction: column;
+  justify-content: end;
+  height: 158px;
+  padding: 0 7px 4px;
+  gap: 5px;
+  scroll-snap-align: start;
+  border-radius: 10px;
+  font-size: 12px;
+}
+.usage-trend button:hover {
+  background: color-mix(in srgb, var(--tint) 60%, transparent);
+}
+.usage-trend button[aria-pressed='true'] {
+  background: var(--tint);
+}
+.usage-trend button[aria-pressed='true'] small {
+  color: var(--accent);
+  font-weight: 720;
+  text-decoration: underline;
+}
+.usage-trend button span {
+  width: min(66%, 50px);
+  border-radius: 5px 5px 0 0;
+  background: var(--action);
+}
+.usage-trend[data-metric='tokens'] span {
+  background: light-dark(#5362bd, #a1adff);
+}
+.usage-trend[data-metric='requests'] span {
+  background: light-dark(#278071, #68c8b0);
+}
+.usage-table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+  margin-top: 10px;
+  text-align: right;
+  font-size: 13px;
+}
+.usage-table tr {
+  border-bottom: 1px solid var(--line);
+}
+.usage-table th,
+.usage-table td {
+  padding: 12px 5px;
+}
+.usage-table th:first-child {
+  width: 29%;
+  text-align: left;
+}
+.usage-table th:last-child {
+  width: 22%;
+}
+.usage-table thead th {
+  font-size: 12px;
+  color: var(--muted);
+  font-weight: 560;
+  padding-block: 7px;
+}
+.usage-table button {
+  white-space: normal;
+  text-align: left;
+  color: var(--accent);
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.usage-table small {
+  display: block;
+  font-size: 12px;
+}
+.usage-table td > span {
+  display: none;
+}
+.usage-track {
+  background: var(--line);
+  margin-top: 5px;
+  border-radius: 4px;
+}
+.usage-track i {
+  display: block;
+  background: var(--action);
+  height: 4px;
+  border-radius: inherit;
+}
+@container usage (max-width: 700px) {
+  .usage-filters,
+  .usage-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .usage-metrics > div:nth-child(3) {
+    border: 0;
+  }
+  .usage-switch button {
+    padding: 7px 6px;
+    font-size: 12px;
+  }
+  .usage-filters select {
+    padding-inline: 7px;
+  }
+  .usage-table,
+  .usage-table tbody {
+    display: block;
+  }
+  .usage-table thead {
+    display: none;
+  }
+  .usage-table tr {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+    padding: 13px 0;
+  }
+  .usage-table td,
+  .usage-table th:first-child {
+    padding: 0;
+    width: auto;
+  }
+  .usage-table td:nth-child(2) {
+    grid-column: 1/-1;
+    text-align: left;
+  }
+  .usage-table td:nth-child(3) {
+    text-align: left;
+  }
+  .usage-table td:nth-child(5) {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  .usage-table td > span {
+    display: inline;
+    color: var(--muted);
+    font-size: 12px;
+  }
+  .usage-table td:nth-child(2) small {
+    display: inline;
+    margin-left: 6px;
+  }
+}
+@media (pointer: coarse) {
+  .usage-page button,
+  .usage-filters select {
+    min-height: 42px;
+  }
+  .usage-filters select,
+  .usage-filters input[type='date'] {
+    font-size: 16px;
+  }
+}

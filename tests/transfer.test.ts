@@ -203,7 +203,7 @@ test('image pack round-trips original bytes, roles, names and repeated keys with
   assert.notEqual(copy.imagePack, saved.imagePack)
   const copyPath = 'image-packs/' + copy.imagePack + '/A.default'
   assert.equal((await app.request(copyPath)).status, 200)
-  await app.api('bots/' + copy.id + '/delete', {})
+  await app.api('bots/' + copy.id + '/delete', { baseUpdated: app.db.workCard(copy.id).updated })
   assert.equal((await app.request(copyPath)).status, 404)
   assert.equal((await app.request(path + 'A.default')).status, 200)
 })

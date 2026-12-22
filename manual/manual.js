@@ -125,8 +125,15 @@ const zoom = select('#zoom'),
   picture = zoom.querySelector('.picture'),
   previous = select('#previous'),
   following = select('#following'),
-  shots = Array.from(document.querySelectorAll('.shot'))
+  chapterShots = Array.from(document.querySelectorAll('.shot'))
+let shots = chapterShots
+let guideTitle = ''
 let slide = 0
+function startGuide(index, sequence = chapterShots, title = select('h1').textContent) {
+  shots = sequence
+  guideTitle = title
+  showShot(index)
+}
 function magnify(original) {
   zoom.classList.toggle('original', original)
   large.setAttribute('aria-label', original ? '화면에 맞추기' : '원본 크기로 보기')
@@ -140,7 +147,7 @@ function showShot(index) {
   large.src = image.src
   large.alt = image.alt
   magnify(false)
-  select('#position').textContent = select('h1').textContent + '  ·  ' + (index + 1) + ' / ' + shots.length
+  select('#position').textContent = guideTitle + '  ·  ' + (index + 1) + ' / ' + shots.length
   select('#instruction').textContent = image.alt
   const control = document.activeElement
   previous.disabled = index === 0
@@ -151,14 +158,20 @@ function showShot(index) {
 }
 const walkthrough = select('#walkthrough')
 if (walkthrough) {
-  walkthrough.hidden = false
-  walkthrough.onclick = () => showShot(0)
+  select('.picture-guides').hidden = false
+  walkthrough.onclick = () => startGuide(0)
+  for (const button of document.querySelectorAll('[data-guide]')) {
+    const sequence = button.dataset.guide.split(' ').map((path) =>
+      chapterShots.find((link) => link.getAttribute('href') === path),
+    )
+    button.onclick = () => startGuide(0, sequence, button.textContent.trim())
+  }
 }
-for (const [index, link] of shots.entries()) {
+for (const [index, link] of chapterShots.entries()) {
   link.onclick = (e) => {
     if (e.ctrlKey || e.metaKey || e.shiftKey) return
     e.preventDefault()
-    showShot(index)
+    startGuide(index)
   }
 }
 previous.onclick = () => showShot(slide - 1)

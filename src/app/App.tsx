@@ -27,6 +27,7 @@ import { isSettingsTab, type SettingsTab } from '../settings/SettingsNavigation.
 import { SettingsPanel } from '../settings/SettingsPanel.tsx'
 import { LabProvider } from '../settings/labs/LabContext.tsx'
 import { AppMenu } from './Program.tsx'
+import { UsagePage } from '../usage/UsagePage.tsx'
 import { StartRoom, type NewChat } from '../library/StartRoom.tsx'
 import { VaultPanel } from '../vault/VaultPanel.tsx'
 import { ActorLibraryPanel } from '../vault/characters/ActorLibrary.tsx'
@@ -88,6 +89,8 @@ export function App() {
   const [library, setLibrary] = useState<State>()
   usePhoneViewport(remote && !!library)
   const [room, setRoom] = useState<Room>()
+  const [roomError, setRoomError] = useState('')
+  const [roomAttempt, retryRoom] = useState(0)
   const [route, setRoute] = useState(() => fromHash(remote).path)
   const path = useRef(route)
   const [drawer, toggle] = useState(false)
@@ -117,10 +120,11 @@ export function App() {
   const pending = jobs.filter(running)
   const [page, id, mode] = route.split('/')
   const configuring = page === 'settings'
+  const usage = page === 'usage'
   const editing = page === 'edit'
   const chatMode = isRoom(route)
   const resources = isResource(page)
-  const home = !chatMode && !configuring && !editing && !resources
+  const home = !chatMode && !configuring && !usage && !editing && !resources
   const tab = isSettingsTab(id) ? id : 'models'
   const card = library?.bots.find((b) => b.id === (editing ? id : room?.botId))
   const { work: bot, pending: loadingWork, refreshError } = useWork(card, editing ? 'edit' : 'chat')
@@ -191,7 +195,7 @@ export function App() {
       }
       guard.current = ''
       if (previous.startsWith('edit/') && !next.startsWith('edit/')) opened.current = undefined
-      if (!/^(edit|settings)\//.test(previous)) {
+      if (!/^(edit|settings|usage)(?:\/|$)/.test(previous)) {
         returnTo.current = previous
         if (!isResource(previous)) conversation.current = previous
       }
@@ -205,6 +209,7 @@ export function App() {
       toggle(false)
       report('')
       setRoom(undefined)
+      setRoomError('')
       if (next === 'rooms' || next === 'studio' || next === 'favorites') {
         setLibraryTab(next === 'rooms' ? 'rooms' : 'works')
         filter(next === 'favorites')
@@ -245,17 +250,18 @@ export function App() {
   useEffect(() => {
     if (!isRoom(route)) return
     let live = true
+    setRoomError('')
     readChatRoom(id)
       .then((data) => {
         if (live) setRoom(data)
       })
       .catch((e) => {
-        if (live) report(errorText(e))
+        if (live) setRoomError(errorText(e))
       })
     return () => {
       live = false
     }
-  }, [route, id])
+  }, [route, id, roomAttempt])
   const completed = jobs
     .filter((j) => !running(j))
     .map((j) => j.id)
@@ -343,12 +349,32 @@ export function App() {
     })
   }
   function remove(what: 'rooms' | 'bots', key: string) {
-    const msg = what === 'rooms' ? '채팅방과 기억·관계 이력을 삭제할까요?' : '작품과 편집 이력을 삭제할까요?'
-    if (confirm(msg + ' 삭제 후 복구할 수 없습니다.'))
-      run(async () => {
-        apply(await request<State>(what + '/' + key + '/delete?view=cards', {}))
+    const target = what === 'rooms' ? rooms.find((r) => r.id === key) : work
+    if (!target || target.id !== key) return
+    const msg =
+      'count' in target
+        ? '채팅방 「' +
+          target.title +
+          '」의 문답 ' +
+          Math.floor(target.count / 2) +
+          '쌍과 기억·관계, 영수증을 삭제할까요?'
+        : '작품 「' +
+          target.title +
+          '」과 편집 이력을 삭제할까요?\n마지막 수정 ' +
+          new Date(target.updated).toLocaleString('ko-KR')
+    if (!confirm(msg + '\n삭제 후 복구할 수 없습니다.')) return
+    run(async () => {
+      try {
+        apply(await request<State>(what + '/' + key + '/delete?view=cards', { baseUpdated: target.updated }))
         if (what === 'bots' && group === key) select('')
-      })
+      } catch (err) {
+        if (err instanceof ConflictError) {
+          show(undefined)
+          run(refresh)
+        }
+        throw err
+      }
+    })
   }
   function edit(b: Bot | CardSummary, cast = false) {
     show(undefined)
@@ -439,7 +465,7 @@ export function App() {
               <button className="icon" title="대화 목록" aria-label="대화 목록" onClick={homePage}>
                 <ArrowLeft size={19} />
               </button>
-            ) : configuring ? (
+            ) : configuring || usage ? (
               <button className="icon" onClick={back} title="돌아가기">
                 <ArrowLeft size={19} />
               </button>
@@ -454,8 +480,8 @@ export function App() {
                 echo<span>.ai</span>
               </span>
             </button>
-            {configuring ? (
-              <b className="top-title">전체 설정</b>
+            {configuring || usage ? (
+              <b className="top-title">{usage ? '사용 통계' : '전체 설정'}</b>
             ) : (
               <Navigation
                 page={page}
@@ -510,6 +536,7 @@ export function App() {
           </>
         )}
         <AppMenu
+          openUsage={() => navigate('usage')}
           openSettings={() => openSettings('program')}
           logout={
             remote
@@ -552,7 +579,9 @@ export function App() {
         key={configuring ? 'settings' : route}
         className={home ? 'desk-main' : resources ? 'resource-main ' + page + '-main' : ''}
       >
-        {page === 'actors' ? (
+        {usage ? (
+          <UsagePage initialBot={id} revision={completed} library={library} />
+        ) : page === 'actors' ? (
           <ActorLibraryPanel onDirty={setSettingsDirty} />
         ) : page === 'gallery' ? (
           <GalleryPage onDirty={setSettingsDirty} />
@@ -657,7 +686,20 @@ export function App() {
             />
           ) : (
             <div className="empty">
-              {error || (room && !card) ? (
+              {roomError ? (
+                <div className="stack room-load-error" role="alert">
+                  <strong>대화를 불러오지 못했습니다.</strong>
+                  <span>{roomError}</span>
+                  <div className="row">
+                    <button className="primary" onClick={() => retryRoom((value) => value + 1)}>
+                      다시 시도
+                    </button>
+                    <button className="secondary" onClick={homePage}>
+                      대화 목록으로
+                    </button>
+                  </div>
+                </div>
+              ) : room && !card ? (
                 <button onClick={homePage}>대화 목록으로</button>
               ) : (
                 <LoaderCircle size={22} />
@@ -666,6 +708,7 @@ export function App() {
           ))
         ) : (
           <Library
+            saveSettings={update}
             refresh={remote ? () => run(refresh) : undefined}
             library={library}
             group={group}

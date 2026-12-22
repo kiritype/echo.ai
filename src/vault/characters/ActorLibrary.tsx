@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Check, Copy, Trash2, UsersRound } from 'lucide-react'
-import { actorProfile, type ActorCard, type ActorLibrary } from '../../../shared/characters/actors.ts'
+import { matchesActor, type ActorCard, type ActorLibrary } from '../../../shared/characters/actors.ts'
 import { characterNameKey } from '../../../shared/types.ts'
 import type { Gallery } from '../../../shared/works/gallery.ts'
 import { errorText, request } from '../../shared/api/api.ts'
@@ -14,7 +14,7 @@ import { useVaultIndex, VaultIndex } from '../VaultIndex.tsx'
 import { ActorIdentity, Portrait } from './ActorIdentity.tsx'
 import { AssetReview } from './AssetReview.tsx'
 import { Expressions } from './Expressions.tsx'
-import { duplicate, newCard, profileAssets, validateDraft } from './actorDraft.ts'
+import { actorChanged, duplicate, newCard, profileAssets, validateDraft } from './actorDraft.ts'
 import { cleanAliases } from '../../../shared/chat/speakers.ts'
 
 const sections = { profile: '편집', preview: '미리보기', expressions: '표정 이미지' }
@@ -44,9 +44,7 @@ export function ActorLibraryPanel({ onDirty }: { onDirty: (dirty: boolean) => vo
     notice,
     notify,
   } = index
-  const dirty = !!draft || !!folderDraft
   const nameInput = useRef<HTMLInputElement>(null)
-  useEffect(() => onDirty(dirty || !!busy), [dirty, busy, onDirty])
   useEffect(() => {
     let active = true
     setGalleryError('')
@@ -82,17 +80,15 @@ export function ActorLibraryPanel({ onDirty }: { onDirty: (dirty: boolean) => vo
   const shown = useMemo(
     () =>
       items.filter(
-        (i) =>
-          (folder === '*' || folder === (i.folderId ?? '')) &&
-          (!term ||
-            [i.name, labels.get(i.id) ?? '', ...i.keywords, actorProfile(i)].some((s) =>
-              characterNameKey(s).includes(term),
-            )),
+        (i) => (folder === '*' || folder === (i.folderId ?? '')) && matchesActor(i, labels.get(i.id), term),
       ),
     [items, folder, term, labels],
   )
   const active = selected === undefined ? shown[0] : items.find((i) => i.id === selected)
   const card = draft ?? active
+  const changed = !!draft && actorChanged(active, draft)
+  const dirty = changed || !!folderDraft
+  useEffect(() => onDirty(dirty || !!busy), [dirty, busy, onDirty])
   const label =
     draft && draft.name !== active?.name
       ? displayNames([...items.filter((i) => i.id !== draft.id), draft], distinguishNamesakes).get(draft.id)
@@ -174,7 +170,7 @@ export function ActorLibraryPanel({ onDirty }: { onDirty: (dirty: boolean) => vo
     }
   }
   function saveCard() {
-    if (!draft || issue || !links || busy) return
+    if (!changed || !draft || issue || !links || busy) return
     if (
       links.added.length &&
       (links.added.length > 1 || active?.description === draft.description) &&
@@ -279,7 +275,7 @@ export function ActorLibraryPanel({ onDirty }: { onDirty: (dirty: boolean) => vo
               <div className="row">
                 <h3>{active ? '캐릭터 편집' : '새 캐릭터'}</h3>
                 {active && <span className="vault-badge">원본 v{active.version}</span>}
-                {draft && <small>수정 중</small>}
+                {changed && <small>수정 중</small>}
                 <span className="spacer" />
                 {active && (
                   <>
@@ -297,7 +293,7 @@ export function ActorLibraryPanel({ onDirty }: { onDirty: (dirty: boolean) => vo
                       className="icon"
                       title="원본 삭제"
                       aria-label="캐릭터 삭제"
-                      disabled={!!draft}
+                      disabled={changed}
                       onClick={remove}
                     >
                       <Trash2 size={16} />
@@ -334,7 +330,7 @@ export function ActorLibraryPanel({ onDirty }: { onDirty: (dirty: boolean) => vo
                     </div>
                   )}
                   {links && tab !== 'expressions' && (
-                    <AssetReview links={links} edit={edit} dirty={!!draft} />
+                    <AssetReview links={links} edit={edit} dirty={changed} />
                   )}
                   {tab === 'profile' && <ProfileOptions key={card.id} card={card} edit={edit} />}
                 </div>
@@ -362,16 +358,16 @@ export function ActorLibraryPanel({ onDirty }: { onDirty: (dirty: boolean) => vo
                 {error}
               </p>
             ) : (
-              <small role="status">{busy || notice || (draft && issue) || ''}</small>
+              <small role="status">{busy || notice || (changed && issue) || ''}</small>
             )}
             {card && (
               <>
-                <button type="button" disabled={!draft} className="secondary" onClick={reset}>
+                <button type="button" disabled={!changed} className="secondary" onClick={reset}>
                   취소
                 </button>
                 <button
                   type="button"
-                  disabled={!draft || !!issue}
+                  disabled={!changed || !!issue}
                   className="primary"
                   onClick={saveCard}
                   title="저장 (Ctrl+S)"

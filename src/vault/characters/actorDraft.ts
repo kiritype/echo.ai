@@ -1,10 +1,22 @@
 import { actorProfile, type ActorCard, type Expression } from '../../../shared/characters/actors.ts'
 import { newActivation } from '../../../shared/types.ts'
-import { invalidAliases, speakerAliasesHint } from '../../../shared/chat/speakers.ts'
+import { cleanAliases, invalidAliases, speakerAliasesHint } from '../../../shared/chat/speakers.ts'
+import { sameValue } from '../../../shared/sameValue.ts'
 import { galleryKey, resolveAssets, type Gallery } from '../../../shared/works/gallery.ts'
 
 export type Edit = (patch: Partial<ActorCard>) => void
 export const markdownLimit = 70000
+
+export function actorChanged(saved: ActorCard | undefined, draft: ActorCard) {
+  if (!saved || saved.id !== draft.id) return true
+  const normalize = (item: ActorCard) => ({
+    ...item,
+    name: item.name.trim(),
+    keywords: [...new Set(item.keywords.map((word) => word.trim()).filter(Boolean))],
+    speakerAliases: cleanAliases(item.speakerAliases),
+  })
+  return !sameValue(normalize(draft), normalize(saved))
+}
 
 export function newCard(folderId: string | null): ActorCard {
   return {
