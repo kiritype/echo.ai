@@ -4,7 +4,7 @@ import type { Prefs, Room, Settings } from '../../../shared/types.ts'
 export const roomTabs = {
   reading: '읽기·표시',
   output: '입출력',
-  cast: '등장인물',
+  cast: '인물 관리',
   persona: '페르소나',
   memory: '기억·관계',
   notes: '노트',

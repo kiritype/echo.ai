@@ -1,0 +1,174 @@
+.chat-head .scene-switch,
+.scene-image .scene-action {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: 6px;
+  padding: 5px 8px;
+  border-radius: 8px;
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+.chat-head .scene-switch[aria-checked='true'],
+.scene-image .scene-action:hover,
+.chat-head .scene-switch:hover {
+  color: var(--accent);
+  background: var(--tint);
+}
+.scene-switch i {
+  display: inline-flex;
+  align-items: center;
+  width: 26px;
+  height: 16px;
+  padding: 2px;
+  background: currentColor;
+  border-radius: 20px;
+}
+.scene-switch i::after {
+  content: '';
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: white;
+}
+.scene-switch[aria-checked='true'] i {
+  justify-content: flex-end;
+}
+.scene-image {
+  font-size: 14px;
+  line-height: 1.5;
+  margin: 8px 0 0;
+}
+.scene-image > .row {
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.scene-image .scene-thumbnail {
+  display: block;
+  width: fit-content;
+  max-width: 100%;
+  height: auto;
+  padding: 0;
+  margin-bottom: 4px;
+  overflow: hidden;
+  border-radius: 12px;
+  cursor: zoom-in;
+}
+.scene-thumbnail img,
+.scene-original {
+  display: block;
+  max-width: 100%;
+  object-fit: contain;
+  height: auto;
+}
+.scene-thumbnail img {
+  max-height: 520px;
+}
+.scene-original {
+  margin: 0 auto 10px;
+  max-height: 68dvh;
+}
+.scene-form :is(textarea, select) {
+  display: block;
+  width: 100%;
+  margin-top: 6px;
+}
+.scene-form label,
+.scene-form details {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.scene-form summary {
+  cursor: pointer;
+}
+.scene-form .scene-convert {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.scene-form small {
+  overflow-wrap: anywhere;
+}
+.scene-form p {
+  white-space: pre-wrap;
+  font-size: 13px;
+}
+@media (max-width: 1240px) {
+  .scene-switch span {
+    display: none;
+  }
+}
+.with-drawer .scene-switch span {
+  display: none;
+}
+@media (max-width: 780px) {
+  .chat-head .scene-switch {
+    padding: 4px;
+    gap: 4px;
+    min-height: 38px;
+  }
+  .scene-image .scene-action {
+    min-height: 38px;
+  }
+}
+@media (max-width: 480px) {
+  .chat-head .scene-switch i {
+    display: none;
+  }
+  .chat-head .scene-switch {
+    width: 34px;
+    justify-content: center;
+  }
+  .scene-switch[aria-checked='true'] svg {
+    stroke-width: 2.75;
+  }
+}
+/* Leave room for both account balances when the illustration tools are visible. */
+@media (min-width: 781px) and (max-width: 1200px) {
+  .chat .chat-head:has(.scene-switch) {
+    gap: 3px;
+  }
+  .chat-head:has(.scene-switch) .chat-home span {
+    display: none;
+  }
+}
+@media (min-width: 781px) and (max-width: 1500px) {
+  .chat .chat-head:has(.scene-switch):has(.router-balance) {
+    gap: 2px;
+  }
+  .chat-head:has(.scene-switch):has(.router-balance)
+    :is(.chat-home span, .router-service, .scene-switch span, .router-balance svg) {
+    display: none;
+  }
+  .chat-head:has(.router-balance) .scene-switch {
+    padding-inline: 3px;
+  }
+}
+@media (max-width: 600px) {
+  .chat .chat-head:has(.scene-switch):has(.router-balance) {
+    flex-wrap: wrap;
+    height: auto;
+    padding-bottom: 4px;
+  }
+  .chat-head:has(.scene-switch):has(.router-balance) .room-title {
+    flex: 1 1 0;
+    text-align: left;
+  }
+  .chat-head:has(.scene-switch):has(.router-balance) .spacer {
+    order: 1;
+    flex-basis: 100%;
+  }
+  .chat-head:has(.scene-switch):has(.router-balance) :is(.scene-switch, .cast-shortcut, .router-balance) {
+    order: 2;
+  }
+  .chat-head:has(.scene-switch) .router-balance {
+    margin-left: auto;
+  }
+  .chat-head:has(.router-balance) .scene-switch {
+    width: auto;
+  }
+  .chat-head:has(.router-balance) .scene-switch :is(i, span) {
+    display: inline-flex;
+  }
+}

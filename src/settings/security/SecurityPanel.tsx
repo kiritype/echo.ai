@@ -8,7 +8,7 @@ import { ProtectionForm, protections } from './Protection.tsx'
 import { RemoteAccess } from './RemoteAccess.tsx'
 import { useSecurity } from './Security.tsx'
 
-const roleLabel = { chat: '대화', memory: '기억·관계', models: '모델 목록', credits: '잔액 조회' }
+const roleLabel = { chat: '대화', memory: '기억·관계', models: '모델 목록', credits: '잔액 조회', scene: '이미지 프롬프트' }
 const dateFormat = new Intl.DateTimeFormat('ko-KR', {
   month: 'short',
   day: 'numeric',

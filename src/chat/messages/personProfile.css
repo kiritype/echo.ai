@@ -1,0 +1,59 @@
+.person-profile {
+  padding-bottom: 22px;
+  overflow-wrap: anywhere;
+}
+.person-profile-heading,
+.person-profile-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.person-profile-actions {
+  justify-content: flex-end;
+}
+.person-profile button {
+  font-size: 13px;
+}
+.person-profile-info {
+  display: grid;
+  grid-template-columns: 85px minmax(0, 1fr);
+  margin: 0;
+  padding: 16px;
+  gap: 10px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--bg);
+  font-size: 14px;
+}
+.person-profile-info dt {
+  font-size: 13px;
+  color: var(--muted);
+}
+.person-profile-description,
+.person-profile-info dd {
+  margin: 0;
+  white-space: pre-wrap;
+}
+.person-profile-description {
+  line-height: 1.75;
+}
+@media (max-width: 500px) {
+  .person-profile-info {
+    padding: 12px;
+    grid-template-columns: 69px minmax(0, 1fr);
+    gap: 8px;
+  }
+  .person-profile-actions button {
+    flex: 1 1 auto;
+  }
+}
+@media (pointer: coarse) {
+  .person-profile button {
+    min-height: 44px;
+  }
+  .person-profile textarea {
+    font-size: 16px;
+  }
+}

@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import type { UsageTotals } from '../../shared/chat/usage.ts'
 import { useCostDisplay } from '../shared/ui/CostDisplay.tsx'
-import { cost, metrics, metricValue, type Metric } from './analysis.ts'
+import { cost, languageMetrics, metrics, metricValue, type Metric } from './analysis.ts'
 
 export const count = (n: number) => n.toLocaleString('ko-KR')
 export const tokens = (sum: number, known: number) => (known ? count(sum) : '미확인')
@@ -13,7 +13,7 @@ export function Switch<T extends string>({
   change,
 }: {
   label: string
-  options: Record<T, string>
+  options: Partial<Record<T, string>>
   value: T
   change: (key: T) => void
 }) {
@@ -30,6 +30,13 @@ export function Switch<T extends string>({
 
 export function UsageSummary({ total: t }: { total: UsageTotals }) {
   const { money, detail } = useCostDisplay()
+  if (!t.requests && t.images)
+    return (
+      <section className="usage-line" aria-label="그림 생성 요약" aria-live="polite">
+        <h2>그림 {count(t.images)}장 완성</h2>
+        <small>다시 그린 횟수를 포함합니다. 보조 모델을 사용한 경우 ‘장면 설명’에서 토큰을 확인하세요.</small>
+      </section>
+    )
   const known = t.reported + t.estimated
   const missing = t.requests - known
   const average = (sum: number, measured: number) => {
@@ -66,6 +73,16 @@ export function UsageSummary({ total: t }: { total: UsageTotals }) {
         </div>
       </div>
       <div className="usage-basis">
+        {t.sceneRequests > 0 && (
+          <span>
+            언어 모델 요청 중 장면 설명 <b>{count(t.sceneRequests)}건</b>
+          </span>
+        )}
+        {t.images > 0 && (
+          <span>
+            완성된 그림 <b>{count(t.images)}장</b> · 다시 그리기 포함
+          </span>
+        )}
         {t.reported > 0 && (
           <span>
             제공사 보고 {count(t.reported)}건 <b>{detail(t.reportedUsd)}</b>
@@ -113,7 +130,10 @@ export function UsageTrend({
   select: (day: string) => void
 }) {
   const { money } = useCostDisplay()
-  const [metric, setMetric] = useState<Metric>('cost')
+  const [choice, setMetric] = useState<Metric>('cost')
+  const onlyImages = days.every(([, t]) => !t.requests)
+  const hasImages = days.some(([, t]) => t.images > 0)
+  const metric = onlyImages ? 'images' : choice === 'images' && !hasImages ? 'cost' : choice
   const chart = useRef<HTMLDivElement>(null)
   const [scrollable, setScrollable] = useState(false)
   const latest = days.at(-1)?.[0]
@@ -142,8 +162,15 @@ export function UsageTrend({
   return (
     <section>
       <div className="usage-line">
-        <h2>일별 추이</h2>
-        <Switch label="일별 기준" options={metrics} value={metric} change={setMetric} />
+        <h2>{onlyImages ? '일별 그림 생성' : '일별 추이'}</h2>
+        {!onlyImages && (
+          <Switch
+            label="일별 기준"
+            options={hasImages ? metrics : languageMetrics}
+            value={metric}
+            change={setMetric}
+          />
+        )}
       </div>
       <div className="usage-trend" data-metric={metric} ref={chart}>
         {days.map(([day, t]) => {
@@ -154,10 +181,12 @@ export function UsageTrend({
               : metric === 'tokens' && (t.inputs < t.requests || t.outputs < t.requests)
           const amount =
             value === undefined
-              ? '미확인'
+              ? t.requests
+                ? '미확인'
+                : '—'
               : metric === 'cost'
                 ? money(value)
-                : count(value) + (metric === 'requests' ? '건' : '')
+                : count(value) + (metric === 'requests' ? '건' : metric === 'images' ? '장' : '')
           const description =
             day +
             ' · ' +
@@ -187,7 +216,7 @@ export function UsageTrend({
         <small>
           {scrollable ? '좌우로 넘겨 날짜를 선택하세요.' : '날짜를 눌러 하루만 볼 수 있어요.'} 기록이 있는
           날만 표시합니다.
-          {metric !== 'requests' && ' * 일부 미확인'}
+          {(metric === 'tokens' || metric === 'cost') && ' * 일부 미확인'}
         </small>
         {selected && (
           <button className="usage-link" onClick={() => select('')}>

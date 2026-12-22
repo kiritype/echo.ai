@@ -145,7 +145,8 @@ export async function summarize(db: Store, room: Room, s: Settings, bot: Bot, wo
   const p = room.prefs
   const previousIds: string[] = []
   const owners: RecordingOwners = new Map()
-  const spec = recordingContext(bot, room, s, previousIds, owners)
+  const relationEvidence = new Map<number, string>()
+  const spec = recordingContext(bot, room, s, { previousIds, owners, relationEvidence })
   const model = s.separate ? s.memory : { ...s.chat, temperature: memoryDefaults.temperature }
   const processed = room.processed + spec.consumed
   const throughTurn = completedTurns(room.messages, processed)
@@ -175,6 +176,8 @@ export async function summarize(db: Store, room: Room, s: Settings, bot: Bot, wo
           throughTurn,
           previousIds,
           owners,
+          relationEvidence,
+          formerPersonas: db.formerPersonaNames(room.id),
           distinguishNamesakes: labEnabled(s, 'namesakes', p),
         },
         (chunk) => chunks.push(chunk),

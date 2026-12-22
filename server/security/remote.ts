@@ -32,7 +32,7 @@ const options = {
   path: '/',
 } as const
 const roomRead =
-  /^\/api\/rooms\/[0-9a-f-]{36}(?:\/(?:receipts(?:\/memory\/\d+)?|memory-context|history|relations))?$/
+  /^\/api\/rooms\/[0-9a-f-]{36}(?:\/(?:receipts(?:\/memory\/\d+)?|memory-context|history|relations|people))?$/
 const roomWrite = /^\/api\/rooms\/[0-9a-f-]{36}\/(?:send|stop|context|delete|branch)$/
 const roomEdit =
   /^\/api\/rooms\/[0-9a-f-]{36}\/(?:prefs|cast|guests|memory|summarize|turn-recall|edit|delete-pair)$/
@@ -46,6 +46,7 @@ function mobileRoute(method: string, path: string) {
   if (method === 'GET')
     return (
       roomRead.test(path) ||
+      /^\/api\/rooms\/[0-9a-f-]{36}\/illustrations(?:\/[0-9a-f-]{36})?$/.test(path) ||
       workRead.test(path) ||
       media.test(path) ||
       isUploadUrl(path) ||

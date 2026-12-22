@@ -15,6 +15,7 @@ type Props = {
   saving: boolean
   error: string
   edit: () => void
+  inspect: (subject?: string) => void
   toggle: (ids: string[], enabled: boolean) => void
 }
 
@@ -26,6 +27,7 @@ function Person({
   enabled,
   locked,
   toggle,
+  inspect,
 }: {
   person: Character
   label: string
@@ -34,6 +36,7 @@ function Person({
   enabled: boolean
   locked: boolean
   toggle: Props['toggle']
+  inspect: Props['inspect']
 }) {
   const [expanded, show] = useState(false)
   return (
@@ -42,11 +45,12 @@ function Person({
         <button
           type="button"
           className="cast-toggle"
-          aria-pressed={enabled}
-          aria-label={label}
+          data-enabled={enabled}
+          aria-label={label + ' 인물 관리'}
+          aria-haspopup="dialog"
           disabled={locked}
-          title={label + (enabled ? ' · 이 방에서 끄기' : ' · 이 방에서 켜기')}
-          onClick={() => toggle([person.id], !enabled)}
+          title={label + ' 인물 관리'}
+          onClick={() => inspect('cast:' + person.id)}
         >
           {person.avatar ? (
             <img className="portrait" src={person.avatar} alt="" loading="lazy" />
@@ -59,6 +63,17 @@ function Person({
             <CharacterLabel name={person.name} label={label} />
           </span>
           {guest && <span className="cast-tag">방 전용</span>}
+        </button>
+        <button
+          type="button"
+          role="switch"
+          className="cast-participation"
+          aria-checked={enabled}
+          aria-label={label + ' 참여'}
+          title={label + (enabled ? ' · 이 방에서 끄기' : ' · 이 방에서 켜기')}
+          disabled={locked}
+          onClick={() => toggle([person.id], !enabled)}
+        >
           <span className="cast-switch" aria-hidden="true" />
         </button>
         <button
@@ -104,6 +119,7 @@ export function RoomCast({
   error,
   edit,
   toggle,
+  inspect,
 }: Props) {
   const [query, search] = useState('')
   const [collapsed, fold] = useState<Set<string>>(() => new Set())
@@ -167,7 +183,7 @@ export function RoomCast({
           ? '저장 중…'
           : locked
             ? '생성이나 편집이 끝나면 바꿀 수 있어요.'
-            : '이름을 누르면 이 방에서만 켜거나 끄고 바로 저장합니다.'}
+            : '이름을 누르면 상세 정보가 열립니다. 참여 스위치는 바로 저장됩니다.'}
       </small>
       <div className="cast-list" aria-busy={saving}>
         {matches.map(({ key, name, members }) => {
@@ -231,6 +247,7 @@ export function RoomCast({
                     enabled={!off.has(person.id)}
                     locked={locked}
                     toggle={toggle}
+                    inspect={inspect}
                   />
                 ))}
             </div>

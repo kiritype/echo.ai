@@ -12,19 +12,22 @@ import {
   ArrowLeft,
   Menu,
   PanelRight,
+  Image as ImageIcon,
+  ImageOff,
 } from 'lucide-react'
 import type { SessionDrawer } from './session/useSessionDrawer.ts'
 import type { Panel } from './session/sessionTypes.ts'
 import { RouterBalance } from '../app/RouterBalance.tsx'
 
 type Props = {
+  illustrations?: { enabled: boolean; toggle: () => void }
   turns?: number
   pendingJobs?: number
   title: string
   renameButton: Ref<HTMLButtonElement>
   rename: () => void
   drawer: SessionDrawer
-  cast: { onCount: number; total: number }
+  cast: { onCount: number; total: number; open: () => void }
   locked: boolean
   searching: boolean
   toggleSearch: () => void
@@ -33,6 +36,7 @@ type Props = {
 }
 
 export function ChatHeader({
+  illustrations,
   turns,
   pendingJobs,
   title,
@@ -91,6 +95,21 @@ export function ChatHeader({
       </button>
       {!!turns && <small className="head-turn">{turns}턴</small>}
       <div className="spacer" />
+      {illustrations && (
+        <button
+          className="scene-switch"
+          title={'장면 일러스트 ' + (illustrations.enabled ? '끄기' : '켜기')}
+          aria-label="장면 일러스트"
+          role="switch"
+          aria-checked={illustrations.enabled}
+          disabled={locked || hasDraft || savingCast}
+          onClick={illustrations.toggle}
+        >
+          {illustrations.enabled ? <ImageIcon size={16} /> : <ImageOff size={16} />}
+          <span>장면 일러스트</span>
+          <i aria-hidden="true" />
+        </button>
+      )}
       <button
         className="icon focus-toggle"
         title="집중 모드"
@@ -139,12 +158,11 @@ export function ChatHeader({
       </button>
       <button
         className="cast-shortcut"
-        title="등장인물"
-        aria-label={`등장인물 ${onCount}명 켜짐 / 전체 ${total}명`}
-        aria-expanded={tab === 'cast'}
-        aria-controls={tab ? 'session-settings' : undefined}
-        disabled={panelState === 'busy'}
-        onClick={() => (tab === 'cast' ? closeDrawer() : panel('cast'))}
+        title="인물 관리"
+        aria-label={`인물 관리 · ${onCount}명 참여 / 전체 ${total}명`}
+        aria-haspopup="dialog"
+        disabled={locked || hasDraft || savingCast}
+        onClick={cast.open}
       >
         <Users size={16} />
         <span>

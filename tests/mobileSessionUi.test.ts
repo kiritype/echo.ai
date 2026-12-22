@@ -52,7 +52,8 @@ test('paired mobile chat shares work, vault, model and room controls without cre
     )
   const header = renderHeader(false)
   assert.match(header, /title="채팅방 설정"/)
-  assert.match(header, /title="등장인물"/)
+  assert.match(header, /title="인물 관리"/)
+  assert.doesNotMatch(header, /appearance-shortcut/)
   assert.match(header, /두 번째 세션<\/button><button[^>]*aria-label="세션 이름 변경"/)
   assert.doesNotMatch(header, /작품 편집|aria-label="세션 이름 변경"[^>]*disabled/)
   assert.match(renderHeader(true), /aria-label="세션 이름 변경"[^>]*disabled/)
@@ -80,7 +81,7 @@ test('paired mobile chat shares work, vault, model and room controls without cre
     }),
   )
   assert.match(menu, /채팅방 설정/)
-  assert.match(menu, /등장인물/)
+  assert.match(menu, /인물 관리/)
   assert.match(menu, /기억 관리/)
   assert.match(menu, /관계도/)
   assert.match(menu, /작품 편집/)
@@ -141,7 +142,7 @@ test('paired mobile chat shares work, vault, model and room controls without cre
   assert.deepEqual(nav(reading), [
     '읽기·표시',
     '입출력',
-    '등장인물',
+    '인물 관리',
     '페르소나',
     '기억·관계',
     '노트',
@@ -155,7 +156,8 @@ test('paired mobile chat shares work, vault, model and room controls without cre
   assert.match(output, /<strong>전체 설정<\/strong>/)
   assert.doesNotMatch(output, /test-mask|API 키|type="password"/)
   const cast = render('cast')
-  assert.match(cast, /aria-label="나래"/)
+  assert.match(cast, /aria-label="나래 인물 관리"/)
+  assert.match(cast, /role="switch"[^>]+aria-label="나래 참여"/)
   assert.match(cast, /작품에서 편집/)
   const persona = render('persona')
   assert.match(persona, /aria-label="페르소나 이름"/)

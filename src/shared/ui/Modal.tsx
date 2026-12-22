@@ -23,6 +23,8 @@ export function Modal({
       style={{ width }}
       onCancel={(e) => {
         e.preventDefault()
+        // A nested dialog rendered through a portal can bubble cancel to its parent.
+        e.stopPropagation()
         close()
       }}
       aria-label={title}

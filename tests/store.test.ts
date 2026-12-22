@@ -290,6 +290,12 @@ label에는 from이 to에게 갖는 지속적인 관계나 태도(동료, 신뢰
     assert.deepEqual(new Store(store.db).settings, expected)
   }
 
+  const priorRelation = `[관계 기록] turns와 previousRelations를 비교해 새로 확인된 관계나 지속적인 변화만 relations에 기록하세요.
+from은 태도나 입장의 주체, to는 그 대상입니다. participants의 서로 다른 이름을 그대로 쓰세요. user는 userName입니다. 반대 방향은 별도 근거가 있어야 합니다.
+label은 현재 관계나 태도(동료, 신뢰, 경계 등)로 짧게 쓰세요. detail에는 누가 어떤 행동이나 말을 했고 신뢰·애착·반감·동맹·주도권·허용 범위가 어떻게 달라졌는지 적으세요. 결정적 대사는 짧게 그대로 인용하세요.
+방향마다 최종 상태만 한 번 쓰세요. 제안은 제안으로 남기고 일회성 행동·침묵·가정만으로 관계나 동의를 추정하지 마세요.`
+  verify(memoryPrompt, priorRelation, memoryPrompt, relationPrompt)
+  verify(memoryPrompt, priorRelation + ' ')
   verify(oldMemory, oldRelation, memoryPrompt, relationPrompt)
   verify(oldMemory, oldRelation + ' ', memoryPrompt)
   verify(oldMemory + '\n', oldRelation, oldMemory + '\n', relationPrompt)
