@@ -309,7 +309,9 @@ export function SessionPanel({
             onJump={(i) => pinnedTurns?.onJump(i)}
           />
         )}
-        {active === 'receipts' && <ReceiptContent key={room.updated + ':' + receiptKey} roomId={room.id} />}
+        {active === 'receipts' && (
+          <ReceiptContent key={room.updated + ':' + receiptKey} roomId={room.id} botId={room.botId} />
+        )}
         {active === 'reading' && <ReadingSettings prefs={prefs} edit={edit} workFormat={bot.speakerFormat} />}
         {active === 'cast' && cast}
         {section === 'output' && (

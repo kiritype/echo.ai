@@ -586,6 +586,18 @@ test('a paired phone edits room settings and cast without changing the work, glo
   assert.deepEqual((await pc(path)).prefs, reset.prefs)
 })
 
+test('usage statistics require pairing and grant only read access on the phone', async (t) => {
+  const { pc, phone, start, pair } = await setup(t)
+  const code = await start()
+  await phone('usage', undefined, 401)
+  await pair(code)
+  const report = await phone('usage')
+  assert.deepEqual(report.groups, [])
+  assert.deepEqual(report, await pc('usage'))
+  await phone('usage', {}, 403)
+  await phone('usage/raw', undefined, 403)
+})
+
 test('PC and phone share cost display preferences across restarts and reject invalid edits', async (t) => {
   const { pc, phone, start, pair, restart } = await setup(t)
   const { settings } = await pc('library')

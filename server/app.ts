@@ -13,6 +13,7 @@ import { completedTurns, maxOnceTurns, memoryInterval } from '../shared/types.ts
 import { roomOverrides } from '../labs/registry.ts'
 import type { Room, Turn, Settings } from '../shared/types.ts'
 import { SaveConflict, Store } from './storage/store.ts'
+import { usageReport } from './chat/usageReport.ts'
 import { workBodyLimit } from '../shared/works/size.ts'
 import { createEmbeddings } from './embeddings/embeddings.ts'
 import { galleryFile, readGallery, saveGallery } from './media/gallery.ts'
@@ -329,6 +330,9 @@ export function createApp(
   })
   app.get('/api/rooms/:id/history', (req, res) => {
     res.json(db.history('room:' + req.params.id))
+  })
+  app.get('/api/usage', (_, res) => {
+    res.json(usageReport(db.db))
   })
   app.get('/api/rooms/:id/receipts', (req, res) => {
     res.json(db.receipts(req.params.id))

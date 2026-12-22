@@ -27,6 +27,7 @@ import { isSettingsTab, type SettingsTab } from '../settings/SettingsNavigation.
 import { SettingsPanel } from '../settings/SettingsPanel.tsx'
 import { LabProvider } from '../settings/labs/LabContext.tsx'
 import { AppMenu } from './Program.tsx'
+import { UsagePage } from '../usage/UsagePage.tsx'
 import { StartRoom, type NewChat } from '../library/StartRoom.tsx'
 import { VaultPanel } from '../vault/VaultPanel.tsx'
 import { ActorLibraryPanel } from '../vault/characters/ActorLibrary.tsx'
@@ -119,10 +120,11 @@ export function App() {
   const pending = jobs.filter(running)
   const [page, id, mode] = route.split('/')
   const configuring = page === 'settings'
+  const usage = page === 'usage'
   const editing = page === 'edit'
   const chatMode = isRoom(route)
   const resources = isResource(page)
-  const home = !chatMode && !configuring && !editing && !resources
+  const home = !chatMode && !configuring && !usage && !editing && !resources
   const tab = isSettingsTab(id) ? id : 'models'
   const card = library?.bots.find((b) => b.id === (editing ? id : room?.botId))
   const { work: bot, pending: loadingWork, refreshError } = useWork(card, editing ? 'edit' : 'chat')
@@ -193,7 +195,7 @@ export function App() {
       }
       guard.current = ''
       if (previous.startsWith('edit/') && !next.startsWith('edit/')) opened.current = undefined
-      if (!/^(edit|settings)\//.test(previous)) {
+      if (!/^(edit|settings|usage)(?:\/|$)/.test(previous)) {
         returnTo.current = previous
         if (!isResource(previous)) conversation.current = previous
       }
@@ -463,7 +465,7 @@ export function App() {
               <button className="icon" title="대화 목록" aria-label="대화 목록" onClick={homePage}>
                 <ArrowLeft size={19} />
               </button>
-            ) : configuring ? (
+            ) : configuring || usage ? (
               <button className="icon" onClick={back} title="돌아가기">
                 <ArrowLeft size={19} />
               </button>
@@ -478,8 +480,8 @@ export function App() {
                 echo<span>.ai</span>
               </span>
             </button>
-            {configuring ? (
-              <b className="top-title">전체 설정</b>
+            {configuring || usage ? (
+              <b className="top-title">{usage ? '사용 통계' : '전체 설정'}</b>
             ) : (
               <Navigation
                 page={page}
@@ -534,6 +536,7 @@ export function App() {
           </>
         )}
         <AppMenu
+          openUsage={() => navigate('usage')}
           openSettings={() => openSettings('program')}
           logout={
             remote
@@ -576,7 +579,9 @@ export function App() {
         key={configuring ? 'settings' : route}
         className={home ? 'desk-main' : resources ? 'resource-main ' + page + '-main' : ''}
       >
-        {page === 'actors' ? (
+        {usage ? (
+          <UsagePage initialBot={id} revision={completed} library={library} />
+        ) : page === 'actors' ? (
           <ActorLibraryPanel onDirty={setSettingsDirty} />
         ) : page === 'gallery' ? (
           <GalleryPage onDirty={setSettingsDirty} />

@@ -53,6 +53,7 @@ function mobileRoute(method: string, path: string) {
       path.startsWith('/images/') ||
       [
         '/api/library',
+        '/api/usage',
         '/api/actors',
         '/api/vault',
         '/api/gallery',
