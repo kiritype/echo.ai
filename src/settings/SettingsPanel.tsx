@@ -2,7 +2,6 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { ArrowRight, Cable, Check, Coins, RotateCcw } from 'lucide-react'
 import {
   defaultPrompts,
-  providers,
   type Library,
   type ModelConnection,
   type Provider,
@@ -24,7 +23,7 @@ import { ModelAssignments } from './models/ModelAssignments.tsx'
 import { vertexTarget } from '../../shared/models/vertexTarget.ts'
 import { needKey } from '../../shared/models/modelChoices.ts'
 import { cacheModels, requestBudget } from '../../shared/models/modelCatalog.ts'
-import { Connections, useCatalogs } from './models/ModelConnections.tsx'
+import { Connections, newConnection, useCatalogs } from './models/ModelConnections.tsx'
 import type { QuickProvider } from './models/ProviderMark.tsx'
 import { errorText } from '../shared/api/api.ts'
 import { SecurityPanel } from './security/SecurityPanel.tsx'
@@ -117,18 +116,6 @@ function PromptFields({ draft, edit }: { draft: Settings; edit: (patch: Partial<
       </div>
     </>
   )
-}
-
-function newConnection(
-  provider: Provider,
-  connections: ModelConnection[],
-  defaults: Library['defaults'],
-): ModelConnection {
-  const base = providers[provider]
-  const names = new Set(connections.map((item) => item.name))
-  let name = base
-  for (let i = 2; names.has(name); i++) name = base + ' ' + i
-  return { id: crypto.randomUUID(), provider, baseUrl: defaults[provider], name, apiKey: '' }
 }
 
 export function SettingsPanel({

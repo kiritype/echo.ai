@@ -29,6 +29,18 @@ export type Catalog = {
 }
 export const needsKey = keyRequired
 
+export function newConnection(
+  provider: Provider,
+  connections: ModelConnection[],
+  defaults: Record<Provider, string>,
+): ModelConnection {
+  const base = providers[provider]
+  const names = new Set(connections.map((item) => item.name))
+  let name = base
+  for (let i = 2; names.has(name); i++) name = base + ' ' + i
+  return { id: crypto.randomUUID(), provider, baseUrl: defaults[provider], name, apiKey: '' }
+}
+
 export function useCatalogs(
   canInspect: (item: ModelConnection) => boolean,
   draft: ConnectedSettings,
@@ -129,6 +141,7 @@ export function useCatalogs(
         put({ options, reviewed: data.reviewed, partial: data.partial })
       }
       if (flexProvider(connection) && options.some((o) => o.info?.flex)) refreshed()
+      return options
     } catch (e) {
       if (!controller.signal.aborted)
         put(
@@ -164,7 +177,7 @@ export function InspectButton({ item, registry }: { item: ModelConnection; regis
   )
 }
 
-function OpenRouterApproval({ id, accept }: { id: string; accept: (receipt: string) => void }) {
+export function OpenRouterApproval({ id, accept }: { id: string; accept: (receipt: string) => void }) {
   const { status } = useSecurity()
   const [pending, setPending] = useState<{ url: string; receipt: string }>()
   const [limit, setLimit] = useState('')

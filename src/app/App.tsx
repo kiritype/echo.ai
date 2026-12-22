@@ -708,6 +708,7 @@ export function App() {
           ))
         ) : (
           <Library
+            saveSettings={update}
             refresh={remote ? () => run(refresh) : undefined}
             library={library}
             group={group}
