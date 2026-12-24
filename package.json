@@ -1,0 +1,17 @@
+{
+  "name": "echo-ai-catalog",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=24.16.0" },
+  "scripts": {
+    "test": "node --test catalog.test.mjs",
+    "build": "node build.mjs",
+    "catalog:check": "wrangler deploy --dry-run"
+  },
+  "dependencies": {
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "wrangler": "4.173.1"
+  }
+}
