@@ -1,0 +1,9 @@
+node_modules/
+manual/dist/
+.wrangler/
+.npm-cache/
+*.log
+.env*
+.dev.vars*
+/AGENTS.md
+/private-notes/
