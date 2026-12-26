@@ -3,9 +3,6 @@ import { z } from 'zod'
 import { mkdirSync } from 'node:fs'
 import { registerMedia, sendUpload } from './media/media.ts'
 import { registerReplyImages } from './media/replyImages.ts'
-import { registerIllustrations } from './media/illustrations.ts'
-import { registerAppearances } from './media/appearances.ts'
-import { sceneStream } from '../labs/illustrations/scene.ts'
 import type { UsageEntry } from '../shared/securityTypes.ts'
 import { activeModel, runsLocally } from '../shared/models/modelRoutes.ts'
 import { roomTier } from '../shared/models/serviceTier.ts'
@@ -23,6 +20,7 @@ import { galleryFile, readGallery, saveGallery } from './media/gallery.ts'
 import { displayAssets, galleryKey, localImagePath, referencedPaths } from '../shared/works/gallery.ts'
 import { allowsExpressions } from '../shared/characters/actors.ts'
 import { guestChangeSchema, readActors, saveActors, withGuests } from './works/actors.ts'
+import { roster } from './works/people.ts'
 import { promotePerson } from './works/promotePerson.ts'
 import { forRoom, toggleCast } from '../shared/characters/cast.ts'
 import { modelInfo, requestBudget, roomInput } from '../shared/models/modelCatalog.ts'
@@ -57,10 +55,12 @@ import {
 } from './models/connections.ts'
 import { inspectModels, listModels } from './models/providers.ts'
 import { createFlexCatalog } from './models/flexCatalog.ts'
+import { createModelReference } from './models/modelReference.ts'
 import { relationTimeline } from './memory/relations.ts'
 import { memoryChanges } from './chat/turnReceipts.ts'
 import { config, roomInstructions, turnSelection, compose, recordingContext } from './chat/context.ts'
 import { generateForRoom, summarize } from './chat/generation.ts'
+import { preserveEdits, type SavedEdits } from './chat/pendingMemory.ts'
 
 function message(error: unknown) {
   if (error instanceof z.ZodError) {
@@ -97,6 +97,7 @@ export function createApp(
   const credits = createOpenRouterCredits(options.usage)
   const jobs = new JobManager(db, options.usage, credits.invalidate)
   const flexCatalog = createFlexCatalog()
+  const modelReference = createModelReference(dataDir)
   const engine = options.embeddings ?? createEmbeddings()
   let generation = 0
   // Settings are replaced as one snapshot, including credential updates. Keep the
@@ -113,14 +114,22 @@ export function createApp(
     return { ...db.library(req.query.view === 'cards', fullId), settingsRevision: settingsRevision() }
   }
   const roomBot = (room: Room) => forRoom(db.bot(room.botId), room.prefs)
-  function checkWritable(room: Pick<Room, 'id' | 'updated'>, baseUpdated?: unknown) {
-    if (jobs.has(room.id)) throw new Error('이 채팅방에서 응답을 생성 중입니다.')
-    if (baseUpdated !== undefined && baseUpdated !== room.updated)
-      throw new Error('대화 또는 기억이 변경되었습니다. 채팅방을 다시 열어 최신 기록을 확인해 주세요.')
+  // Editors can save during a job, but never overwrite a newer room snapshot.
+  // Transcript mutations and a second generation still require an idle room.
+  function checkEdit(room: Pick<Room, 'id' | 'updated'>, baseUpdated?: unknown) {
+    if ((baseUpdated !== undefined || jobs.has(room.id)) && baseUpdated !== room.updated)
+      throw new SaveConflict('대화 또는 기억이 변경되었습니다. 최신 기록을 확인해 주세요.')
+  }
+  function editable(id: string, baseUpdated: unknown) {
+    const room = db.room(id)
+    checkEdit(room, baseUpdated)
+    return room
   }
   function writable(id: string, baseUpdated?: unknown) {
+    if (jobs.has(id)) throw new Error('이 채팅방에서 응답을 생성 중입니다.')
     const room = db.room(id)
-    checkWritable(room, baseUpdated)
+    if (baseUpdated !== undefined && baseUpdated !== room.updated)
+      throw new Error('대화 또는 기억이 변경되었습니다. 채팅방을 다시 열어 최신 기록을 확인해 주세요.')
     return room
   }
   app.disable('x-powered-by')
@@ -167,8 +176,6 @@ export function createApp(
   app.use('/api', express.json({ limit: '6mb' }))
   registerMedia(app, dataDir, options.mediaKey)
   registerReplyImages(app, db.db, undefined, jobs)
-  const illustrations = registerIllustrations(app, db, jobs, dataDir, options.mediaKey, options.isPaired)
-  registerAppearances(app, db, options.isPaired)
   app.get(/^\/images\//i, (req, res) => {
     const path = localImagePath(req.path)
     return sendUpload(res, dataDir, path && galleryFile(db.db, path), options.mediaKey)
@@ -245,6 +252,7 @@ export function createApp(
     }
     const saved = db.settings
     flexCatalog.validate(next, saved)
+    modelReference.validate(next, saved)
     db.transaction(() => {
       if (baseRevision !== undefined && baseRevision !== settingsRevision())
         throw new SaveConflict(
@@ -257,7 +265,6 @@ export function createApp(
       credits.reset()
       jobs.routerChanged()
     }
-    if (!db.settings.labs?.illustrations) illustrations.cancelWaiting()
     connections?.forEach((item) => approval.consume(item.apiKey))
     res.json(libraryResponse(req))
   })
@@ -292,8 +299,11 @@ export function createApp(
               .slice(0, 2)
               .map((m) => m.model),
           ]
-      const extra = await flexCatalog.refresh(resolved, options, selected, signal, detail)
-      res.json({ models: options.map((entry) => entry.id), options, ...extra })
+      const [extra, reference] = await Promise.all([
+        flexCatalog.refresh(resolved, options, selected, signal, detail),
+        detail ? undefined : modelReference.refresh(resolved, options, signal),
+      ])
+      res.json({ models: options.map((entry) => entry.id), options, ...extra, reference })
     } else res.json({ models: await listModels(resolved, cancelOnClose(res)) })
   })
   app.post('/api/bots', (req, res) => {
@@ -355,11 +365,10 @@ export function createApp(
   })
   app.post('/api/rooms/:id/prefs', (req, res) => {
     const room = db.roomSettings(req.params.id)
-    checkWritable(room, req.body.baseUpdated)
+    checkEdit(room, req.body.baseUpdated)
     const prefs = prefsSchema.parse(req.body.prefs)
-    if (prefs.illustrations === undefined) prefs.illustrations = room.prefs.illustrations
-    if (prefs.illustrations && !room.prefs.illustrations && !db.settings.labs?.illustrations)
-      throw Error('먼저 실험실에서 장면 일러스트를 켜세요.')
+    if (prefs.autoRegisterCharacters === undefined)
+      prefs.autoRegisterCharacters = room.prefs.autoRegisterCharacters
     // A pre-upgrade tab omits the field. New clients send {} to clear both.
     if (prefs.flex === undefined) prefs.flex = room.prefs.flex
     const settings = db.settings
@@ -417,7 +426,6 @@ export function createApp(
       guestImages: room.prefs.guestImages,
     }
     const updated = db.savePrefs(room, title, nextPrefs)
-    if (room.prefs.illustrations && !nextPrefs.illustrations) illustrations.cancelWaiting(room.id)
     if (req.query.view !== 'changes') return res.json(db.room(room.id))
     const chunks =
       nextPrefs.summaryLength === room.prefs.summaryLength
@@ -427,19 +435,21 @@ export function createApp(
   })
   app.post('/api/rooms/:id/guests', (req, res) => {
     const change = guestChangeSchema.parse(req.body)
-    const room = writable(req.params.id, change.baseUpdated)
+    const room = editable(req.params.id, change.baseUpdated)
     db.savePrefs(room, room.title, withGuests(db.bot(room.botId), room.prefs, change))
     res.json(db.room(room.id))
+  })
+  app.get('/api/rooms/:id/people', (req, res) => {
+    res.json(roster(db, uuidSchema.parse(req.params.id)))
   })
   app.post('/api/rooms/:id/people/promote', (req, res) => {
     if (options.isPaired?.(req)) throw Error('인물 등록은 Echo를 실행한 PC에서만 할 수 있습니다.')
     const id = req.params.id
-    if (jobs.has(id)) throw Error('이 채팅방에서 응답을 생성 중입니다.')
     res.json(db.transaction(() => promotePerson(db, id, req.body)))
   })
   app.post('/api/rooms/:id/cast', (req, res) => {
     const { ids, enabled, baseUpdated } = castChangeSchema.parse(req.body)
-    const room = writable(req.params.id, baseUpdated)
+    const room = editable(req.params.id, baseUpdated)
     const disabledCharacterIds = toggleCast(
       roomBot(room).characters,
       room.prefs.disabledCharacterIds,
@@ -515,12 +525,12 @@ export function createApp(
     const { answerId, mode, baseUpdated } = z
       .object({ answerId: uuidSchema, mode: z.enum(['pin', 'exclude', 'auto']), baseUpdated: z.int() })
       .parse(req.body)
-    const room = writable(req.params.id, baseUpdated)
+    const room = editable(req.params.id, baseUpdated)
     db.setTurnRecall(room, answerId, mode)
     res.json(db.room(room.id))
   })
   app.post('/api/rooms/:id/memory', (req, res) => {
-    const room = writable(req.params.id, req.body.baseUpdated)
+    const room = editable(req.params.id, req.body.baseUpdated)
     db.transaction(() => db.saveMemory(room, snapshotSchema.parse(req.body), '직접 편집'))
     res.json(db.room(room.id))
   })
@@ -581,22 +591,12 @@ export function createApp(
     const selection = turnSelection(room, pos, request.onceIds)
     const version = generation
     const messages = room.messages.slice(0, pos).concat(turns)
-    const sceneMode = illustrations.plan(room, s)
-    const context = await compose(
-      engine,
-      bot,
-      source,
-      s,
-      messages,
-      selection,
-      retryGuidance,
-      retry ? 'manual' : sceneMode,
-    )
+    const context = await compose(engine, bot, source, s, messages, selection, retryGuidance)
     // Locking, changing the model or editing the story while a cold worker starts invalidates this request.
     if (version !== generation || db.settings !== s || !isDeepStrictEqual(roomBot(source), bot))
       throw new Error('설정이나 작품이 변경되었습니다. 채팅방을 다시 열어 주세요.')
     if (!db.roomUnchanged(room)) throw new Error('대화가 변경되었습니다. 다시 확인해 주세요.')
-    return { pos, turns, bot, context, sceneMode }
+    return { pos, turns, bot, context }
   }
   app.post('/api/rooms/:id/context', async (req, res) => {
     const request = contextRequest.parse(req.body)
@@ -616,7 +616,7 @@ export function createApp(
     if (count !== room.count) throw new Error('대화가 변경되었습니다. 채팅방을 다시 열어 주세요.')
     if (!retry && !request.content) throw new Error('보낼 내용을 입력해 주세요.')
     assertModelConsent(s, 'chat')
-    const { pos, turns, bot, context, sceneMode } = await prepareChat(room, s, request)
+    const { pos, turns, bot, context } = await prepareChat(room, s, request)
     if (res.destroyed) return
     if (jobs.has(room.id)) throw new Error('이 채팅방에서 응답을 생성 중입니다.')
     const { pinShortfall } = context
@@ -655,12 +655,10 @@ export function createApp(
       turns[0]?.content ?? '',
       jobId,
       async (work) => {
-        const stream = sceneStream(sceneMode, work.delta)
-        let scene: string | undefined
-        let draw = false
+        let edited: SavedEdits | undefined
         await generateForRoom(
           db,
-          { ...work, delta: stream.delta },
+          work,
           {
             roomId: room.id,
             model,
@@ -671,11 +669,8 @@ export function createApp(
             batchId,
             position: pos + turns.length,
           },
-          (text) => {
-            const parsed = stream.finish(text)
-            scene = parsed.scene
-            draw = !!parsed.draw
-            turns.push({ role: 'assistant', content: setStatusTurn(bot, parsed.answer, context.turnNumber) })
+          (answer) => {
+            turns.push({ role: 'assistant', content: setStatusTurn(bot, answer, context.turnNumber) })
             const activated = new Set(context.activatedCharacters)
             const available = displayAssets(
               { ...bot, characters: bot.characters.filter((c) => activated.has(c.id)) },
@@ -684,24 +679,32 @@ export function createApp(
                 prompt: [bot.prompt || bot.title, roomInstructions(room)].filter(Boolean).join('\n\n'),
               }),
             )
-            // A retry can return the exact same text with the same answer ID.
-            if (retry && room.messageIds?.length) {
-              db.db.prepare('DELETE FROM scene_illustrations WHERE turn_id=?').run(room.messageIds.at(-1)!)
-              db.db.prepare('DELETE FROM scene_prompts WHERE turn_id=?').run(room.messageIds.at(-1)!)
+            if (!db.roomUnchanged(room)) {
+              const current = db.room(room.id)
+              if (!isDeepStrictEqual(room.memory, current.memory))
+                edited = { base: room.memory, saved: current.memory }
             }
             db.replaceAfter(room.id, pos, turns, { available })
+            // A retry rewinds the previous answer's memory. Reapply just the
+            // concurrent edits in the same transaction, retaining the rewound cursor.
+            if (retry && edited) {
+              const restored = db.room(room.id)
+              const memory = preserveEdits(edited.base, edited.saved, restored.memory)
+              if (!isDeepStrictEqual(memory, restored.memory))
+                db.saveMemory(
+                  restored,
+                  { memory, processed: restored.processed },
+                  '다시 생성 중 직접 편집',
+                  'restore',
+                )
+            }
           },
         )
         const saved = db.room(room.id)
-        try {
-          if (!retry) illustrations.auto(saved, s, sceneMode, scene, draw)
-        } catch {
-          // The reply is committed. A full image queue must not fail the chat or its memory update.
-          console.warn('장면 그림을 대기열에 추가하지 못했습니다.')
-        }
         const pending = completedTurns(saved.messages, saved.messages.length, saved.processed)
         const interval = memoryInterval(saved.prefs, s)
-        if (interval > 0 && pending >= interval) await summarize(db, saved, s, bot, work, batchId)
+        if (interval > 0 && pending >= interval)
+          await summarize(db, saved, s, roomBot(saved), work, batchId, edited)
       },
       message,
       background
@@ -716,7 +719,12 @@ export function createApp(
   })
   const handler: ErrorRequestHandler = (err, _req, res, next) => {
     if (res.headersSent || res.destroyed) return next(err)
-    res.status(err instanceof SaveConflict ? 409 : 400).json({ error: message(err) })
+    const issue = err instanceof z.ZodError ? err.issues[0] : undefined
+    const validation = issue && {
+      field: issue.path.join('.'),
+      detail: /[가-힣]/.test(issue.message) ? issue.message : undefined,
+    }
+    res.status(err instanceof SaveConflict ? 409 : 400).json({ error: message(err), validation })
   }
   app.use('/api', handler)
   app.use('/api', (_req, res) => {
@@ -724,12 +732,11 @@ export function createApp(
   })
   function resetApprovals() {
     generation++
-    illustrations.stop()
     credits.reset()
     if (routerTargets(db.settings).length) jobs.routerChanged()
     db.clearSources()
     engine.clear()
     approval.clear()
   }
-  return { app, db, jobs, resetApprovals, importing, illustrations }
+  return { app, db, jobs, resetApprovals, importing }
 }

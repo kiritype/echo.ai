@@ -1,4 +1,5 @@
 import type { ModelConfig, Provider, Turn } from './models/config.ts'
+import type { ModelReference } from './models/reference.ts'
 import type { PromptCache } from './models/promptCache.ts'
 import type { SearchAttribution } from './models/searchChat.ts'
 import type { FlexInfo, FlexTarget, RequestedTier } from './models/serviceTier.ts'
@@ -11,7 +12,6 @@ import type { NameRange } from './chat/names.ts'
 import type { ConditionalLore } from './works/conditionalLore.ts'
 import type { WidgetTuple } from './widgets/widgetTuple.ts'
 import type { LabValues, RoomLabChoices } from '../labs/registry.ts'
-import type { IllustrationConfig } from '../labs/illustrations/config.ts'
 import type { defaultRecall } from './defaults.ts'
 export type { ModelConfig, Provider, Turn }
 export {
@@ -27,6 +27,8 @@ export type Character = {
   id: string
   name: string
   portable?: boolean
+  // Present only on an automatically discovered, still unedited room guest.
+  firstSeenTurn?: number
   actorSource?: VaultSource
   role?: string
   expressionMode?: 'auto' | 'off'
@@ -197,6 +199,9 @@ export type Rates = {
   variable?: boolean
 }
 export type ModelInfo = {
+  reference?: ModelReference
+  // Google AI Studio reports support, but does not enumerate thinking levels.
+  thinking?: boolean
   flex?: FlexInfo
   routerOptions?: RouterReasoning[]
   contextWindow?: number
@@ -221,7 +226,6 @@ export type ModelOption = {
 export type Settings = typeof defaultPrompts & {
   costDisplay?: CostDisplaySettings
   labs?: Partial<LabValues>
-  illustration?: IllustrationConfig
   userName: string
   persona: string
   chat: ModelConfig
@@ -294,8 +298,9 @@ export function copyNote({ id, version, title, content }: VaultItem): Prefs['not
 
 export type Prefs = {
   searchChat?: boolean
+  autoRegisterCharacters?: boolean
+  useWorkTitle?: boolean
   labs?: RoomLabChoices
-  illustrations?: boolean
   disabledCharacterIds?: string[]
   guestCharacters?: Character[]
   guestImages?: Bot['images']

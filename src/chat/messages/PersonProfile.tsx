@@ -1,13 +1,14 @@
+import { t } from '../../i18n/index.ts'
 import { useLayoutEffect, useState } from 'react'
 import { BookMarked, Pencil, UserRoundPlus } from 'lucide-react'
-import type { AppearancePerson } from '../../../labs/illustrations/appearance.ts'
+import type { RoomPerson } from '../../../shared/characters/people.ts'
 import { renderNames } from '../../../shared/chat/names.ts'
 import { activationKeywords, characterNameKey, type Bot, type Room } from '../../../shared/types.ts'
 import './personProfile.css'
 
 type Registration = { target: 'room' | 'vault'; role: string; description: string }
 type Props = {
-  person: AppearancePerson
+  person: RoomPerson
   room: Room
   bot: Bot
   locked: boolean
@@ -48,34 +49,32 @@ function RegisterPerson({ locked, promote, onDirty }: Pick<Props, 'locked' | 'pr
   return (
     <section className="person-profile stack">
       <div>
-        <h3>캐릭터로 등록</h3>
-        <small>이 방에 등록하면 기존 관계와 그림 외형이 이어집니다.</small>
+        <h3>{t('chat.registerCharacter')}</h3>
+        <small>{t('chat.registrationHistoryHint')}</small>
       </div>
       <label className="field">
-        프로필
+        {t('chat.profile')}
         <textarea
           rows={4}
           maxLength={70000}
           disabled={disabled}
           value={description}
           onChange={(e) => describe(e.target.value)}
-          placeholder="성격, 배경, 말투 등 기억할 특징을 적어 주세요."
+          placeholder={t('library.profilePlaceholder')}
         />
       </label>
       <label className="field">
-        이 방의 배역
+        {t('chat.roomRole')}
         <textarea
           rows={2}
           maxLength={3000}
           disabled={disabled}
           value={role}
           onChange={(e) => assign(e.target.value)}
-          placeholder="이 이야기에서 맡은 역할을 적어 주세요."
+          placeholder={t('chat.rolePlaceholder')}
         />
       </label>
-      <small>
-        보관함에는 이름과 직접 쓴 프로필만 저장합니다. 배역, 대화, 관계와 그림 외형은 이 방에 남습니다.
-      </small>
+      <small>{t('chat.vaultCopyScope')}</small>
       <div className="person-profile-actions">
         <button
           type="button"
@@ -85,14 +84,14 @@ function RegisterPerson({ locked, promote, onDirty }: Pick<Props, 'locked' | 'pr
         >
           <BookMarked size={16} />
           {savedProfile !== undefined
-            ? '보관함에 저장됨'
+            ? t('chat.savedToVault')
             : saving === 'vault'
-              ? '저장 중…'
-              : '보관함에 캐릭터로 저장'}
+              ? t('common.saving')
+              : t('chat.saveCharacterToVault')}
         </button>
         <button type="button" className="primary" disabled={disabled} onClick={() => register('room')}>
           <UserRoundPlus size={16} />
-          {saving === 'room' ? '등록 중…' : '이 방의 캐릭터로 등록'}
+          {saving === 'room' ? t('chat.registering') : t('chat.registerInRoom')}
         </button>
       </div>
     </section>
@@ -106,9 +105,7 @@ export function PersonProfile(props: Props) {
     if (!person.active || !promote)
       return (
         <p className="person-profile hint">
-          {person.active
-            ? '캐릭터 등록은 Echo를 실행한 PC에서 할 수 있습니다.'
-            : '이름이 겹치는 인물은 따로 등록할 수 없습니다.'}
+          {person.active ? t('chat.registrationDesktopOnly') : t('chat.registrationNameConflict')}
         </p>
       )
     return <RegisterPerson key={person.subject} locked={locked} promote={promote} onDirty={onDirty} />
@@ -117,7 +114,7 @@ export function PersonProfile(props: Props) {
   const cast = bot.characters.find((c) => 'cast:' + c.id === person.subject)
   const currentPersona = 'persona:' + (prefs.personaSource?.id ?? characterNameKey(prefs.userName))
   if (!cast && person.subject !== currentPersona)
-    return <p className="person-profile hint">현재 방에서 사용하지 않는 인물입니다.</p>
+    return <p className="person-profile hint">{t('chat.inactivePerson')}</p>
 
   const guest = cast && prefs.guestCharacters?.some((c) => c.id === cast.id)
   const edit = !cast ? editPersona : guest ? editGuest && (() => editGuest(cast.id)) : editWork
@@ -128,51 +125,58 @@ export function PersonProfile(props: Props) {
   return (
     <section className="person-profile stack">
       <div className="person-profile-heading">
-        <h3>{cast ? '캐릭터 프로필' : '내 페르소나'}</h3>
+        <h3>{cast ? t('chat.characterProfile') : t('chat.myPersona')}</h3>
         {edit && (
           <button type="button" className="secondary" disabled={locked} onClick={edit}>
             <Pencil size={14} />
-            {!cast ? '페르소나 편집' : guest ? '방 전용 관리' : '작품에서 편집'}
+            {!cast ? t('chat.editPersona') : guest ? t('chat.manageRoomCharacter') : t('chat.editInStory')}
           </button>
         )}
       </div>
       {cast && (
         <dl className="person-profile-info">
+          {cast.firstSeenTurn !== undefined && (
+            <>
+              <dt>{t('chat.automaticRegistration')}</dt>
+              <dd>{t('chat.firstAppearanceTurn', cast.firstSeenTurn)}</dd>
+            </>
+          )}
           {cast.role && (
             <>
-              <dt>배역</dt>
+              <dt>{t('chat.role')}</dt>
               <dd>{render(cast.role)}</dd>
             </>
           )}
-          <dt>그룹</dt>
-          <dd>{cast.group || '미분류'}</dd>
-          <dt>활성화 조건</dt>
+          <dt>{t('common.group')}</dt>
+          <dd>{cast.group || t('common.uncategorized')}</dd>
+          <dt>{t('library.activationConditions')}</dt>
           <dd>
             {linked
-              ? '연결된 로어북 조건 사용'
+              ? t('chat.linkedLoreConditions')
               : byKeyword
-                ? '최근 ' +
-                  (cast.scanTurns ?? 3) +
-                  '턴에서 키워드 검색' +
-                  (cast.includeOpening !== false ? ' · 첫 장면 포함' : '')
-                : '항상 포함'}
+                ? t(
+                    'chat.keywordScanTurns',
+                    cast.scanTurns ?? 3,
+                    cast.includeOpening !== false ? t('chat.includeOpeningSuffix') : '',
+                  )
+                : t('library.alwaysInclude')}
           </dd>
           {byKeyword && (
             <>
-              <dt>호출 키워드</dt>
-              <dd>{activationKeywords(cast).map(render).join(', ') || '없음'}</dd>
+              <dt>{t('library.activationKeywords')}</dt>
+              <dd>{activationKeywords(cast).map(render).join(', ') || t('common.none')}</dd>
             </>
           )}
           {!!cast.speakerAliases?.length && (
             <>
-              <dt>대사 별칭</dt>
+              <dt>{t('chat.dialogueAliases')}</dt>
               <dd>{cast.speakerAliases.join(', ')}</dd>
             </>
           )}
         </dl>
       )}
       <p className="person-profile-description">
-        {render(cast ? cast.description : prefs.persona) || '등록된 설명이 없습니다.'}
+        {render(cast ? cast.description : prefs.persona) || t('library.noDescription')}
       </p>
     </section>
   )

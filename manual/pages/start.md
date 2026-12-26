@@ -2,6 +2,8 @@
 
 처음이라면 PC에서 [Echo AI를 실행](start.md#설치-및-실행)하고 [AI 첫 설정](start.md#ai-첫-설정)에서 Google AI Studio 또는 OpenRouter 중 하나를 연결하세요. 내 PC에서 모델을 실행하고 있다면 [로컬 모델 연결](start.md#모델-서버-준비하기)을 따라 하세요.
 
+앱은 브라우저의 언어 설정을 따릅니다. 잠금·로그인 화면이나 **⋯ → 프로그램 설정**에서 [표시 언어](settings.md#표시-언어)를 한국어, English, 日本語 중 하나로 바꿀 수 있습니다.
+
 - [**Google AI Studio로 시작하기** Gemini API 키 · 무료 등급 · 선불 충전](start.md#google-ai-studio로-시작하기)
 - [**Vertex AI로 시작하기** Google Cloud 결제 · PC 인증](start.md#vertex-ai로-시작하기)
 - [**OpenRouter로 시작하기** 여러 모델 · 브라우저 승인 · 충전](start.md#openrouter로-시작하기)

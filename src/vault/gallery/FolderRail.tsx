@@ -1,3 +1,4 @@
+import { t } from '../../i18n/index.ts'
 import { useMemo, useState } from 'react'
 import { ChevronDown, ChevronRight, Folder, FolderOpen, FolderPlus, Images } from 'lucide-react'
 import type { GalleryItem } from '../../../shared/works/gallery.ts'
@@ -53,7 +54,11 @@ export function FolderRail({
             {hasChildren ? (
               <button
                 type="button"
-                aria-label={fileName(path) + (hidden ? ' 펼치기' : ' 접기')}
+                aria-label={
+                  hidden
+                    ? t('asset.folder.expand', fileName(path))
+                    : t('asset.folder.collapse', fileName(path))
+                }
                 aria-expanded={!hidden}
                 onClick={() => {
                   if (under(folder, path)) go(path)
@@ -85,11 +90,17 @@ export function FolderRail({
     })
   }
   return (
-    <nav className="gal-rail" aria-label="이미지 폴더" inert={disabled}>
+    <nav className="gal-rail" aria-label={t('asset.folder.title')} inert={disabled}>
       <div className="row">
-        <h2>이미지</h2>
+        <h2>{t('common.image')}</h2>
         <span className="spacer" />
-        <button type="button" className="icon" title="새 폴더" aria-label="새 폴더" onClick={create}>
+        <button
+          type="button"
+          className="icon"
+          title={t('asset.folder.create')}
+          aria-label={t('asset.folder.create')}
+          onClick={create}
+        >
           <FolderPlus size={17} />
         </button>
       </div>
@@ -100,10 +111,11 @@ export function FolderRail({
         onClick={() => go('')}
       >
         <Images size={17} />
-        전체 이미지<small>{items.length}</small>
+        {t('asset.gallery.all')}
+        <small>{items.length}</small>
       </button>
       <div className="gal-tree">{render('', 0)}</div>
-      <small>이미지를 눌러 URL을 복사하거나 캐릭터와 작품에 쓸 마크다운을 복사하세요.</small>
+      <small>{t('asset.gallery.copyHint')}</small>
     </nav>
   )
 }

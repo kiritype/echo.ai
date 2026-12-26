@@ -1,14 +1,29 @@
+import { t } from '../../i18n/index.ts'
 import type { ReactNode } from 'react'
 import type { Prefs, Room, Settings } from '../../../shared/types.ts'
 
 export const roomTabs = {
-  reading: '읽기·표시',
-  output: '입출력',
-  cast: '인물 관리',
-  persona: '페르소나',
-  memory: '기억·관계',
-  notes: '노트',
-  general: '방 관리',
+  get reading() {
+    return t('session.tabs.reading')
+  },
+  get output() {
+    return t('session.tabs.inputOutput')
+  },
+  get cast() {
+    return t('chat.managePeople')
+  },
+  get persona() {
+    return t('common.persona')
+  },
+  get memory() {
+    return t('common.memoryAndRelationships')
+  },
+  get notes() {
+    return t('session.tabs.notes')
+  },
+  get general() {
+    return t('session.tabs.manage')
+  },
 } as const
 export type RoomTab = keyof typeof roomTabs
 export type SessionTab = RoomTab | 'scene' | 'receipts' | 'tier' | 'searchChat'

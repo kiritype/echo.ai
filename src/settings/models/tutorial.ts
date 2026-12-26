@@ -1,3 +1,4 @@
+import { t, locale } from '../../i18n/index.ts'
 import type { Catalog, ModelConnection, ModelOption, Settings } from '../../../shared/types.ts'
 import type { SecurityStatus } from '../../../shared/securityTypes.ts'
 import { costDisplay } from '../../../shared/models/costDisplay.ts'
@@ -111,8 +112,8 @@ export function tutorialPayload(
     memory.connectionId !== id ||
     ![chat, memory].every((m) => options.some((o) => o.id === m.model))
   )
-    throw Error('목록에서 대화와 기억·관계 모델을 모두 선택하세요.')
-  if (!approval || approval !== consentScope(draft)) throw Error('외부 전송과 요금 안내에 동의해 주세요.')
+    throw Error(t('setup.validation.selectBothModels'))
+  if (!approval || approval !== consentScope(draft)) throw Error(t('setup.validation.consentRequired'))
   const modelCatalog = cacheModels(draft, { [id]: { options } })
   const assigned = switchAssignment(
     { ...saved, connections: draft.connections, modelCatalog },
@@ -130,22 +131,32 @@ export function tutorialQuote(draft: Settings, option: ModelOption) {
     structured: option.structured,
     chat: costUsd(info.rates, exampleTokens.chat),
     memory: costUsd(info.rates, exampleTokens.memory),
-    source: info.flex?.standard ? info.flex.checkedAt : option.info?.rates ? '조회' : info.checkedAt,
+    fetched: !info.flex?.standard && !!option.info?.rates,
+    checkedAt: info.flex?.standard ? info.flex.checkedAt : info.checkedAt,
   }
 }
 
-const won = new Intl.NumberFormat('ko-KR', { maximumFractionDigits: 2, minimumFractionDigits: 2 })
-const token = new Intl.NumberFormat('ko-KR', { maximumFractionDigits: 10 })
 export function tutorialPrices(display: Settings['costDisplay'], dollars: boolean) {
-  const { settings, basis } = costDisplay({ ...costDisplay(display).settings, currency: 'KRW' })
+  const won = new Intl.NumberFormat(locale(), { maximumFractionDigits: 2, minimumFractionDigits: 2 })
+  const token = new Intl.NumberFormat(locale(), { maximumFractionDigits: 10 })
+  const { settings, basis } = costDisplay(
+    { ...costDisplay(display, t, locale()).settings, currency: 'KRW' },
+    t,
+    locale(),
+  )
   const rate = settings.exchangeRate * (1 + settings.extraPercent / 100)
   function format(value?: number, perToken = false) {
-    if (value === undefined || !Number.isFinite(value)) return '미확인'
-    if (dollars) return usd(value)
+    if (value === undefined || !Number.isFinite(value)) return t('common.unknown')
+    if (dollars) return usd(value, t)
     const amount = (value * rate) / (perToken ? 1_000_000 : 1)
-    if (amount === 0) return '0원'
-    if (perToken) return amount < 1e-10 ? '0.0000000001원 미만' : token.format(amount) + '원'
-    return amount < 0.01 ? '0.01원 미만' : won.format(amount) + '원'
+    if (amount === 0) return t('usage.zeroWon')
+    if (perToken)
+      return amount < 1e-10
+        ? t('setup.pricing.belowTokenPrecision')
+        : t('setup.pricing.wonAmount', token.format(amount))
+    return amount < 0.01
+      ? t('setup.pricing.belowDisplayPrecision')
+      : t('setup.pricing.wonAmount', won.format(amount))
   }
-  return { format, basis: dollars ? 'USD 원금 기준' : basis }
+  return { format, basis: dollars ? t('usage.usdBase') : basis }
 }

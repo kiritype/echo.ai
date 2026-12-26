@@ -1,3 +1,4 @@
+import { t, locale, localizeMessage } from '../../i18n/index.ts'
 import { useEffect, useState } from 'react'
 import { relationPair } from '../../../shared/characters/characterNames.ts'
 import type { Bot, RelationEvent, Room } from '../../../shared/types.ts'
@@ -13,6 +14,7 @@ export function RelationHistory({ room, characters, userName, distinguishNamesak
   const [error, warn] = useState('')
   useEffect(() => {
     let live = true
+    warn('')
     request<RelationEvent[]>('rooms/' + room.id + '/relations')
       .then((values) => {
         if (live) setEvents(values)
@@ -25,9 +27,8 @@ export function RelationHistory({ room, characters, userName, distinguishNamesak
     }
   }, [room.id, room.updated])
   if (error) return <div className="error">{error}</div>
-  if (!events) return <span>이력을 불러오는 중…</span>
-  if (!events.length)
-    return <p className="hint">관계가 생기거나 바뀌면 이곳에 대화 턴과 변화가 기록됩니다.</p>
+  if (!events) return <span>{t('history.loading')}</span>
+  if (!events.length) return <p className="hint">{t('relationship.emptyHistory')}</p>
   const links = (e: RelationEvent) => [e.current, e.previous].filter((r) => r !== null)
   const { display, historical } = relationPeople(
     characters,
@@ -45,14 +46,14 @@ export function RelationHistory({ room, characters, userName, distinguishNamesak
   return (
     <>
       <div className="row memory-between">
-        <strong>변화 {records.length}건</strong>
+        <strong>{t('relationship.changesCount', records.length)}</strong>
         <select
-          aria-label="인물별 이력"
+          aria-label={t('relationship.historyByPerson')}
           style={{ maxWidth: 200 }}
           value={person}
           onChange={(e) => filter(e.target.value)}
         >
-          <option value="">모든 인물</option>
+          <option value="">{t('relationship.allPeople')}</option>
           {[...names].map(([key, name]) => (
             <option key={key} value={key}>
               {name}
@@ -68,10 +69,10 @@ export function RelationHistory({ room, characters, userName, distinguishNamesak
           return (
             <section key={e.id + ':' + edge.id}>
               <div className="row">
-                <b>{e.turn ? e.turn + '턴' : '첫 장면'}</b>
+                <b>{e.turn ? t('chat.turn', e.turn) : t('common.openingScene')}</b>
                 <small>
-                  {e.note.startsWith('모델') ? '모델이 기록' : e.note} ·{' '}
-                  {new Date(e.date).toLocaleString('ko-KR')}
+                  {e.note.startsWith('모델') ? t('relationship.recordedByModel') : localizeMessage(e.note)} ·{' '}
+                  {new Date(e.date).toLocaleString(locale())}
                 </small>
               </div>
               <h3>
@@ -83,7 +84,8 @@ export function RelationHistory({ room, characters, userName, distinguishNamesak
                 {historical(edge.from, edge.fromId)} → {historical(edge.to, edge.toId)}
               </h3>
               <p>
-                <span>{prev?.label || '기록 없음'}</span>　→　<strong>{now?.label || '관계 삭제'}</strong>
+                <span>{prev?.label || t('relationship.noRecord')}</span>　→　
+                <strong>{now?.label || t('relationship.delete')}</strong>
               </p>
               {prev?.detail && prev.detail !== now?.detail && (
                 <div className="hint">
@@ -93,10 +95,10 @@ export function RelationHistory({ room, characters, userName, distinguishNamesak
               {now?.detail && <p>{now.detail}</p>}
               {!!e.position && (
                 <details>
-                  <summary>기록 시점의 대화</summary>
+                  <summary>{t('relationship.recordedConversation')}</summary>
                   {room.messages.slice(Math.max(0, e.position - 2), e.position).map((m, i) => (
                     <div className="panel" key={i}>
-                      <b>{m.role === 'user' ? room.prefs.userName : '답변'}</b>
+                      <b>{m.role === 'user' ? room.prefs.userName : t('common.reply')}</b>
                       <div>{preview(m.content) || m.content}</div>
                     </div>
                   ))}

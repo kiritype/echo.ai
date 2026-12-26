@@ -19,6 +19,7 @@ test('paired mobile chat shares work, vault, model and room controls without cre
   const { ChatHeader } = await vite.ssrLoadModule('/src/chat/ChatHeader.tsx')
   const { RoomNameEditor } = await vite.ssrLoadModule('/src/chat/session/RoomNameEditor.tsx')
   const { Composer } = await vite.ssrLoadModule('/src/chat/Composer.tsx')
+  const { MemoryPanel } = await vite.ssrLoadModule('/src/chat/memory/MemoryPanel.tsx')
   const store = new Store(':memory:')
   t.after(() => store.db.close())
   const bot = seeds[0]
@@ -94,26 +95,32 @@ test('paired mobile chat shares work, vault, model and room controls without cre
   assert.match(menu, /저장된 연결/)
   assert.doesNotMatch(menu, /test-mask|API 키|type="password"/)
   for (const remote of [true, false]) {
-    for (const phase of ['sending', 'answer', 'ready']) {
+    for (const phase of ['sending', 'answer', 'memory', 'ready']) {
       const generating = phase !== 'ready'
       const composer = renderToStaticMarkup(
         createElement(Composer, {
           room,
           remote,
           settings: phone,
-          draft: { input: '메시지' },
+          draft: { input: '메시지', popup: 'plus' },
           drawer: {},
           busy: generating,
+          toolsLocked: false,
           progress: {
             sending: phase === 'sending',
-            activeJob: phase === 'answer' ? { kind: 'send', stage: 'answer' } : undefined,
+            activeJob: phase === 'answer' || phase === 'memory' ? { kind: 'send', stage: phase } : undefined,
           },
         }),
       )
-      assert.equal(/<textarea[^>]*disabled/.test(composer), generating)
+      assert.equal(/<textarea[^>]*disabled/.test(composer), phase === 'sending' || phase === 'answer')
+      for (const label of ['인물 관리', '기억 관리', '관계도']) {
+        const button = composer.match(/<button\b[^>]*>.*?<\/button>/gs)?.find((s) => s.includes(label))
+        assert.ok(button)
+        assert.doesNotMatch(button, /disabled/)
+      }
     }
   }
-  function render(active: SessionTab) {
+  function render(active: SessionTab, generating = false) {
     const cast = createElement(RoomCast, {
       characters: [{ id: 'guest', name: '나래' }],
       edit: () => {},
@@ -121,6 +128,7 @@ test('paired mobile chat shares work, vault, model and room controls without cre
     return renderToStaticMarkup(
       createElement(SessionPanel, {
         active,
+        generating,
         room,
         bot,
         cast,
@@ -170,6 +178,32 @@ test('paired mobile chat shares work, vault, model and room controls without cre
   const memory = render('memory')
   assert.match(memory, /기억 관리/)
   assert.match(memory, /인물 관계도/)
+  assert.match(memory, /AI 등장인물 자동 등록.*?role="switch"[^>]*checked/s)
+  assert.match(memory, /작품명을 관계 상대로 사용/)
+  const running = {
+    ...room,
+    messages: [...room.messages, { role: 'user', content: '입력' }, { role: 'assistant', content: '답변' }],
+  }
+  for (const tab of ['persona', 'notes', 'memory'] as const) {
+    const panel = render(tab, true)
+    assert.match(panel, /저장한 변경은 다음 요청부터 적용/)
+    assert.doesNotMatch(panel, /<fieldset[^>]*disabled/)
+  }
+  for (const relationsOnly of [false, true]) {
+    const panel = renderToStaticMarkup(
+      createElement(MemoryPanel, { room: running, bot, settings: phone, relationsOnly, generating: true }),
+    )
+    const buttons = panel.match(/<button\b[^>]*>.*?<\/button>/gs) ?? []
+    const summary = buttons.find((s) => s.includes(relationsOnly ? '지금 갱신' : '지금 요약'))
+    assert.ok(summary?.includes('disabled'))
+    if (relationsOnly) {
+      const add = buttons.find((s) => s.includes('관계 추가'))
+      assert.ok(add && !add.includes('disabled'))
+    } else {
+      assert.match(panel, /공통 메모/)
+      assert.doesNotMatch(panel, /<textarea[^>]*disabled/)
+    }
+  }
   assert.match(memory, /aria-label="기억 작성·요약 프롬프트"/)
   const general = render('general')
   assert.match(general, /aria-label="채팅방 이름"/)

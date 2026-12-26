@@ -1,32 +1,33 @@
+import { t, locale } from '../../i18n/index.ts'
 import { ChevronDown } from 'lucide-react'
 import { maxOnceTurns, type Context } from '../../../shared/types.ts'
 import type { RecallReport, TokenReceipt } from '../../../shared/chat/tokenReceipt.ts'
 
-const number = (value: number) => value.toLocaleString('ko-KR')
-const sources = {
-  chunk: '이전 청크',
-  semantic: '의미로 찾음',
-  past: '과거 상태',
-  current: '현재 상태',
-  input: '이번 입력',
-  recent: '최근 대화',
-  both: '이번 입력과 최근 대화',
-  pin: '고정',
-  once: '이번 응답만',
-}
-const methods = {
-  hybrid: '키워드+의미',
-  keyword: '키워드',
-  fallback: '의미 검색 불가 · 키워드로 대체',
-}
-const selectionStatus = {
-  history: '최근 원문으로 포함',
-  budget: '미포함 · 입력 한도 부족',
-  limit: '미포함 · 불러올 턴 수 초과',
-  disabled: '미포함 · 검색 꺼짐',
-  empty: '미포함 · 인용할 본문 없음',
-  unavailable: '미포함 · 이번 요청에서 사용할 수 없는 턴',
-}
+const number = (value: number) => value.toLocaleString(locale())
+const sources = () => ({
+  chunk: t('context.recall.previousChunk'),
+  semantic: t('context.recall.semanticMatch'),
+  past: t('context.recall.pastState'),
+  current: t('context.recall.currentState'),
+  input: t('usage.currentInput'),
+  recent: t('context.recall.recentChat'),
+  both: t('context.recall.inputAndHistory'),
+  pin: t('common.pin'),
+  once: t('chat.thisReplyOnly'),
+})
+const methods = () => ({
+  hybrid: t('context.recall.hybridMode'),
+  keyword: t('common.keywords'),
+  fallback: t('context.recall.keywordFallback'),
+})
+const selectionStatus = () => ({
+  history: t('context.recall.includedInHistory'),
+  budget: t('context.recall.overBudget'),
+  limit: t('context.recall.turnLimit'),
+  disabled: t('context.recall.searchDisabled'),
+  empty: t('context.recall.noExcerpt'),
+  unavailable: t('context.recall.unavailableTurn'),
+})
 
 export function HistoryLimitNote({
   record,
@@ -49,8 +50,8 @@ export function HistoryLimitNote({
   const recovered = recallReport.included.filter((item) => item.recentFallback).length
   return (
     <div className="retry-note">
-      입력 한도로 최근 {requested}턴 중 {omitted}턴의 원문 제외
-      {recovered > 0 && ' · 이 중 ' + number(recovered) + '턴은 검색으로 보완'}
+      {t('context.recall.historyOmitted', requested, omitted)}
+      {recovered > 0 && t('context.recall.recoveredTurns', number(recovered))}
     </div>
   )
 }
@@ -65,13 +66,18 @@ type Props = {
 export function RecallReportPanel(props: Props) {
   const { omittedCharacters, omittedPinned, omittedSummary } = props.report
   const missing = [
-    omittedCharacters && '조건부 인물 ' + number(omittedCharacters) + '명',
-    omittedPinned && '고정 기억 ' + number(omittedPinned) + '개',
-    omittedSummary && (props.report.chunkTurns === undefined ? '누적 요약' : '공통 메모'),
+    omittedCharacters && t('context.recall.conditionalCharacters', number(omittedCharacters)),
+    omittedPinned && t('context.recall.pinnedMemories', number(omittedPinned)),
+    omittedSummary &&
+      (props.report.chunkTurns === undefined
+        ? t('context.recall.cumulativeSummary')
+        : t('memory.sharedMemo')),
   ].filter(Boolean)
   return (
     <>
-      {missing.length > 0 && <div className="retry-note">입력 한도로 제외 · {missing.join(' · ')}</div>}
+      {missing.length > 0 && (
+        <div className="retry-note">{t('context.recall.omittedByLimit', missing.join(' · '))}</div>
+      )}
       <SelectionStatus {...props} />
       <RecallMatches {...props} />
     </>
@@ -85,18 +91,18 @@ function SelectionStatus({ report, preview }: Props) {
   let blocked = false
   for (const { turn, mode, outcome, originalTokens } of selected) {
     if (mode === 'pin' && originalTokens !== undefined) {
-      const label = outcome === 'included' ? '원문 전체 포함' : selectionStatus[outcome]
-      const key = '고정 · ' + label + ' · 약 ' + number(originalTokens) + '토큰'
+      const label = outcome === 'included' ? t('context.recall.fullText') : selectionStatus()[outcome]
+      const key = t('context.recall.pinnedTokens', label, number(originalTokens))
       const turns = groups.get(key) ?? []
-      turns.push(number(turn) + '턴')
+      turns.push(t('chat.turn', number(turn)))
       groups.set(key, turns)
       continue
     }
     if (outcome === 'included') continue
     if (mode === 'once' && outcome !== 'history') blocked = true
-    const label = sources[mode] + ' · ' + selectionStatus[outcome]
+    const label = sources()[mode] + ' · ' + selectionStatus()[outcome]
     const turns = groups.get(label) ?? []
-    turns.push(number(turn) + '턴')
+    turns.push(t('chat.turn', number(turn)))
     groups.set(label, turns)
   }
   if (!groups.size && !excludedCount) return null
@@ -104,19 +110,18 @@ function SelectionStatus({ report, preview }: Props) {
     <div className="receipt-caption recall-selection">
       {preview && blocked && (
         <div role="alert" className="retry-note">
-          ‘이번 응답만’으로 선택한 턴이 빠져 전송할 수 없습니다. 설정을 조정하거나 해당 선택을 해제하세요.
+          {t('context.recall.missingOneTimeTurn')}
         </div>
       )}
       {Array.from(groups, ([label, turns]) => (
         <div key={label}>
-          <b>{turns.join(', ')}</b> · {turns.length > 1 ? label.replace(' · 약 ', ' · 턴당 약 ') : label}
+          <b>{turns.join(', ')}</b> ·{' '}
+          {turns.length > 1
+            ? label.replace(t('context.recall.approximate'), t('context.recall.approximatePerTurn'))
+            : label}
         </div>
       ))}
-      {excludedCount > 0 && (
-        <div>
-          검색 제외 {number(excludedCount)}턴 · 최근 원문과 공통 메모, 현재 사실에는 남을 수 있습니다.
-        </div>
-      )}
+      {excludedCount > 0 && <div>{t('context.recall.excludedFromSearch', number(excludedCount))}</div>}
     </div>
   )
 }
@@ -125,23 +130,23 @@ function RecallMatches({ report, historyAvailable, preview, terms }: Props) {
   const { enabled, recentTurns, budget, limit, matches, included } = report
   const chunked = report.chunkTurns !== undefined
   const method = !recentTurns
-    ? '원문 0턴으로 중지'
+    ? t('context.recall.pausedByHistory')
     : !enabled
-      ? '자동 검색 꺼짐'
-      : report.method && methods[report.method]
+      ? t('context.recall.autoSearchOff')
+      : report.method && methods()[report.method]
   if (chunked && !matches && !report.filtered && !report.uncovered) {
     const why = !recentTurns
       ? null
       : historyAvailable !== undefined && historyAvailable <= recentTurns
-        ? '이전 턴이 모두 최근 원문 범위에 있습니다.'
+        ? t('context.recall.allTurnsRecent')
         : enabled && report.rejected
-          ? `선별 기준 미달 ${number(report.rejected)}턴 · 검색 결과 없음`
+          ? t('context.recall.belowThreshold', number(report.rejected))
           : enabled
-            ? '추가로 포함할 기억 없음'
+            ? t('context.recall.nothingToAdd')
             : null
     return (
       <div className="receipt-caption">
-        장기기억 청크
+        {t('context.recall.memoryChunks')}
         {method && <span className="recall-method"> · {method}</span>}
         {why && ' · ' + why}
       </div>
@@ -150,19 +155,19 @@ function RecallMatches({ report, historyAvailable, preview, terms }: Props) {
   if (!chunked && (!enabled || !matches)) {
     const status = !enabled
       ? recentTurns
-        ? '꺼짐'
-        : '입력 채팅 0턴으로 꺼짐'
+        ? t('common.off')
+        : t('context.recall.disabledByInput')
       : report.selected?.length
-        ? '추가 인용 없음'
+        ? t('context.recall.noQuotes')
         : historyAvailable !== undefined && historyAvailable <= recentTurns
-          ? '최근 ' + recentTurns + '턴보다 오래된 대화 없음'
-          : '일치하는 대화 없음'
-    return <div className="receipt-caption">과거 대화 검색 · {status}</div>
+          ? t('context.recall.noOlderTurns', recentTurns)
+          : t('context.recall.noMatches')
+    return <div className="receipt-caption">{t('context.recall.historySummary', status)}</div>
   }
   const omitted = matches - included.length
   const recentMatches = report.recentMatches ?? included.filter((item) => item.recentFallback).length
   const olderMatches = matches - recentMatches
-  const matchLabel = report.selected?.length ? '후보' : '일치'
+  const matchLabel = report.selected?.length ? t('context.recall.candidates') : t('context.recall.matches')
   const choices = new Map(
     report.selected?.filter((s) => s.outcome === 'included').map((s) => [s.turn, s.mode]),
   )
@@ -177,21 +182,32 @@ function RecallMatches({ report, historyAvailable, preview, terms }: Props) {
     <details className="lore-report">
       <summary>
         <span className="lore-report-label">
-          <strong>{chunked ? '장기기억 청크' : '과거 대화 검색'}</strong>
+          <strong>{chunked ? t('context.recall.memoryChunks') : t('context.recall.historySearch')}</strong>
           <span className="lore-report-meta">
             <span className="lore-report-linked">
               {chunked
-                ? `이전 ${complete.length}/${report.chunkAvailable ?? 0}턴 · ${enabled ? '검색' : '직접 선택'} ${search.length}턴`
-                : `${included.length}턴 ${preview ? '포함 예정' : '포함'}`}
+                ? t(
+                    'context.recall.previousTurnSummary',
+                    complete.length,
+                    report.chunkAvailable ?? 0,
+                    enabled ? t('context.recall.search') : t('context.recall.manualSelection'),
+                    search.length,
+                  )
+                : t(
+                    'context.recall.turnStatus',
+                    included.length,
+                    preview ? t('context.recall.planned') : t('context.recall.included'),
+                  )}
             </span>
             {chunked && method && <span className="recall-method">{method}</span>}
-            {semanticCount > 0 && <span>의미 일치 {number(semanticCount)}턴</span>}
-            {once > 0 && <span>이번 응답만 {once}턴</span>}
-            {pinned > 0 && <span>고정 {pinned}턴</span>}
-            {omitted > 0 && <span>한도 초과로 {number(omitted)}턴 제외</span>}
+            {semanticCount > 0 && <span>{t('context.recall.semanticTurns', number(semanticCount))}</span>}
+            {once > 0 && <span>{t('context.recall.oneTimeTurns', once)}</span>}
+            {pinned > 0 && <span>{t('context.recall.pinnedTurns', pinned)}</span>}
+            {omitted > 0 && <span>{t('context.recall.overLimitCount', number(omitted))}</span>}
             <span>
-              약 {number(tokens)}
-              {!chunked && ' / ' + number(budget)}토큰
+              {t('context.recall.estimatedCount', number(tokens))}
+              {!chunked && ' / ' + number(budget)}
+              {t('common.tokens')}
             </span>
           </span>
         </span>
@@ -201,32 +217,38 @@ function RecallMatches({ report, historyAvailable, preview, terms }: Props) {
         <div className="lore-report-caption">
           {chunked && (
             <>
-              {enabled && report.sensitivity !== undefined && <span>검색 감도 {report.sensitivity}%</span>}
+              {enabled && report.sensitivity !== undefined && (
+                <span>{t('context.recall.sensitivity', report.sensitivity)}</span>
+              )}
               <span>
-                {enabled ? '검색' : '직접 선택'} 한도 {number(searchCost)} / {number(budget)}토큰
+                {enabled ? t('context.recall.search') : t('context.recall.manualSelection')}
+                {t('context.recall.tokenUsage', number(searchCost), number(budget))}
               </span>
-              {!!report.rejected && <span>선별 기준 미달 {number(report.rejected)}턴</span>}
-              {!!report.filtered && <span>감도 기준 미달 {number(report.filtered)}턴</span>}
-              {!!report.uncovered && <span>미반영 키워드 {number(report.uncovered)}개</span>}
+              {!!report.rejected && <span>{t('context.recall.rejectedTurns', number(report.rejected))}</span>}
+              {!!report.filtered && (
+                <span>{t('context.recall.lowSensitivityTurns', number(report.filtered))}</span>
+              )}
+              {!!report.uncovered && (
+                <span>{t('context.recall.unusedKeywords', number(report.uncovered))}</span>
+              )}
             </>
           )}
           {!chunked && olderMatches > 0 && (
-            <span>
-              최근 {recentTurns}턴 이전 · {number(olderMatches)}턴 {matchLabel}
-            </span>
+            <span>{t('context.recall.olderTurnSummary', recentTurns, number(olderMatches), matchLabel)}</span>
           )}
           {recentMatches > 0 && (
-            <span>
-              최근 대화 누락분 · {number(recentMatches)}턴 {matchLabel}
-            </span>
+            <span>{t('context.recall.missingRecentSummary', number(recentMatches), matchLabel)}</span>
           )}
           <span>
-            {chunked && (enabled ? '검색 ' : '직접 선택 ')}최대 {enabled ? limit : Math.min(limit, maxOnceTurns)}턴
+            {chunked && (enabled ? t('context.recall.searchPrefix') : t('context.recall.selectionPrefix'))}
+            {t('context.budget.maximum')}
+            {enabled ? limit : Math.min(limit, maxOnceTurns)}
+            {t('context.recall.turnUnit')}
           </span>
-          {omitted > 0 && <span>턴 수와 남은 입력 한도 안에서만 포함합니다.</span>}
+          {omitted > 0 && <span>{t('context.recall.inclusionLimits')}</span>}
         </div>
         {!!included.length && (
-          <ul aria-label="불러온 과거 대화">
+          <ul aria-label={t('context.recall.retrievedHistory')}>
             {included.map(({ turn, source, hits, tokens, excerpt, recentFallback, score, semantic }) => {
               const mode = choices.get(turn)
               const manual = source === 'pin' || source === 'once' || !!mode
@@ -235,21 +257,27 @@ function RecallMatches({ report, historyAvailable, preview, terms }: Props) {
               return (
                 <li key={turn} className="recall-entry">
                   <b>
-                    {number(turn)}턴 · {excerpt ? '발췌' : '전문'}
+                    {t('context.recall.turnPrefix', number(turn))}
+                    {excerpt ? t('context.recall.excerpt') : t('context.recall.fullMessage')}
                   </b>
                   <span className="lore-report-meta">
-                    {recentFallback && <span className="lore-report-linked">최근 대화 보완</span>}
+                    {recentFallback && (
+                      <span className="lore-report-linked">{t('context.recall.recentFallback')}</span>
+                    )}
                     <span className={manual || source === 'semantic' ? 'lore-report-linked' : undefined}>
-                      {sources[mode ?? source]}
-                      {source !== 'chunk' && hits > 0 && !manual && ' · 키워드 ' + number(hits) + '개 일치'}
+                      {sources()[mode ?? source]}
+                      {source !== 'chunk' &&
+                        hits > 0 &&
+                        !manual &&
+                        t('context.recall.matchedKeywords', number(hits))}
                     </span>
                     {semantic && source !== 'semantic' && !manual && (
-                      <span className="lore-report-linked">의미 일치</span>
+                      <span className="lore-report-linked">{t('context.recall.semanticSimilarity')}</span>
                     )}
                     {source !== 'semantic' && score !== undefined && (
-                      <span>상대 관련도 {number(score)}점</span>
+                      <span>{t('context.recall.relevanceScore', number(score))}</span>
                     )}
-                    <span>약 {number(tokens)}토큰</span>
+                    <span>{t('context.lore.approximateTokens', number(tokens))}</span>
                   </span>
                   {keywords && keywords.length > 0 && <bdi>{keywords.join(' · ')}</bdi>}
                 </li>

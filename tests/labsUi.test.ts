@@ -1,3 +1,4 @@
+import { defaultMessage } from '../shared/i18n.ts'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { createElement } from 'react'
@@ -22,8 +23,8 @@ test('the labs form groups every registered switch and labels its state and desc
   assert.equal(html.match(/<h2>/g)?.length, new Set(labDefinitions.map((lab) => lab.category)).size)
   for (const { name, category, id, defaultEnabled } of labDefinitions) {
     const input = 'lab-' + id
-    assert.ok(html.includes('<h2>' + category + '</h2>'))
-    assert.ok(html.includes('<label for="' + input + '">' + name + '</label>'))
+    assert.ok(html.includes('<h2>' + defaultMessage(category) + '</h2>'))
+    assert.ok(html.includes('<label for="' + input + '">' + defaultMessage(name) + '</label>'))
     assert.ok(html.includes('aria-describedby="' + input + '-hint"'))
     assert.ok(html.includes('id="' + input + '-hint"'))
     const checked = (page: string) => {
@@ -53,7 +54,8 @@ test('room settings show only the experiments with a room override', async (t) =
     createElement(SessionPanel, { room, bot, active: 'general', settings: store.settings }),
   )
   assert.equal(html.includes('전체 설정 따르기'), roomLabs.length > 0)
-  for (const { name, scope } of labDefinitions) assert.equal(html.includes(name), scope === 'room')
+  for (const { name, scope } of labDefinitions)
+    assert.equal(html.includes(defaultMessage(name)), scope === 'room')
 })
 
 test('draft switches do not leak into the saved cast, including when loading legacy settings', async (t) => {

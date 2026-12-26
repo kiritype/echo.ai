@@ -1,4 +1,5 @@
 import type { ModelConfig, ModelRef, Rates } from '../types.ts'
+import { googleModelId } from './google.ts'
 
 export type PromptCache = ModelRef & {
   provider: 'google' | 'anthropic' | 'openrouter'
@@ -13,7 +14,8 @@ export function cacheOption({ provider, model, connectionId }: Route): PromptCac
   const ref = { connectionId: connectionId ?? 'legacy-chat', model }
   if (
     provider === 'google' &&
-    /^(?:models\/)?gemini-4-(?:carbon|neon|hydrogen|argon)(?:-preview)?$/.test(model)
+    (googleModelId(model) === 'gemini-helium' ||
+      /^(?:models\/)?gemini-4-(?:carbon|neon|hydrogen|argon)(?:-preview)?$/.test(model))
   )
     return { ...ref, provider, mode: 'no-write' }
   if (

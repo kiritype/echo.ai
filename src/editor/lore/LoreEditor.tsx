@@ -1,4 +1,5 @@
-import { useRef, useState, type ReactNode } from 'react'
+import { t, locale, localizeMessage } from '../../i18n/index.ts'
+import { useRef, useState } from 'react'
 import {
   ArrowDown,
   ArrowUp,
@@ -15,6 +16,7 @@ import type { Bot } from '../../../shared/types.ts'
 import { loreDependencyIssue, loreSource } from '../../../shared/works/lore.ts'
 import { evaluateLore } from '../../../shared/works/conditionalLore.ts'
 import { Picker } from '../../shared/ui/FilePicker.tsx'
+import type { EditorFields } from '../EditorFields.tsx'
 import { KeywordResult } from './KeywordResult.tsx'
 
 type Entry = Bot['lore'][number]
@@ -31,11 +33,11 @@ type Props = {
   change: (items: Entry[]) => void
   importLore: (file: File) => void
   exportLore: () => void
-  textEditor: (label: string, text: string, update: (text: string) => void, rows: number) => ReactNode
+  textEditor: EditorFields['textEditor']
 }
 
 const normalize = (value: string) => value.normalize('NFKC').trim().toLowerCase()
-const name = (entry: Entry) => entry.title.trim() || '이름 없음'
+const name = (entry: Entry) => entry.title.trim() || t('common.unnamed')
 
 function ConditionalBody({ entry }: { entry: Entry }) {
   const data = entry.conditional!
@@ -43,22 +45,29 @@ function ConditionalBody({ entry }: { entry: Entry }) {
   const result = evaluateLore(data)
   return (
     <div className="stack">
-      <strong>조건부 로어 · {data.parts.length}개 조각 · {data.order.length.toLocaleString('ko-KR')}개 구간</strong>
+      <strong>
+        {t(
+          'editor.conditionalLore.fragmentCount',
+          data.parts.length,
+          data.order.length.toLocaleString(locale()),
+        )}
+      </strong>
       <small>
-        원문 {source.length.toLocaleString('ko-KR')}자 · 변수 {data.variables.length}개 ·
+        {t(
+          'editor.conditionalLore.sourceStats',
+          source.length.toLocaleString(locale()),
+          data.variables.length,
+        )}
         {result.reason
-          ? ' 키워드 확인에서 조건 오류를 확인하세요.'
-          : ' 기본 조건 적용 후 ' + result.content.length.toLocaleString('ko-KR') + '자'}
-        {result.last && ' · 시스템 지침 끝에 삽입'}
+          ? ' ' + t('editor.conditionalLore.checkErrors')
+          : t('editor.conditionalLore.defaultLength', result.content.length.toLocaleString(locale()))}
+        {result.last && ' ' + t('editor.conditionalLore.appendSystem')}
       </small>
       <details className="lore-advanced">
-        <summary>조각을 합친 원문 확인</summary>
-        <textarea aria-label="조건부 로어 원문" rows={7} readOnly value={source} />
+        <summary>{t('editor.conditionalLore.viewCombined')}</summary>
+        <textarea aria-label={t('editor.conditionalLore.source')} rows={7} readOnly value={source} />
       </details>
-      <small>
-        조각과 순서표는 로어북 JSON이나 Echo 작품 ZIP에 함께 저장됩니다. 방마다 채팅방 설정의 입출력에서
-        변수를 바꿀 수 있습니다.
-      </small>
+      <small>{t('editor.conditionalLore.persistenceHint')}</small>
     </div>
   )
 }
@@ -78,15 +87,15 @@ function KeywordField({ entry, update }: { entry: Entry; update: (keys: string[]
   }
   return (
     <div className="field">
-      <label htmlFor="lore-keywords">활성화 키</label>
+      <label htmlFor="lore-keywords">{t('editor.lore.activationKeys')}</label>
       {!!chips.length && (
         <div className="lore-chips">
           {chips.map((word, i) => (
             <button
               type="button"
               key={i}
-              title={word + ' 삭제'}
-              aria-label={word + ' 삭제'}
+              title={t('common.deleteNamed', word)}
+              aria-label={t('common.deleteNamed', word)}
               disabled={entry.always}
               onClick={() => update(entry.keywords.filter((_, index) => index !== i))}
             >
@@ -99,7 +108,7 @@ function KeywordField({ entry, update }: { entry: Entry; update: (keys: string[]
         id="lore-keywords"
         value={value}
         disabled={entry.always}
-        placeholder="쉼표 또는 Enter로 구분"
+        placeholder={t('library.keywordSeparatorHint')}
         aria-invalid={invalid}
         onChange={(e) => type(e.target.value)}
         onBlur={() => {
@@ -124,10 +133,10 @@ function KeywordField({ entry, update }: { entry: Entry; update: (keys: string[]
         }}
       />
       {invalid ? (
-        <small role="alert">각 키를 100자 이내로 줄여 주세요.</small>
+        <small role="alert">{t('editor.lore.keyTooLong')}</small>
       ) : (
         !entry.always &&
-        !entry.keywords.some((k) => k.trim()) && <small>활성화 키를 입력하거나 ‘항상 포함’을 켜세요.</small>
+        !entry.keywords.some((k) => k.trim()) && <small>{t('editor.lore.keyRequired')}</small>
       )}
     </div>
   )
@@ -174,76 +183,72 @@ function Rules({
             checked={entry.includeOpening ?? includeOpening}
             onChange={(e) => update({ includeOpening: e.target.checked })}
           />
-          첫 메시지도 검색
+          {t('editor.lore.scanOpening')}
         </label>
         {entry.includeOpening === undefined ? (
-          <small>작품 설정 따름</small>
+          <small>{t('editor.lore.inheritWork')}</small>
         ) : (
           <button type="button" className="lore-link" onClick={() => update({ includeOpening: undefined })}>
-            작품 설정으로 복원
+            {t('editor.lore.restoreWorkDefaults')}
           </button>
         )}
       </div>
       <details className="lore-advanced">
-        <summary>고급 설정</summary>
+        <summary>{t('editor.lore.advanced')}</summary>
         <div className="stack">
           <label className="field">
-            등장인물 연결
+            {t('editor.lore.linkCharacter')}
             <select
               value={entry.characterId ?? ''}
               disabled={!characters.length}
               onChange={(e) => update({ characterId: e.target.value || undefined })}
             >
-              <option value="">연결 안 함</option>
+              <option value="">{t('editor.lore.unlinked')}</option>
               {characters.map((person, i) => (
                 <option key={person.id} value={person.id}>
-                  {labels.get(person.id) || '이름 없음 ' + (i + 1)}
+                  {labels.get(person.id) || t('editor.lore.unnamedCharacter', i + 1)}
                   {person.group && ' · ' + person.group}
-                  {person.enabled === false && ' · 사용 안 함'}
+                  {person.enabled === false && ' ' + t('character.group.memberDisabled')}
                 </option>
               ))}
             </select>
-            <small>
-              {characters.length
-                ? '연결하면 인물의 기존 프로필과 등장 조건을 대신합니다. 인물을 켜고 로어 조건을 만족할 때만 본문을 전달합니다. 마지막 연결을 해제하면 인물 설정을 다시 사용합니다.'
-                : '작품에 등장인물을 추가하면 로어와 연결할 수 있습니다.'}
-            </small>
+            <small>{characters.length ? t('editor.lore.linkHint') : t('editor.lore.addCharacterHint')}</small>
           </label>
           <div className="lore-rules">
             <label className="field">
-              활성화 키 검색 범위
+              {t('editor.lore.searchRange')}
               <select
                 disabled={entry.always}
                 value={entry.scanTurns ?? ''}
                 onChange={(e) => update({ scanTurns: Number(e.target.value) || undefined })}
               >
-                <option value="">기본 · 최근 메시지 4개</option>
+                <option value="">{t('editor.lore.defaultRange')}</option>
                 {Array.from({ length: 20 }, (_, i) => (
                   <option key={i} value={i + 1}>
-                    최근 {i + 1}턴
+                    {t('editor.lore.recentTurns', i + 1)}
                   </option>
                 ))}
               </select>
             </label>
             <label className="field">
-              활성화 조건
+              {t('library.activationConditions')}
               <select
                 disabled={entry.always}
                 value={entry.inverse ? 'absent' : 'present'}
                 onChange={(e) => update({ inverse: e.target.value === 'absent' || undefined })}
               >
-                <option value="present">키를 찾았을 때 활성화</option>
-                <option value="absent">키를 찾았을 때 비활성화</option>
+                <option value="present">{t('editor.lore.activateOnMatch')}</option>
+                <option value="absent">{t('editor.lore.deactivateOnMatch')}</option>
               </select>
             </label>
           </div>
           <label className="field">
-            그룹
+            {t('common.group')}
             <input
               list="lore-groups"
               maxLength={100}
               value={entry.group ?? ''}
-              placeholder="그룹 선택 또는 새 이름 입력"
+              placeholder={t('editor.lore.groupPlaceholder')}
               onChange={(e) => update({ group: e.target.value || undefined })}
             />
             <datalist id="lore-groups">
@@ -251,10 +256,10 @@ function Rules({
                 <option key={group} value={group} />
               ))}
             </datalist>
-            <small>같은 그룹에서는 우선순위가 가장 높은 항목 하나만 활성화됩니다.</small>
+            <small>{t('editor.lore.groupHint')}</small>
           </label>
           <div className="field">
-            <label htmlFor="lore-deps">의존성</label>
+            <label htmlFor="lore-deps">{t('editor.lore.dependencies')}</label>
             {!!dependencies.length && (
               <div className="lore-chips">
                 {items.map(
@@ -263,7 +268,7 @@ function Rules({
                       <button
                         type="button"
                         key={item.id}
-                        title={name(item) + ' 의존성 해제'}
+                        title={t('editor.lore.removeDependency', name(item))}
                         onClick={() => link(dependencies.filter((id) => id !== item.id))}
                       >
                         <span>
@@ -278,7 +283,7 @@ function Rules({
             <input
               id="lore-deps"
               type="search"
-              placeholder="필요한 로어 이름 검색"
+              placeholder={t('editor.lore.findDependency')}
               value={filter}
               onChange={(e) => {
                 setFilter(e.target.value)
@@ -287,7 +292,7 @@ function Rules({
             />
             {filter.trim() && (
               <div className="lore-choices">
-                {!choices.length && <small>추가할 항목이 없습니다.</small>}
+                {!choices.length && <small>{t('editor.lore.noCandidates')}</small>}
                 {choices.map((item) => (
                   <button type="button" key={item.id} onClick={() => link([...dependencies, item.id])}>
                     <Plus size={14} /> {items.indexOf(item) + 1}. {name(item)}
@@ -297,10 +302,10 @@ function Rules({
             )}
             {error && (
               <small role="alert" className="error">
-                {error}
+                {localizeMessage(error)}
               </small>
             )}
-            <small>선택한 로어가 모두 활성화될 때만 이 항목도 사용할 수 있습니다.</small>
+            <small>{t('editor.lore.dependencyHint')}</small>
           </div>
         </div>
       </details>
@@ -326,8 +331,8 @@ function Order({
       <button
         type="button"
         className="icon"
-        title="위로 이동"
-        aria-label="위로 이동"
+        title={t('editor.reorder.up')}
+        aria-label={t('editor.reorder.up')}
         disabled={!index}
         onClick={() => move(index - 1)}
       >
@@ -336,15 +341,15 @@ function Order({
       <button
         type="button"
         className="icon"
-        title="아래로 이동"
-        aria-label="아래로 이동"
+        title={t('editor.reorder.down')}
+        aria-label={t('editor.reorder.down')}
         disabled={index + 1 === count}
         onClick={() => move(index + 1)}
       >
         <ArrowDown size={16} />
       </button>
       <label className="row">
-        전체 순서
+        {t('editor.reorder.position')}
         <input
           type="number"
           min={1}
@@ -366,9 +371,9 @@ function Order({
         disabled={!Number.isInteger(target) || target < 1 || target > count}
         onClick={() => move(target - 1)}
       >
-        이동
+        {t('editor.reorder.move')}
       </button>
-      <button type="button" className="icon" aria-label="순서 변경 닫기" onClick={close}>
+      <button type="button" className="icon" aria-label={t('editor.reorder.close')} onClick={close}>
         <X size={16} />
       </button>
     </div>
@@ -451,7 +456,7 @@ export function LoreEditor({
       next.splice(items.indexOf(original) + 1, 0, {
         ...original,
         id,
-        title: name(original).slice(0, 97) + ' 사본',
+        title: (original.title.trim() || '이름 없음').slice(0, 97) + ' 사본',
       })
     } else {
       next.push({ id, title: '', keywords: [], content: '', enabled: true, always: false })
@@ -464,10 +469,8 @@ export function LoreEditor({
   }
   function remove(entry: Entry) {
     const others = items.filter((item) => item.dependsOn?.includes(entry.id))
-    const notice = others.length
-      ? '\n이 항목에 의존하는 로어 ' + others.length + '개의 연결도 해제됩니다.'
-      : ''
-    if (!confirm('‘' + name(entry) + '’ 로어를 삭제할까요?' + notice)) return
+    const notice = others.length ? t('editor.lore.unlinkDependents', others.length) : ''
+    if (!confirm(t('editor.lore.confirmDelete', name(entry), notice))) return
     change(
       items
         .filter((item) => item !== entry)
@@ -500,40 +503,32 @@ export function LoreEditor({
   return (
     <div className="lore-book">
       <div className="lore-intro">
-        <b>로어북 작동 원리</b>
+        <b>{t('editor.lore.howItWorks')}</b>
+        <p>{t('editor.lore.searchHint')}</p>
         <p>
-          최근 대화에서 활성화 키를 찾으면 해당 내용을 모델에 전달합니다. 대화방의 로어북 한도를 넘는 항목은
-          건너뜁니다.
-        </p>
-        <p>
-          <strong>우선순위</strong> · 항상 포함 → 상태창 키 → 최근에 나온 키 → 키가 없을 때 활성화. 동점이면
-          위에 있는 로어가 먼저 적용됩니다.
+          <strong>{t('editor.lore.priority')}</strong>
+          {' ' + t('editor.lore.priorityHint')}
         </p>
       </div>
       <div className="row editor-lore-actions">
-        <Picker label="JSON 가져오기" accept=".json" pick={importLore} />
+        <Picker label={t('editor.lore.importJson')} accept=".json" pick={importLore} />
         <button type="button" className="secondary" disabled={!items.length} onClick={exportLore}>
           <Download size={16} />
-          JSON 내보내기
+          {t('common.exportJson')}
         </button>
         <button type="button" className="primary" onClick={() => add()}>
           <Plus size={16} />
-          로어 추가
+          {t('editor.lore.add')}
         </button>
       </div>
-      {items.some((item) => !!item.characterId) && (
-        <small>
-          로어북 JSON에는 작품의 등장인물 연결이 저장되지 않습니다. 연결된 로어는 꺼진 상태로 내보내며, 가져온
-          뒤 인물을 다시 연결하고 ‘사용’을 켜세요.
-        </small>
-      )}
+      {items.some((item) => !!item.characterId) && <small>{t('editor.lore.exportLinkWarning')}</small>}
       <div className="lore-list" ref={list}>
         <div className="lore-search row">
           <Search size={16} />
           <input
             type="search"
-            aria-label="로어북 검색"
-            placeholder="이름, 본문, 키, 그룹 검색"
+            aria-label={t('editor.lore.search')}
+            placeholder={t('editor.lore.searchPlaceholder')}
             value={query}
             onChange={(e) => {
               startResults()
@@ -541,12 +536,13 @@ export function LoreEditor({
             }}
           />
           <small role="status">
-            {term ? filtered.length + ' / ' : '전체 '}
-            {items.length}개
+            {term
+              ? t('editor.lore.resultCount', filtered.length, items.length)
+              : t('editor.lore.total', items.length)}
           </small>
           {pages > 1 && (
             <select
-              aria-label="로어북 페이지"
+              aria-label={t('editor.lore.page')}
               value={position}
               onChange={(e) => {
                 startResults()
@@ -555,30 +551,28 @@ export function LoreEditor({
             >
               {Array.from({ length: pages }, (_, n) => (
                 <option key={n} value={n}>
-                  {n + 1} / {pages}쪽
+                  {t('editor.lore.pageNumber', n + 1, pages)}
                 </option>
               ))}
             </select>
           )}
         </div>
         {!visible.length && (
-          <div className="lore-empty">
-            {term ? '검색 결과가 없습니다.' : '로어에 장소나 인물의 설정을 기록해 보세요.'}
-          </div>
+          <div className="lore-empty">{term ? t('common.noSearchResults') : t('editor.lore.emptyHint')}</div>
         )}
         {visible.map(({ entry, index }) => {
           const open = selected === entry.id
           const orderingNow = ordering === entry.id
           const status = !entry.enabled
-            ? '사용 안 함'
+            ? t('common.disabled')
             : !entry.conditional && !entry.content.trim()
-              ? '내용 없음'
+              ? t('editor.lore.emptyContent')
               : entry.always
-                ? '항상 포함'
+                ? t('library.alwaysInclude')
                 : !entry.keywords.length
-                  ? '키 없음'
+                  ? t('editor.lore.noKeys')
                   : entry.inverse
-                    ? '키 미일치'
+                    ? t('editor.lore.keyMismatch')
                     : ''
           const update = (patch: Partial<Entry>) =>
             change(items.map((item) => (item === entry ? { ...item, ...patch } : item)))
@@ -603,8 +597,8 @@ export function LoreEditor({
                 <button
                   type="button"
                   className="lore-grip"
-                  title={term ? '전체 순서 변경' : '드래그하거나 클릭해서 순서 변경'}
-                  aria-label={name(entry) + ' 순서 변경'}
+                  title={term ? t('editor.lore.changeOrder') : t('editor.lore.dragHint')}
+                  aria-label={t('editor.lore.reorderItem', name(entry))}
                   aria-expanded={orderingNow}
                   draggable={!term}
                   onDragStart={(e) => {
@@ -630,14 +624,15 @@ export function LoreEditor({
                       {status && <small>{status}</small>}
                       {entry.characterId && (
                         <small className="lore-linked" title={labels.get(entry.characterId)}>
-                          연결 · {labels.get(entry.characterId) || '이름 없음'}
+                          {t('editor.lore.linked') + ' '}
+                          {labels.get(entry.characterId) || t('common.unnamed')}
                         </small>
                       )}
                     </span>
                     <small>
                       {entry.conditional
-                        ? '조건부 로어 · ' + entry.conditional.parts.length + '개 조각'
-                        : entry.content.trimStart().slice(0, 160) || '설정 내용을 입력하세요.'}
+                        ? t('editor.lore.fragmentCount', entry.conditional.parts.length)
+                        : entry.content.trimStart().slice(0, 160) || t('editor.lore.contentPlaceholder')}
                     </small>
                   </span>
                   <ChevronDown size={16} />
@@ -645,8 +640,8 @@ export function LoreEditor({
                 <button
                   type="button"
                   className="icon"
-                  aria-label={name(entry) + ' 복제'}
-                  title="복제"
+                  aria-label={t('editor.action.duplicateNamed', name(entry))}
+                  title={t('editor.action.duplicate')}
                   onClick={() => add(entry)}
                 >
                   <Copy size={16} />
@@ -654,8 +649,8 @@ export function LoreEditor({
                 <button
                   type="button"
                   className="icon"
-                  aria-label={name(entry) + ' 삭제'}
-                  title="삭제"
+                  aria-label={t('common.deleteNamed', name(entry))}
+                  title={t('common.delete')}
                   onClick={() => remove(entry)}
                 >
                   <Trash2 size={16} />
@@ -674,19 +669,22 @@ export function LoreEditor({
                   <div className="stack">
                     <label className="field">
                       <span className="row editor-between">
-                        로어 이름<small>{entry.title.length} / 100</small>
+                        {t('editor.lore.name')}
+                        <small>{entry.title.length} / 100</small>
                       </span>
                       <input
                         className="lore-name"
                         maxLength={100}
                         value={entry.title}
-                        placeholder="사라진 방송국"
+                        placeholder={t('editor.lore.nameExample')}
                         onChange={(e) => update({ title: e.target.value })}
                       />
                     </label>
-                    {entry.conditional
-                      ? <ConditionalBody entry={entry} />
-                      : textEditor('설정 내용', entry.content, (content) => update({ content }), 7)}
+                    {entry.conditional ? (
+                      <ConditionalBody entry={entry} />
+                    ) : (
+                      textEditor('editor.field.content', entry.content, (content) => update({ content }), 7)
+                    )}
                   </div>
                   <div className="stack">
                     <div className="row">
@@ -695,16 +693,16 @@ export function LoreEditor({
                           type="checkbox"
                           checked={entry.enabled}
                           onChange={(e) => update({ enabled: e.target.checked })}
-                        />{' '}
-                        사용
+                        />
+                        {' ' + t('common.enabled')}
                       </label>
                       <label className="row">
                         <input
                           type="checkbox"
                           checked={entry.always}
                           onChange={(e) => update({ always: e.target.checked })}
-                        />{' '}
-                        항상 포함
+                        />
+                        {' ' + t('library.alwaysInclude')}
                       </label>
                     </div>
                     <KeywordField entry={entry} update={(keywords) => update({ keywords })} />
@@ -721,14 +719,14 @@ export function LoreEditor({
                       open={testing}
                       onToggle={(event) => setTesting(event.currentTarget.open)}
                     >
-                      <summary>키워드 확인</summary>
+                      <summary>{t('editor.loreTest.checkKeywords')}</summary>
                       {testing && (
                         <div className="stack">
                           <label className="field">
-                            시험 문장
+                            {t('editor.loreTest.sample')}
                             <textarea
                               rows={3}
-                              placeholder="대화에 나올 문장을 입력하세요."
+                              placeholder={t('editor.loreTest.samplePlaceholder')}
                               value={sentence}
                               onChange={(event) => setSentence(event.target.value)}
                             />
@@ -752,7 +750,7 @@ export function LoreEditor({
       {!!items.length && (
         <button type="button" className="lore-add" onClick={() => add()}>
           <Plus size={16} />
-          로어 추가하기
+          {t('editor.lore.addFirst')}
         </button>
       )}
     </div>

@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { createApp } from '../server/app.ts'
-import { rememberAppearances, roster, sceneAppearances } from '../server/media/appearances.ts'
+import { roster } from '../server/works/people.ts'
 import { contextChunks } from '../server/memory/chunks.ts'
 import { mergeExtraction } from '../server/memory/extraction.ts'
 import { participantDirectory } from '../server/memory/prompt.ts'
@@ -18,9 +18,8 @@ import { forRoom } from '../shared/characters/cast.ts'
 import type { Room, TurnChunk } from '../shared/types.ts'
 
 const person = { name: '라온', subject: 'npc:라온', description: '신중한 등대지기' }
-const look = { name: person.name, tags: 'silver hair' }
 
-async function setup(t: TestContext, illustrations = false) {
+async function setup(t: TestContext) {
   const parent = resolve(tmpdir())
   const dir = await mkdtemp(join(parent, 'echo-register-'))
   const store = new Store(':memory:')
@@ -40,9 +39,8 @@ async function setup(t: TestContext, illustrations = false) {
   const base = 'http://127.0.0.1:' + address.port + '/api/rooms/'
   const bot = { ...seeds[0], greeting: '' }
   store.saveBot(bot)
-  store.saveSettings({ ...store.settings, labs: { illustrations } })
   const original = store.start(bot)
-  store.savePrefs(original, original.title, { ...original.prefs, userName: '여행자', illustrations })
+  store.savePrefs(original, original.title, { ...original.prefs, userName: '여행자' })
   const roomId = original.id
 
   function record(room: Room, label: string) {
@@ -80,7 +78,6 @@ async function setup(t: TestContext, illustrations = false) {
     const next = store.room(roomId)
     const { memory, chunks } = record(next, label)
     store.saveMemory(next, { memory, processed: next.count }, '관계 기록', 'model', chunks)
-    if (illustrations) store.write(() => rememberAppearances(store, roomId, next.messageIds!.at(-1)!, [look]))
   }
   const before = store.room(roomId)
   const request = { ...person, baseUpdated: before.updated, target: 'room' }
@@ -98,7 +95,7 @@ async function setup(t: TestContext, illustrations = false) {
 }
 
 test('changing the persona cannot claim an NPC or promote the former persona, even after branching', async (t) => {
-  const { store, bot, before, post } = await setup(t, true)
+  const { store, bot, before, post } = await setup(t)
   const history = relationTimeline(store.db, before.id)
   const prefs = { title: before.title, baseUpdated: before.updated }
   for (const userName of ['라온', '소라']) {
@@ -115,7 +112,7 @@ test('changing the persona cannot claim an NPC or promote the former persona, ev
     'prefs',
   )
   for (const room of [saved, store.create(bot, saved, saved.count)]) {
-    assert.ok(roster(store, room.id, false).some((p) => p.subject === person.subject))
+    assert.ok(roster(store, room.id).some((p) => p.subject === person.subject))
     assert.ok(!roster(store, room.id).some((p) => p.subject === 'npc:여행자'))
     const relations = [{ from: '라온', to: '여행자', label: '반목' }]
     const memory = mergeExtraction(
@@ -145,16 +142,15 @@ test('changing the persona cannot claim an NPC or promote the former persona, ev
   assert.ok(roster(store, restored.id).some((p) => p.kind === 'persona' && p.name === '여행자'))
 })
 
-test('a persona rename checks past relationships and saved NPC appearances in just that room', async (t) => {
-  const { store, bot, before, post } = await setup(t, true)
+test('a persona rename checks past relationships in just that room', async (t) => {
+  const { store, bot, before, post } = await setup(t)
   const edge = { id: randomUUID(), from: 'Luna', to: '여행자', label: '이웃', detail: '' }
   const memory = { ...before.memory, relations: [...before.memory.relations, edge] }
   store.saveMemory(before, { memory, processed: before.processed }, '관계 추가')
   store.saveMemory(store.room(before.id), { memory: before.memory, processed: before.processed }, '관계 삭제')
-  await post({ op: 'add', name: '해솔', tags: 'black hair' }, 200, 'appearances')
   const room = store.room(before.id)
-  for (const userName of ['ＬＵＮＡ', '해솔']) {
-    const prefs = { ...room.prefs, userName, illustrations: false }
+  for (const userName of ['ＬＵＮＡ', 'luna']) {
+    const prefs = { ...room.prefs, userName }
     await post({ title: room.title, prefs, baseUpdated: room.updated }, 400, 'prefs')
     assert.deepEqual(store.room(room.id), room)
     const other = store.start(bot)
@@ -163,12 +159,12 @@ test('a persona rename checks past relationships and saved NPC appearances in ju
   }
 })
 
-test('room registration binds history in both directions, chunks and appearance to just one guest', async (t) => {
-  const { store, bot, before, record, request, post } = await setup(t, true)
+test('room registration binds history in both directions and chunks to just one guest', async (t) => {
+  const { store, bot, before, record, request, post } = await setup(t)
   const other = store.create(bot, before, before.count)
   const actors = readActors(store.db)
   const work = store.bot(bot.id)
-  const [source] = roster(store, before.id).filter((p) => p.subject === person.subject)
+  assert.equal(roster(store, before.id).find((p) => p.subject === person.subject)?.kind, 'npc')
   const result = await post({ ...request, role: '항구를 지킨다.' })
   const { id } = result
   const room: Room = result.room
@@ -209,9 +205,7 @@ test('room registration binds history in both directions, chunks and appearance 
   const matches = roster(store, room.id).filter((p) => p.name === person.name)
   assert.equal(matches.length, 1)
   assert.equal(matches[0].subject, 'cast:' + id)
-  assert.equal(matches[0].turn, source.turn)
-  assert.notEqual(matches[0].revision, source.revision)
-  assert.deepEqual(sceneAppearances(store, room.id, person.name), [look])
+  assert.equal(matches[0].kind, 'cast')
   await post(request, 409)
   await post({ ...request, baseUpdated: room.updated }, 409)
   const edit = {
@@ -225,12 +219,12 @@ test('room registration binds history in both directions, chunks and appearance 
   const edited = await post(edit, 200, 'guests')
   assert.deepEqual(edited.prefs.guestCharacters, edit.guestCharacters)
   assert.equal(edited.memory.relations[0].fromId, id)
-  assert.deepEqual(sceneAppearances(store, room.id, '지우'), [{ ...look, name: '지우' }])
+  assert.equal(roster(store, room.id).find((p) => p.subject === 'cast:' + id)?.name, '지우')
 })
 
-test('vault registration copies only the supplied profile, even with a saved room appearance', async (t) => {
-  const { store, before, request, post } = await setup(t, true)
-  const looks = roster(store, before.id)
+test('vault registration copies only the supplied profile', async (t) => {
+  const { store, before, request, post } = await setup(t)
+  const people = roster(store, before.id)
   const body = { ...request, target: 'vault' }
   await post({ ...body, role: '방에서만 사용' }, 400)
   await post({ ...body, relations: before.memory.relations }, 400)
@@ -243,12 +237,12 @@ test('vault registration copies only the supplied profile, even with a saved roo
   assert.equal(library.items[0].id, id)
   assert.equal(library.items[0].name, person.name)
   assert.equal(library.items[0].description, person.description)
-  assert.doesNotMatch(JSON.stringify(library), /방에서만|등대로|소라|silver hair|npc:|여행자/)
+  assert.doesNotMatch(JSON.stringify(library), /방에서만|등대로|소라|npc:|여행자/)
   assert.deepEqual(store.room(before.id), before)
-  assert.deepEqual(roster(store, before.id), looks)
+  assert.deepEqual(roster(store, before.id), people)
 })
 
-test('registration works without illustrations and rejects stale, mismatched or paired requests', async (t) => {
+test('registration rejects stale, mismatched or paired requests', async (t) => {
   const { store, before, bot, request, post, pair } = await setup(t)
   const empty = store.start(bot)
   await post({ ...request, baseUpdated: empty.updated }, 409, 'people/promote', empty.id)
@@ -267,20 +261,20 @@ test('registration works without illustrations and rejects stale, mismatched or 
   assert.deepEqual(readActors(store.db).items, [])
 })
 
-test('a disabled namesake blocks stale promotion and a late failure rolls back history and appearances', async (t) => {
-  const { store, bot, before, request, post } = await setup(t, true)
+test('a disabled namesake blocks stale promotion and a late failure rolls back history and the roster', async (t) => {
+  const { store, bot, before, request, post } = await setup(t)
   const cast = { id: randomUUID(), name: person.name, avatar: '', description: '', enabled: false }
   store.saveBot({ ...bot, characters: [...bot.characters, cast] })
   await post(request, 409)
   await post({ ...request, target: 'vault' }, 409)
   store.saveBot(bot)
   const timeline = relationTimeline(store.db, before.id)
-  const looks = roster(store, before.id)
+  const people = roster(store, before.id)
   store.db.exec(
     "CREATE TRIGGER refuse_guest BEFORE UPDATE OF prefs ON rooms BEGIN SELECT RAISE(ABORT,'test'); END",
   )
   await post(request, 400)
   assert.deepEqual(store.room(before.id), before)
   assert.deepEqual(relationTimeline(store.db, before.id), timeline)
-  assert.deepEqual(roster(store, before.id), looks)
+  assert.deepEqual(roster(store, before.id), people)
 })

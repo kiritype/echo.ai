@@ -2,6 +2,7 @@ import { z } from 'zod'
 import { costDisplayError } from '../../shared/models/costDisplay.ts'
 import { routerBudgetIssue, routerSettings } from '../../shared/models/openRouterReasoning.ts'
 import { effortLevels } from '../../shared/models/reasoning.ts'
+import { savedReferenceSchema } from '../models/referenceSchema.ts'
 import { galleryKey, imageFile, pathIssue } from '../../shared/works/gallery.ts'
 import { loreDependencyIssue } from '../../shared/works/lore.ts'
 import { conditionalLoreSchema, roomVariablesSchema } from '../../shared/works/conditionalLore.ts'
@@ -11,7 +12,6 @@ import { defaultPrompts } from '../../shared/types.ts'
 import { isSpeakerFormat, speakerFormatHint } from '../../shared/chat/speakers.ts'
 import { maxRecallTurns } from '../../shared/defaults.ts'
 import { labIds, roomLabIds } from '../../labs/registry.ts'
-import { illustrationConfigSchema } from '../../labs/illustrations/schema.ts'
 import type { Bot, MemorySnapshot, ModelConfig, Prefs, Settings } from '../../shared/types.ts'
 
 import { asset, portrait, titleSchema, uuidSchema } from '../../shared/validation.ts'
@@ -253,6 +253,8 @@ const prices = z
   })
   .optional()
 const catalogInfo = z.object({
+  reference: savedReferenceSchema.optional(),
+  thinking: z.boolean().optional(),
   routerOptions: z.array(z.enum(routerSettings)).max(routerSettings.length).optional(),
   contextWindow: z.int().positive().optional(),
   maxInput: z.int().positive().optional(),
@@ -287,7 +289,6 @@ export const settingsSchema = z
       })
       .optional(),
     labs: z.partialRecord(z.enum(labIds), z.boolean()).optional(),
-    illustration: illustrationConfigSchema.optional(),
     distinguishNamesakes: z.boolean().optional(), // Clients predating the registry.
     platformPrompt: z.string().max(30000).default(defaultPrompts.platformPrompt),
     memoryPrompt: z.string().max(30000).default(defaultPrompts.memoryPrompt),
@@ -339,8 +340,9 @@ const readingColor = z.string().regex(/^#[0-9a-fA-F]{6}$/).optional()
 
 export const prefsSchema = z.object({
   ...profile,
+  autoRegisterCharacters: z.boolean().optional(),
+  useWorkTitle: z.boolean().optional(),
   labs: z.partialRecord(z.enum(roomLabIds), z.boolean().nullable()).optional(),
-  illustrations: z.boolean().optional(),
   avatar: portrait,
   personaSource: source.optional(),
   note: text,

@@ -1,3 +1,4 @@
+import { t } from '../../i18n/index.ts'
 import { characterLabels, relationPair, sameEndpoint } from '../../../shared/characters/characterNames.ts'
 import { characterNameKey, type Character, type Memory } from '../../../shared/types.ts'
 
@@ -39,15 +40,20 @@ export function relationPeople(
     suggestions.push(label)
   }
   ambiguous.delete(characterNameKey(userName))
-  if (!characters.length && fallback && fallback !== userName) suggestions.push(fallback)
+  if (
+    fallback &&
+    !castNames.has(characterNameKey(fallback)) &&
+    characterNameKey(fallback) !== characterNameKey(userName)
+  )
+    suggestions.push(fallback)
 
   function display(name: string, id?: string) {
     if (id) return (distinguishNamesakes ? labels.get(id) : people.get(id)?.name) ?? name
-    return castNames.has(characterNameKey(name)) ? `${name} (미연결)` : name
+    return castNames.has(characterNameKey(name)) ? t('relationship.unlinkedPerson', name) : name
   }
   function historical(name: string, id?: string) {
     const label = display(name, id)
-    return id && people.get(id)?.name !== name ? `${name} (현재 ${label})` : label
+    return id && people.get(id)?.name !== name ? t('relationship.renamedPerson', name, label) : label
   }
   function select(side: 'from' | 'to', value: string) {
     // Do not normalize a partially typed free-form name: a trailing space may start the next word.

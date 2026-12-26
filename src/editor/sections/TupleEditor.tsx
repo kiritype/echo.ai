@@ -1,3 +1,4 @@
+import { t } from '../../i18n/index.ts'
 import { ArrowUp, Plus, Trash2 } from 'lucide-react'
 import { tupleGuide, type TupleScalar, type WidgetTuple } from '../../../shared/widgets/widgetTuple.ts'
 
@@ -20,21 +21,23 @@ function Fields({
   return (
     <div className="field tuple-fields">
       {fields.map(({ name, type }, i) => {
-        const label = (nested ? parent + ' 열 ' : '필드 ') + (i + 1)
+        const label = nested
+          ? t('editor.tuple.columnNumber', parent, i + 1)
+          : t('editor.tuple.fieldNumber', i + 1)
         return (
           <div key={i} className="field">
             <div className="row tuple-row">
               <small>{i + 1}</small>
               <input
-                aria-label={label + ' 이름'}
+                aria-label={t('editor.tuple.itemName', label)}
                 maxLength={100}
                 value={name}
                 spellCheck={false}
-                placeholder={nested ? '열 이름' : '필드 이름'}
+                placeholder={nested ? t('editor.tuple.columnName') : t('editor.tuple.fieldName')}
                 onChange={(e) => update(i, { name: e.target.value })}
               />
               <select
-                aria-label={label + ' 자료형'}
+                aria-label={t('editor.tuple.itemType', label)}
                 value={Array.isArray(type) ? 'list' : type}
                 onChange={(e) =>
                   update(i, {
@@ -45,16 +48,16 @@ function Fields({
                   })
                 }
               >
-                <option value="string">문자열</option>
-                <option value="number">숫자</option>
-                <option value="uint">0 이상 정수</option>
-                <option value="boolean">참·거짓</option>
-                {!nested && <option value="list">목록</option>}
+                <option value="string">{t('editor.tuple.string')}</option>
+                <option value="number">{t('editor.tuple.number')}</option>
+                <option value="uint">{t('editor.tuple.nonnegativeInteger')}</option>
+                <option value="boolean">{t('editor.tuple.boolean')}</option>
+                {!nested && <option value="list">{t('common.list')}</option>}
               </select>
               <button
                 className="icon"
                 type="button"
-                aria-label={label + ' 위로 이동'}
+                aria-label={t('editor.tuple.moveUp', label)}
                 disabled={!i}
                 onClick={() => change(fields.with(i - 1, fields[i]).with(i, fields[i - 1]))}
               >
@@ -63,7 +66,7 @@ function Fields({
               <button
                 className="icon"
                 type="button"
-                aria-label={label + ' 삭제'}
+                aria-label={t('common.deleteNamed', label)}
                 disabled={fields.length === 1}
                 onClick={() => change(fields.toSpliced(i, 1))}
               >
@@ -72,7 +75,7 @@ function Fields({
             </div>
             {Array.isArray(type) && (
               <div className="panel field">
-                {name || label} 목록의 각 행
+                {t('editor.tuple.row', name || label)}
                 <Fields
                   fields={type}
                   parent={name}
@@ -90,7 +93,7 @@ function Fields({
         onClick={() => change([...fields, { name: '', type: 'string' }])}
       >
         <Plus size={16} />
-        {nested ? '열 추가' : '필드 추가'}
+        {nested ? t('editor.tuple.addColumn') : t('editor.tuple.addField')}
       </button>
     </div>
   )
@@ -108,8 +111,8 @@ export function TupleEditor({
   return (
     <details className="editor-settings">
       <summary>
-        배열로 상태 전달
-        {tuple && ' · ' + tuple.prop + ' · 버전 ' + tuple.version}
+        {t('editor.tuple.passArray')}
+        {tuple && t('editor.tuple.versionSummary', tuple.prop, tuple.version)}
       </summary>
       <div className="stack">
         <label className="row">
@@ -131,13 +134,13 @@ export function TupleEditor({
               )
             }
           />
-          이 컴포넌트에서 위치가 정해진 배열(튜플) 사용
+          {t('editor.tuple.enable')}
         </label>
         {tuple && (
           <>
             <div className="fields">
               <label className="field">
-                배열 속성 이름
+                {t('editor.tuple.property')}
                 <input
                   maxLength={100}
                   spellCheck={false}
@@ -146,7 +149,7 @@ export function TupleEditor({
                 />
               </label>
               <label className="field">
-                첫 값 · 버전
+                {t('editor.tuple.version')}
                 <input
                   type="number"
                   min={1}
@@ -156,17 +159,12 @@ export function TupleEditor({
                 />
               </label>
             </div>
-            <div className="hint">
-              버전 다음에 올 필드를 순서대로 지정하세요. 로어북에서 이 컴포넌트를 상태창으로 선택하면 필드
-              이름으로 검색합니다. 배열의 길이, 버전이나 자료형이 다르면 이전 정상 상태를 유지합니다.
-            </div>
+            <div className="hint">{t('editor.tuple.schemaHint')}</div>
             <Fields fields={tuple.fields} change={(fields) => change({ ...tuple, fields })} />
             <div className="field">
-              모델에 전달할 호출 안내
+              {t('editor.tuple.invocationHint')}
               <code className="hint">{tupleGuide(name, tuple)}</code>
-              <span className="hint">
-                반복되는 이름과 고정 문구는 검토된 React 코드에서 ID에 맞춰 표시하세요.
-              </span>
+              <span className="hint">{t('editor.tuple.displayHint')}</span>
             </div>
           </>
         )}

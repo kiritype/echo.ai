@@ -1,3 +1,4 @@
+import { t, localizeMessage } from '../i18n/index.ts'
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import {
   BookOpen,
@@ -15,8 +16,9 @@ import {
   X,
 } from 'lucide-react'
 import { version } from '../../package.json'
+import { LanguagePicker } from '../i18n/LanguagePicker.tsx'
 import type { ProgramAction, ProgramInfo, UpdateState } from '../../shared/programTypes.ts'
-import { request, errorText } from '../shared/api/api.ts'
+import { request, errorSource } from '../shared/api/api.ts'
 import { manualHref, useSecurity } from '../settings/security/Security.tsx'
 
 const repo = 'https://github.com/kiritype/echo.ai'
@@ -62,7 +64,7 @@ export function ProgramProvider({ children }: { children: ReactNode }) {
           report((last) => (last?.action ? last : undefined))
         }
       } catch (e) {
-        if (generation.current === id) report({ action, message: errorText(e) })
+        if (generation.current === id) report({ action, message: errorSource(e) })
       } finally {
         if (action) {
           changing.current = false
@@ -108,21 +110,21 @@ function description(update: UpdateState) {
     case 'idle':
       return ''
     case 'current':
-      return '새 업데이트가 없습니다.'
+      return t('program.upToDate')
     case 'none':
-      return '공개된 정식 버전이 없습니다.'
+      return t('program.noStableRelease')
     case 'error':
-      return update.message
+      return localizeMessage(update.message)
     case 'available':
-      return '새 버전 ' + update.tag + ' · ' + (update.size / 1e6).toFixed(1) + ' MB'
+      return t('program.newVersionPrefix') + update.tag + ' · ' + (update.size / 1e6).toFixed(1) + ' MB'
     case 'ready':
-      return update.tag + ' ZIP 검증 완료 · 종료 후 새 폴더에 압축을 풀어 주세요.'
+      return update.tag + t('program.archiveVerifiedSuffix')
     case 'downloading':
-      return 'Windows ZIP 다운로드 중 · ' + update.percent + '%'
+      return t('program.downloadingArchivePrefix') + update.percent + '%'
     case 'checking':
-      return 'GitHub에서 확인하고 있습니다.'
+      return t('program.checkingGithub')
     case 'cancelling':
-      return '다운로드를 취소하고 있습니다.'
+      return t('program.cancellingDownload')
   }
 }
 
@@ -133,7 +135,7 @@ function UpdateActions() {
     return (
       <a className="secondary" target="_blank" rel="noreferrer" href={repo + '/releases/latest'}>
         <RefreshCw size={16} />
-        GitHub에서 업데이트 확인
+        {t('program.checkGithub')}
         <ExternalLink size={13} />
       </a>
     )
@@ -159,28 +161,28 @@ function UpdateActions() {
           {next === 'download' ? (
             <>
               <Download size={16} />
-              ZIP 받기
+              {t('program.downloadZip')}
             </>
           ) : next === 'cancel' ? (
             <>
               <X size={16} />
-              다운로드 취소
+              {t('program.cancelDownload')}
             </>
           ) : next === 'open-download' ? (
             <>
               <FolderOpen size={16} />
-              폴더 열기
+              {t('program.openFolder')}
             </>
           ) : (
             <>
               <RefreshCw size={16} />
-              업데이트 확인
+              {t('program.checkForUpdates')}
             </>
           )}
         </button>
         {(state === 'available' || state === 'ready') && (
           <button className="program-recheck" disabled={busy} onClick={() => run('check')}>
-            다시 확인
+            {t('program.checkAgain')}
           </button>
         )}
       </div>
@@ -191,10 +193,10 @@ function UpdateActions() {
 function Links({ close }: { close?: () => void }) {
   const { status } = useSecurity()
   const items = [
-    ['사용 설명서', manualHref(status), BookOpen],
+    [t('program.userGuide'), manualHref(status), BookOpen],
     ['GitHub', repo, CodeXml],
     ['Discord', discord, MessageCircle],
-    ['오류 제보 및 제안', repo + '/issues/new/choose', Bug],
+    [t('program.reportIssue'), repo + '/issues/new/choose', Bug],
   ] as const
   return items.map(
     ([label, url, Icon]) =>
@@ -249,9 +251,9 @@ export function AppMenu({
       <button
         className={'icon' + (open ? ' active' : '')}
         ref={trigger}
-        aria-label="앱 메뉴"
+        aria-label={t('app.menu')}
         aria-expanded={open}
-        title={notice ? '앱 메뉴 · 새 버전이 있습니다' : '앱 메뉴'}
+        title={notice ? t('app.updateMenu') : t('app.menu')}
         onClick={() => {
           if (!open) run()
           setOpen(!open)
@@ -268,7 +270,7 @@ export function AppMenu({
             <small>v{version}</small>
           </div>
           <UpdateActions />
-          {error && <small role="alert">{error}</small>}
+          {error && <small role="alert">{localizeMessage(error)}</small>}
           <button
             onClick={() => {
               setOpen(false)
@@ -276,7 +278,7 @@ export function AppMenu({
             }}
           >
             <ChartColumn size={16} />
-            사용 통계
+            {t('usage.title')}
           </button>
           <button
             onClick={() => {
@@ -285,15 +287,15 @@ export function AppMenu({
             }}
           >
             <MonitorCog size={16} />
-            프로그램 설정
+            {t('program.title')}
           </button>
           <hr />
           <Links close={() => setOpen(false)} />
           {logout && (
             <>
               <hr />
-              <button className="remote-logout" title="이 기기 연결 해제" onClick={logout}>
-                <LogOut size={16} /> 로그아웃
+              <button className="remote-logout" title={t('program.disconnectDevice')} onClick={logout}>
+                <LogOut size={16} /> {t('app.logout')}
               </button>
             </>
           )}
@@ -309,15 +311,19 @@ export function ProgramSettings() {
   return (
     <div className="ai-page program-page stack">
       <div className="ai-line ai-title">
-        <h1>프로그램 설정</h1>
+        <h1>{t('program.title')}</h1>
       </div>
+      <section className="panel stack">
+        <LanguagePicker />
+        <small>{t('program.languageScope')}</small>
+      </section>
       <section className="panel stack">
         <div className="row program-heading">
           <img src="/echo.svg" alt="" />
           <strong>Echo AI</strong>
           <small>
             v{version}
-            {info && (desktop ? ' · Windows x64' : ' · 소스 실행')}
+            {info && (desktop ? ' · Windows x64' : t('program.sourceBuildSuffix'))}
           </small>
         </div>
         {desktop ? (
@@ -328,43 +334,39 @@ export function ProgramSettings() {
               disabled={busy}
               onChange={(e) => run(e.target.checked ? 'automatic-on' : 'automatic-off')}
             />
-            시작할 때 자동 확인
+            {t('program.checkAtStartup')}
           </label>
         ) : (
-          <small>자동 확인과 ZIP 다운로드는 Windows 실행 파일에서 사용할 수 있습니다.</small>
+          <small>{t('program.windowsUpdateHint')}</small>
         )}
         <UpdateActions />
         {error && (
           <p className="error" role="alert">
-            {error}
+            {localizeMessage(error)}
           </p>
         )}
       </section>
       {info && (
         <section className="stack">
-          <h3>데이터 저장 위치</h3>
+          <h3>{t('program.dataLocation')}</h3>
           <div className="ai-line">
             <code>{info.folder}</code>
             {desktop && (
               <button className="secondary" disabled={busy} onClick={() => run('open-data')}>
                 <FolderOpen size={16} />
-                데이터 폴더 열기
+                {t('program.openDataFolder')}
               </button>
             )}
           </div>
-          <p className="hint">
-            {desktop
-              ? '탭을 닫아도 Echo는 계속 실행됩니다. 백업하려면 작업이 끝난 뒤 트레이의 Echo AI 아이콘을 오른쪽 클릭해 ‘종료’를 선택하고 이 폴더 전체를 복사하세요.'
-              : '백업하려면 진행 중인 작업이 끝난 뒤 Echo를 종료하고 이 폴더 전체를 복사하세요.'}
-          </p>
+          <p className="hint">{desktop ? t('program.windowsBackupHint') : t('program.backupHint')}</p>
         </section>
       )}
       <section className="stack">
-        <h3>도움말 및 지원</h3>
+        <h3>{t('program.support')}</h3>
         <div className="ai-line program-links">
           <Links />
         </div>
-        <small>Echo AI · MIT 라이선스</small>
+        <small>{t('program.license')}</small>
       </section>
     </div>
   )

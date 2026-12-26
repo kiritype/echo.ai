@@ -1,7 +1,9 @@
 import { createContext, useContext, useMemo, type ReactNode } from 'react'
 import { costDisplay, type CostDisplaySettings } from '../../../shared/models/costDisplay.ts'
 
-const CostDisplay = createContext(costDisplay())
+import { t, useLocale } from '../../i18n/index.ts'
+
+const CostDisplay = createContext<ReturnType<typeof costDisplay> | undefined>(undefined)
 
 export function CostDisplayProvider({
   value,
@@ -10,10 +12,12 @@ export function CostDisplayProvider({
   value?: CostDisplaySettings
   children: ReactNode
 }) {
-  const display = useMemo(() => costDisplay(value), [value])
+  const language = useLocale()
+  const display = useMemo(() => costDisplay(value, t, language), [value, language])
   return <CostDisplay.Provider value={display}>{children}</CostDisplay.Provider>
 }
 
 export function useCostDisplay() {
-  return useContext(CostDisplay)
+  const display = useContext(CostDisplay)
+  return display ?? costDisplay(undefined, t)
 }

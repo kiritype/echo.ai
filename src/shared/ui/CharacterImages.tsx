@@ -1,3 +1,4 @@
+import { t } from '../../i18n/index.ts'
 import { useRef, useState } from 'react'
 import { Check, ImagePlus, Images, Link2Off, Plus, Search } from 'lucide-react'
 import type { Bot, Character } from '../../../shared/types.ts'
@@ -47,12 +48,12 @@ function Thumbnails({
           key={image.id}
           type="button"
           title={image.name}
-          aria-label={(selected ? '이미지 편집 ' : '이미지 연결 ') + image.name}
+          aria-label={(selected ? t('gallery.editImagePrefix') : t('gallery.linkImagePrefix')) + image.name}
           aria-pressed={selected ? selected === image.id : undefined}
           onClick={() => pick(image)}
         >
           <img loading="lazy" src={image.url} alt="" draggable={false} />
-          <span>{image.name || '이름 없음'}</span>
+          <span>{image.name || t('common.unnamed')}</span>
           {!selected && <Plus size={16} />}
           {selected === image.id && <Check size={16} />}
         </button>
@@ -82,9 +83,9 @@ function GalleryEditor({ person, label, images, change, upload, insert }: Props)
   )
   const key = current?.name.trim() ?? ''
   const issue = !/^[가-힣\w-]{1,100}$/.test(key)
-    ? '한글, 영문, 숫자, 밑줄, 하이픈을 사용해 주세요.'
+    ? t('gallery.invalidReferenceKey')
     : images.some((image) => image.id !== current?.id && image.name.trim() === key)
-      ? '이미 사용 중인 참조키입니다.'
+      ? t('gallery.duplicateReferenceKey')
       : ''
   const markup = '{{img::' + key + '}}'
 
@@ -130,12 +131,12 @@ function GalleryEditor({ person, label, images, change, upload, insert }: Props)
   return (
     <fieldset
       className="character-images"
-      aria-label={(label ?? person.name) + ' 이미지'}
+      aria-label={(label ?? person.name) + t('gallery.imageSuffix')}
       disabled={uploading}
     >
       <div className="ci-header">
         <strong>
-          연결된 이미지 <span>{linked.length}</span>
+          {t('gallery.linkedImage')} <span>{linked.length}</span>
         </strong>
         <button
           type="button"
@@ -147,7 +148,7 @@ function GalleryEditor({ person, label, images, change, upload, insert }: Props)
           }}
         >
           <Images size={15} />
-          {picker ? '갤러리 닫기' : '공용 갤러리'}
+          {picker ? t('gallery.close') : t('gallery.sharedGallery')}
         </button>
       </div>
       {picker && (
@@ -158,23 +159,23 @@ function GalleryEditor({ person, label, images, change, upload, insert }: Props)
                 <Search size={15} />
                 <input
                   type="search"
-                  aria-label="공용 이미지 검색"
-                  placeholder="참조키 또는 사용 지침으로 검색"
+                  aria-label={t('gallery.searchShared')}
+                  placeholder={t('gallery.searchPlaceholder')}
                   value={search}
                   onChange={(event) => setSearch(event.target.value)}
                 />
               </label>
               {matches.length ? (
                 <>
-                  <small>이미지를 선택하면 이 인물에게 연결됩니다.</small>
+                  <small>{t('gallery.selectToLink')}</small>
                   <Thumbnails pictures={matches} pick={choose} />
                 </>
               ) : (
-                <small>검색 결과가 없습니다.</small>
+                <small>{t('common.noSearchResults')}</small>
               )}
             </>
           ) : (
-            <small>연결할 공용 이미지가 없습니다. 아래에서 새 이미지를 추가하세요.</small>
+            <small>{t('gallery.noSharedImages')}</small>
           )}
         </div>
       )}
@@ -211,19 +212,19 @@ function GalleryEditor({ person, label, images, change, upload, insert }: Props)
       >
         <ImagePlus size={20} />
         <span>
-          {uploading ? '이미지 추가 중…' : dragging ? '여기에 놓으세요' : '이미지 추가'}
-          <small>클릭하거나 파일을 끌어 놓으세요. 한 장당 최대 10MB</small>
+          {uploading ? t('gallery.addingImage') : dragging ? t('gallery.dropHere') : t('gallery.addImage')}
+          <small>{t('gallery.uploadHint')}</small>
         </span>
       </button>
       {!current ? (
-        <small>인물의 표정이나 행동에 맞는 이미지를 연결하고 대화에서 사용할 장면을 지정하세요.</small>
+        <small>{t('gallery.characterImagesHint')}</small>
       ) : (
         <>
           {linked.length > 1 && <Thumbnails pictures={linked} selected={current.id} pick={choose} />}
           <div className="ci-edit">
             <img className="ci-preview" src={current.url} alt={current.name} />
             <label className="field">
-              참조키
+              {t('gallery.referenceKey')}
               <input
                 maxLength={100}
                 value={current.name}
@@ -232,15 +233,15 @@ function GalleryEditor({ person, label, images, change, upload, insert }: Props)
                 onChange={(event) => update(current, { name: event.target.value })}
               />
               {issue ? <small role="alert">{issue}</small> : <code title={markup}>{markup}</code>}
-              {current.expressionId && <small>이전 대화에도 쓰이는 고정 참조키입니다.</small>}
+              {current.expressionId && <small>{t('gallery.fixedKeyHint')}</small>}
             </label>
             <label className="field ci-hint">
-              이미지 사용 지침
+              {t('gallery.usageInstructions')}
               <textarea
                 rows={3}
                 maxLength={2000}
                 value={current.description ?? ''}
-                placeholder="예) 오랜만에 만난 상대에게 미소를 지을 때"
+                placeholder={t('gallery.usageExample')}
                 onChange={(event) => update(current, { description: event.target.value })}
               />
             </label>
@@ -248,7 +249,7 @@ function GalleryEditor({ person, label, images, change, upload, insert }: Props)
           <div className="ci-actions">
             <button
               type="button"
-              title={current.expressionId ? '이전 대화에서만 표시합니다.' : '공용 갤러리에 남겨 둡니다.'}
+              title={current.expressionId ? t('gallery.priorMessagesOnly') : t('gallery.keepInSharedGallery')}
               onClick={() =>
                 current.expressionId
                   ? change(images.map((i) => (i === current ? retireExpression(i) : i)))
@@ -256,10 +257,11 @@ function GalleryEditor({ person, label, images, change, upload, insert }: Props)
               }
             >
               <Link2Off size={15} />
-              {current.expressionId ? '표정 제외' : '연결 해제'}
+              {current.expressionId ? t('gallery.excludeExpression') : t('gallery.unlink')}
             </button>
             <button type="button" className="secondary" disabled={!!issue} onClick={() => insert(markup)}>
-              <Plus size={15} />첫 장면에 삽입
+              <Plus size={15} />
+              {t('gallery.insertIntoOpening')}
             </button>
           </div>
         </>

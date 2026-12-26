@@ -311,7 +311,7 @@
   }
 }
 @media (max-width: 390px) {
-  .chat .chat-head:has(.router-balance):not(:has(.scene-switch)) {
+  .chat .chat-head:has(.router-balance) {
     flex-wrap: wrap;
     height: auto;
     padding-bottom: 4px;
@@ -336,10 +336,6 @@
     & .cast-shortcut span {
       display: inline;
     }
-  }
-  .chat .chat-head:has(.scene-switch) :is(.icon, .chat-home, .cast-shortcut) {
-    min-width: 33px;
-    width: 33px;
   }
 }
 @media (max-width: 355px) {

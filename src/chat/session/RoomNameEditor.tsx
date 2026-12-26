@@ -1,6 +1,7 @@
+import { t } from '../../i18n/index.ts'
 import { useLayoutEffect, useRef, useState } from 'react'
 import type { Room } from '../../../shared/types.ts'
-import { errorText } from '../../shared/api/api.ts'
+import { errorFeedback, useFeedback } from '../../settings/feedback.ts'
 
 type Props = {
   room: Pick<Room, 'title' | 'updated'>
@@ -10,16 +11,16 @@ type Props = {
 }
 
 export function RoomNameEditor({ room, locked, save, close }: Props) {
-  const [baseUpdated] = useState(room.updated)
+  const [original] = useState(room.title)
   const [name, setName] = useState(room.title)
-  const [error, setError] = useState('')
+  const [error, setError] = useFeedback()
   const [saving, setSaving] = useState(false)
   const input = useRef<HTMLInputElement>(null)
-  const stale = room.updated !== baseUpdated
+  const stale = room.title !== original && room.title !== name.trim()
   const problem = stale
-    ? '편집 중 세션이 변경됐습니다. 취소하고 최신 이름을 확인하세요.'
+    ? t('session.rename.concurrentEdit')
     : locked
-      ? '진행 중인 작업이 끝난 뒤 저장하세요.'
+      ? t('session.rename.waitUntilIdle')
       : error
 
   useLayoutEffect(() => {
@@ -31,7 +32,7 @@ export function RoomNameEditor({ room, locked, save, close }: Props) {
     if (saving || stale || locked) return
     const title = name.trim()
     if (!title) {
-      setError('세션 이름을 입력하세요.')
+      setError('session.rename.required')
       input.current?.focus()
       return
     }
@@ -39,11 +40,11 @@ export function RoomNameEditor({ room, locked, save, close }: Props) {
     setSaving(true)
     setError('')
     try {
-      await save(title, baseUpdated)
+      await save(title, room.updated)
       close()
     } catch (e) {
       setSaving(false)
-      setError(errorText(e))
+      setError(errorFeedback(e))
     }
   }
 
@@ -51,7 +52,7 @@ export function RoomNameEditor({ room, locked, save, close }: Props) {
     <div
       className="chat-head row room-name-editor"
       role="group"
-      aria-label="세션 이름 변경"
+      aria-label={t('chat.renameSession')}
       onKeyDown={(e) => {
         if (e.key === 'Escape') e.stopPropagation()
         if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return
@@ -67,7 +68,7 @@ export function RoomNameEditor({ room, locked, save, close }: Props) {
       <input
         ref={input}
         type="text"
-        aria-label="세션 이름"
+        aria-label={t('session.rename.name')}
         aria-describedby={problem ? 'room-name-error' : undefined}
         enterKeyHint="done"
         maxLength={100}
@@ -79,10 +80,10 @@ export function RoomNameEditor({ room, locked, save, close }: Props) {
         }}
       />
       <button className="primary" disabled={saving || stale || locked} onClick={submit}>
-        {saving ? '저장 중…' : '저장'}
+        {saving ? t('common.saving') : t('common.save')}
       </button>
       <button className="secondary" disabled={saving} onClick={close}>
-        취소
+        {t('common.cancel')}
       </button>
       {problem && (
         <span id="room-name-error" className="error" role="alert">

@@ -532,7 +532,7 @@ test('a paired phone edits room settings and cast without changing the work, glo
   assert.deepEqual((await pc(path)).prefs, saved.prefs)
   assert.deepEqual(saved.prefs.inputLimit, change.prefs.inputLimit)
   assert.equal(saved.prefs.apiKey, undefined)
-  await phone(path + '/prefs', change, 400)
+  await phone(path + '/prefs', change, 409)
   const ids = [bot.characters[0].id]
   const toggled = await phone(path + '/cast', {
     baseUpdated: saved.updated,
@@ -557,7 +557,7 @@ test('a paired phone edits room settings and cast without changing the work, glo
   }
   const added = await phone(path + '/guests', guests)
   assert.equal(added.prefs.guestCharacters[0].name, guest.name)
-  await phone(path + '/guests', guests, 400)
+  await phone(path + '/guests', guests, 409)
   await phone(path + '/guests', {
     ...guests,
     baseUpdated: added.updated,
@@ -765,7 +765,7 @@ test('mobile memory edits keep history, reject stale updates and stop after revo
   assert.deepEqual((await pc(path)).memory, saved.memory)
   assert.deepEqual((await phone(path + '/history'))[0].value.memory, saved.memory)
   assert.deepEqual(await phone(path + '/relations'), await pc(path + '/relations'))
-  await phone(path + '/memory', body, 400)
+  await phone(path + '/memory', body, 409)
   await phone(path + '/summarize', { baseUpdated: room.updated }, 400)
   await pc(config, { action: 'revoke' })
   await phone(path + '/memory', { ...body, baseUpdated: saved.updated }, 401)
@@ -863,7 +863,12 @@ test('mobile send survives disconnect once, then the reconnected phone can manag
   }
   await phone(path + '/send', send, 202)
   await phone(path + '/send', send, 400)
-  await phone(path + '/prefs', { baseUpdated: room.updated, title: '생성 중 변경', prefs: room.prefs }, 400)
+  const edited = await phone(path + '/prefs', {
+    baseUpdated: room.updated,
+    title: '생성 중 변경',
+    prefs: { ...room.prefs, note: '휴대폰에서 편집' },
+  })
+  assert.equal(edited.title, '생성 중 변경')
   await pc(config, { action: 'stop' })
   finish()
   for (let i = 0; i < 100; i++) {
@@ -874,7 +879,8 @@ test('mobile send survives disconnect once, then the reconnected phone can manag
   assert.equal(calls, 1)
   assert.equal(saved.count, room.count + 2)
   assert.equal(saved.messages.at(-1).content, '모의 답변')
-  assert.equal(saved.title, room.title)
+  assert.equal(saved.title, '생성 중 변경')
+  assert.equal(saved.prefs.note, '휴대폰에서 편집')
   await pair(await start())
   const answerId = saved.messageIds.at(-1)
   const pinned = await phone(path + '/turn-recall', {

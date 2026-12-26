@@ -1,24 +1,25 @@
 import type { Bot } from '../../shared/types.ts'
 import { sameValue } from '../../shared/sameValue.ts'
+import type { MessageKey } from '../i18n/index.ts'
 
 // Keep selection and scroll keys independent of the labels shown in the editor.
 export const sectionGroups = [
-  { title: '작품 구성', items: ['기본 정보', '등장인물', '첫 장면'] },
-  { title: '대화 규칙', items: ['프롬프트', '로어북'] },
-  { title: '연출', items: ['내부 이미지', 'JSX'] },
-  { title: '관리', items: ['이력'] },
+  { title: 'editor.section.composition', items: ['기본 정보', '등장인물', '첫 장면'] },
+  { title: 'editor.section.rules', items: ['프롬프트', '로어북'] },
+  { title: 'editor.section.presentation', items: ['내부 이미지', 'JSX'] },
+  { title: 'editor.section.management', items: ['이력'] },
 ] as const
 export const sections = sectionGroups.map((group) => group.items).flat()
 export type Section = (typeof sections)[number]
-export const sectionLabels: Record<Section, string> = {
-  '기본 정보': '기본 정보',
-  등장인물: '등장인물',
-  '첫 장면': '첫 장면',
-  프롬프트: '작품 프롬프트',
-  로어북: '로어북',
-  '내부 이미지': '작품 이미지',
-  JSX: 'JSX 컴포넌트',
-  이력: '변경 이력',
+export const sectionLabels: Record<Section, MessageKey> = {
+  '기본 정보': 'common.basicInfo',
+  등장인물: 'library.cast',
+  '첫 장면': 'common.openingScene',
+  프롬프트: 'usage.storyPrompt',
+  로어북: 'common.lorebook',
+  '내부 이미지': 'editor.section.images',
+  JSX: 'editor.section.components',
+  이력: 'editor.section.history',
 }
 export const jsxName = /^[A-Z][a-zA-Z0-9_]*$/
 

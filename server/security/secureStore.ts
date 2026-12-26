@@ -164,11 +164,14 @@ function assets(dir: string) {
     if (!existsSync(folder)) continue
     if (!lstatSync(folder).isDirectory()) throw Error('자료 폴더 연결을 확인하세요.')
     for (const name of readdirSync(folder)) {
-      if (sub === 'uploads'
-        ? isUploadUrl('/uploads/' + name) || /^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}\.pack$/.test(name)
-        : sub === 'illustrations'
-          ? /^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}\.png$/.test(name)
-          : /^[\da-f]{64}\.js$/.test(name))
+      if (
+        sub === 'uploads'
+          ? isUploadUrl('/uploads/' + name) ||
+            /^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}\.pack$/.test(name)
+          : sub === 'illustrations'
+            ? /^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}\.png$/.test(name)
+            : /^[\da-f]{64}\.js$/.test(name)
+      )
         names.push(sub + '/' + name)
     }
   }
@@ -208,10 +211,19 @@ function verifiedCopy(target: string, name: string, src: Uint8Array, key?: Buffe
   }
 }
 
-export function updateCredentials(storage: Storage, settings: Settings) {
+// Retired preview credentials are never loaded. Explicitly forgetting all keys
+// or disabling persistence must still include the old encrypted record.
+function forgetLegacyCredentials(db: DatabaseSync) {
+  if (db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='echo_image_credentials'").get())
+    db.exec('DELETE FROM echo_image_credentials')
+}
+
+export function updateCredentials(storage: Storage, settings: Settings, forget = false) {
   const { store, profile, key } = storage
+  const vault = profile.rememberKeys ? key : undefined
   store.transaction(() => {
-    writeCredentials(store.db, settings, profile.rememberKeys ? key : undefined)
+    writeCredentials(store.db, settings, vault)
+    if (forget || !profile.rememberKeys) forgetLegacyCredentials(store.db)
     store.settings = settings
   })
 }
@@ -252,6 +264,7 @@ export function convertStorage(root: string, current: Storage, profile: Profile,
         copy.deserialize(raw)
         copy.exec('PRAGMA temp_store=MEMORY; PRAGMA secure_delete=ON')
         writeCredentials(copy, current.store.settings, profile.rememberKeys ? key : undefined)
+        if (!profile.rememberKeys) forgetLegacyCredentials(copy)
         check(copy)
         const updated = encodedDatabase(copy)
         try {

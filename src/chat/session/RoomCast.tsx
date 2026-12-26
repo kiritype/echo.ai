@@ -1,3 +1,4 @@
+import { t } from '../../i18n/index.ts'
 import { useState } from 'react'
 import { ChevronRight, Pencil, Search } from 'lucide-react'
 import { groupCast } from '../../../shared/characters/cast.ts'
@@ -46,10 +47,10 @@ function Person({
           type="button"
           className="cast-toggle"
           data-enabled={enabled}
-          aria-label={label + ' 인물 관리'}
+          aria-label={t('session.cast.manageNamed', label)}
           aria-haspopup="dialog"
           disabled={locked}
-          title={label + ' 인물 관리'}
+          title={t('session.cast.manageNamed', label)}
           onClick={() => inspect('cast:' + person.id)}
         >
           {person.avatar ? (
@@ -62,15 +63,15 @@ function Person({
           <span className="cast-member-name">
             <CharacterLabel name={person.name} label={label} />
           </span>
-          {guest && <span className="cast-tag">방 전용</span>}
+          {guest && <span className="cast-tag">{t('chat.roomOnly')}</span>}
         </button>
         <button
           type="button"
           role="switch"
           className="cast-participation"
           aria-checked={enabled}
-          aria-label={label + ' 참여'}
-          title={label + (enabled ? ' · 이 방에서 끄기' : ' · 이 방에서 켜기')}
+          aria-label={t('chat.toggleParticipation', label)}
+          title={label + (enabled ? t('session.cast.disableSuffix') : t('session.cast.enableSuffix'))}
           disabled={locked}
           onClick={() => toggle([person.id], !enabled)}
         >
@@ -79,9 +80,9 @@ function Person({
         <button
           type="button"
           className="icon cast-about"
-          aria-label={label + ' 설명'}
+          aria-label={t('session.cast.descriptionFor', label)}
           aria-expanded={expanded}
-          title={expanded ? '설명 접기' : '설명 보기'}
+          title={expanded ? t('session.cast.collapseDescription') : t('session.cast.showDescription')}
           onClick={() => show(!expanded)}
         >
           <ChevronRight size={15} />
@@ -91,17 +92,20 @@ function Person({
         <div className="cast-bio">
           <strong>{label}</strong> ·{' '}
           {!enabled
-            ? '이 방에서 꺼짐'
+            ? t('session.cast.disabledHere')
             : linked
-              ? '로어북 조건 사용'
+              ? t('session.cast.loreConditions')
               : person.always === false
-                ? '키워드로 활성화'
-                : '항상 포함'}
-          {person.role && <p>이곳의 역할 · {person.role}</p>}
+                ? t('library.activateByKeyword')
+                : t('library.alwaysInclude')}
+          {person.role && <p>{t('session.cast.roleHere', person.role)}</p>}
           {!linked && person.always === false && (
-            <p>호출 키워드 · {activationKeywords(person).join(', ') || '없음'}</p>
+            <p>
+              {t('session.cast.triggerKeywords')}
+              {activationKeywords(person).join(', ') || t('common.none')}
+            </p>
           )}
-          <p>{person.description || '등록된 설명이 없습니다.'}</p>
+          <p>{person.description || t('library.noDescription')}</p>
         </div>
       )}
     </div>
@@ -130,7 +134,9 @@ export function RoomCast({
   const linked = new Set(lore?.map((entry) => entry.characterId))
   const term = characterNameKey(query)
   const count = (people: Character[]) => people.filter((c) => !off.has(c.id)).length
-  const groups = groupCast(cast)
+  const groups = groupCast(cast).map((group) =>
+    group.key ? group : { ...group, name: t('common.uncategorized') },
+  )
   const grouped = groups.some((g) => g.key)
   const matches = groups.flatMap((g) => {
     const members =
@@ -146,19 +152,20 @@ export function RoomCast({
   return (
     <div className="room-cast">
       <div className="cast-heading">
-        <strong>이 방에 참여</strong>
+        <strong>{t('session.cast.participants')}</strong>
         <span className="cast-total" aria-live="polite">
-          {count(cast)} / {cast.length}명
+          {t('session.cast.activeCount', count(cast), cast.length)}
         </span>
         <span className="spacer" />
         <button
           type="button"
-          title="작품의 등장인물 관리"
+          title={t('session.cast.manageInStory')}
           className="cast-edit"
           disabled={locked}
           onClick={edit}
         >
-          <Pencil size={13} /> 작품에서 편집
+          <Pencil size={13} />
+          {t('session.cast.editInStory')}
         </button>
       </div>
       {!!cast.length && (
@@ -166,8 +173,8 @@ export function RoomCast({
           <Search size={14} />
           <input
             type="search"
-            aria-label="이 방의 인물 검색"
-            placeholder="이름, 키워드, 그룹 검색"
+            aria-label={t('session.cast.search')}
+            placeholder={t('chat.peopleSearchPlaceholder')}
             value={query}
             onChange={(e) => search(e.target.value)}
           />
@@ -180,23 +187,25 @@ export function RoomCast({
       )}
       <small className="cast-hint" role="status">
         {saving
-          ? '저장 중…'
+          ? t('common.saving')
           : locked
-            ? '생성이나 편집이 끝나면 바꿀 수 있어요.'
-            : '이름을 누르면 상세 정보가 열립니다. 참여 스위치는 바로 저장됩니다.'}
+            ? t('session.cast.waitUntilIdle')
+            : t('session.cast.participationHint')}
       </small>
       <div className="cast-list" aria-busy={saving}>
         {matches.map(({ key, name, members }) => {
           const on = count(members)
           const hidden = grouped && !term && collapsed.has(key)
           const bulk = (enable: boolean) => {
-            const action = enable ? '켜기' : '끄기'
+            const action = enable ? t('session.cast.enable') : t('common.turnOff')
             return (
               <button
                 type="button"
                 className="cast-bulk"
                 disabled={locked}
-                aria-label={name + (term ? ' 검색 결과 모두 ' : ' 모두 ') + action}
+                aria-label={
+                  name + (term ? t('session.cast.allMatchingResults') : t('session.cast.allInGroup')) + action
+                }
                 onClick={() =>
                   toggle(
                     members.map((c) => c.id),
@@ -204,7 +213,7 @@ export function RoomCast({
                   )
                 }
               >
-                {term ? '결과 ' : '모두 '}
+                {term ? t('session.cast.resultsPrefix') : t('session.cast.allPrefix')}
                 {action}
               </button>
             )
@@ -255,12 +264,10 @@ export function RoomCast({
         })}
         {!cast.length ? (
           <small>
-            {characters.length
-              ? '작품에서 인물 사용을 켜거나 이 방에 인물을 추가하세요.'
-              : '보관함의 캐릭터를 이 방에 추가해 보세요.'}
+            {characters.length ? t('session.cast.enableOrAdd') : t('session.cast.importFromVault')}
           </small>
         ) : !matches.length ? (
-          <small>검색 결과가 없습니다.</small>
+          <small>{t('common.noSearchResults')}</small>
         ) : null}
       </div>
     </div>

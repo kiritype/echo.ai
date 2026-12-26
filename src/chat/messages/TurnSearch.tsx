@@ -1,3 +1,4 @@
+import { t, useLocale } from '../../i18n/index.ts'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
   ArrowUpRight,
@@ -33,7 +34,12 @@ type TurnSearchActions = {
   onJump?: (inputIndex: number) => void
 }
 
-const filters = { all: '전체', pin: '고정', exclude: '검색 제외', once: '이번 응답만' }
+const filters = {
+  all: 'common.all',
+  pin: 'common.pin',
+  exclude: 'chat.excludeFromSearch',
+  once: 'chat.thisReplyOnly',
+} as const
 type Filter = keyof typeof filters
 const pageSize = 6
 
@@ -74,7 +80,11 @@ export function indexTurns(
           .flatMap((id) => {
             const fact = factsById.get(id)
             if (!fact) return []
-            const state = fact.pending ? '확인 대기' : fact.validUntil !== undefined ? '종료' : ''
+            const state = fact.pending
+              ? t('memory.pendingReview')
+              : fact.validUntil !== undefined
+                ? t('memory.retired')
+                : ''
             return [state ? `${fact.content} (${state})` : fact.content]
           })
           .join('\n'),
@@ -111,7 +121,7 @@ export function searchTurns(
   filter: Filter,
 ) {
   const keywords = characterNameKey(query)
-  const number = /^(?:#\s*(\d+)|(\d+)\s*턴)$/.exec(keywords)
+  const number = /^(?:(?:#|turn)\s*(\d+)|(\d+)\s*(?:턴|ターン))$/i.exec(keywords)
   const terms = !keywords || number ? [] : [...new Set(keywords.split(' '))]
   const counts = { all: 0, pin: 0, exclude: 0, once: 0 }
   const results = index.flatMap(({ turn, inputIndex, input, answer, metadata, memory }) => {
@@ -155,7 +165,8 @@ export function MessageExcerpt({
     return <TurnExcerpt content={content} terms={terms} />
   return (
     <span>
-      <TurnExcerpt content={displayed} terms={terms} /> · 원문{' '}
+      <TurnExcerpt content={displayed} terms={terms} />
+      {t('chat.sourceSeparator')}
       <TurnExcerpt content={content} terms={originalOnly} />
     </span>
   )
@@ -213,6 +224,7 @@ export function TurnSearch({
   onJump,
   onTurnRecall,
 }: TurnSearchActions & { room: Room; workTitle?: string; external?: boolean; disabled?: boolean }) {
+  const language = useLocale()
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState<Filter>(start === 'once' ? 'once' : 'all')
   const [expanded, expandList] = useState(start !== 'find')
@@ -227,7 +239,7 @@ export function TurnSearch({
   )
   const index = useMemo(
     () => indexTurns(messages, room.chunks, room.memory.facts),
-    [messages, room.chunks, room.memory.facts],
+    [messages, room.chunks, room.memory.facts, language],
   )
   const { terms, results, counts } = useMemo(
     () => searchTurns(index, turnRecall, messageIds, onceIds, query, filter),
@@ -274,7 +286,7 @@ export function TurnSearch({
     try {
       await onTurnRecall?.(id, mode)
     } catch (e) {
-      warn(e instanceof Error ? e.message : '설정을 저장하지 못했습니다.')
+      warn(e instanceof Error ? e.message : t('common.saveSettingsFailed'))
     }
   }
   const rows = useMemo(
@@ -291,15 +303,15 @@ export function TurnSearch({
   const off = !prefs.historyTurns
 
   return (
-    <section className="turn-search stack" aria-label="이 방의 대화 검색">
+    <section className="turn-search stack" aria-label={t('chat.searchRoom')}>
       <div className="turn-find row">
         <label className="turn-query">
           <Search size={17} />
           <input
             autoFocus
             type="search"
-            aria-label="대화와 기억 검색"
-            placeholder="대화, 기억 또는 #턴 번호"
+            aria-label={t('chat.searchMessagesAndMemory')}
+            placeholder={t('chat.searchPlaceholder')}
             onKeyDown={(e) => {
               if (e.nativeEvent.isComposing || e.key !== 'Enter' || !hits.length) return
               e.preventDefault()
@@ -321,10 +333,20 @@ export function TurnSearch({
             <small role="status">
               {hits.length ? cursor + 1 : 0}/{hits.length}
             </small>
-            <button className="icon" title="이전 결과" disabled={!hits.length} onClick={() => move(hit - 1)}>
+            <button
+              className="icon"
+              title={t('chat.previousResult')}
+              disabled={!hits.length}
+              onClick={() => move(hit - 1)}
+            >
               <ChevronUp size={16} />
             </button>
-            <button className="icon" title="다음 결과" disabled={!hits.length} onClick={() => move(hit + 1)}>
+            <button
+              className="icon"
+              title={t('chat.nextResult')}
+              disabled={!hits.length}
+              onClick={() => move(hit + 1)}
+            >
               <ChevronDown size={16} />
             </button>
           </>
@@ -332,24 +354,24 @@ export function TurnSearch({
         <button
           className="turn-list-toggle"
           aria-expanded={expanded}
-          title="검색 결과 목록"
+          title={t('chat.searchResults')}
           onClick={() => {
             if (expanded) setFilter('all')
             expandList(!expanded)
           }}
         >
           <List size={16} />
-          {expanded ? '목록 접기' : '목록'}
+          {expanded ? t('chat.collapseResults') : t('common.list')}
         </button>
         {onClose && (
-          <button className="icon" title="검색 닫기" onClick={onClose}>
+          <button className="icon" title={t('chat.closeSearch')} onClick={onClose}>
             <X size={16} />
           </button>
         )}
       </div>
       {expanded && (
         <div className="turn-list stack" ref={panel}>
-          <div className="turn-filters row" role="group" aria-label="검색 결과 필터">
+          <div className="turn-filters row" role="group" aria-label={t('chat.searchFilters')}>
             {(Object.keys(filters) as Filter[]).map((f) => (
               <button
                 key={f}
@@ -360,7 +382,7 @@ export function TurnSearch({
                   setPage(1)
                 }}
               >
-                {filters[f]} <span>{counts[f] + (f === 'all' ? standalone.length : 0)}</span>
+                {t(filters[f])} <span>{counts[f] + (f === 'all' ? standalone.length : 0)}</span>
               </button>
             ))}
           </div>
@@ -371,45 +393,23 @@ export function TurnSearch({
           )}
           <div className="hint">
             <details>
-              <summary>대화 고정과 검색 제외 안내</summary>
-              <p>
-                고정한 턴은 입력과 답변 원문을 매번 한 번씩 보냅니다. 입력 한도가 부족하면 전송을 멈춥니다.
-              </p>
-              <p>
-                고정과 검색 제외는 이 방에 바로 저장됩니다. 설정을 바꾸면 해당 턴의 ‘이번 응답만’ 선택이
-                해제됩니다.
-              </p>
-              <p>
-                검색 제외는 청크 전문과 자동 검색에 적용됩니다. 최근 원문, 공통 메모와 현재 사실에는 내용이
-                남을 수 있습니다.
-              </p>
-              <p>
-                ‘이번 응답만’은 최근 원문 밖에서는 요약 기록을 사용합니다. 한도에 따라 일부만 반영되며, 선택한
-                턴을 포함할 수 없으면 전송을 멈춥니다.
-              </p>
+              <summary>{t('chat.recallRulesHelp')}</summary>
+              <p>{t('chat.pinLimitHint')}</p>
+              <p>{t('chat.recallRuleSaveHint')}</p>
+              <p>{t('chat.excludeScope')}</p>
+              <p>{t('chat.onceScope')}</p>
             </details>
-            {off && (
-              <strong>
-                ‘이번 응답만’을 사용하려면 최근 원문을 1턴 이상으로 맞추세요. 고정한 원문은 계속 전송됩니다.
-              </strong>
-            )}
-            {external && (
-              <p>
-                고정한 대화 원문과 선택한 기억은 응답을 생성할 때 외부 모델에 전송되며 비용이 늘 수 있습니다.
-              </p>
-            )}
+            {off && <strong>{t('chat.onceHistoryHint')}</strong>}
+            {external && <p>{t('chat.recallExternalCost')}</p>}
           </div>
           {onceIds.length >= maxOnceTurns && (
-            <small role="status">
-              이번 응답에는 최대 {maxOnceTurns}턴까지 선택할 수 있습니다. 다른 턴을 선택하려면 먼저 선택을
-              해제하세요.
-            </small>
+            <small role="status">{t('chat.onceLimitHint', maxOnceTurns)}</small>
           )}
           {!index.length && !standalone.length ? (
-            <p className="panel hint">입력과 답변이 한 쌍으로 저장되면 이곳에서 검색할 수 있습니다.</p>
+            <p className="panel hint">{t('chat.searchRequiresExchange')}</p>
           ) : (
             <div className="turn-results row">
-              <small role="status">검색 결과 {rows.length}개 · 최신순</small>
+              <small role="status">{t('chat.searchResultCount', rows.length)}</small>
               {(query || filter !== 'all') && (
                 <button
                   onClick={() => {
@@ -418,14 +418,14 @@ export function TurnSearch({
                     setPage(1)
                   }}
                 >
-                  초기화
+                  {t('common.reset')}
                 </button>
               )}
               {pages > 1 && (
-                <nav className="row" aria-label="검색 결과 페이지">
+                <nav className="row" aria-label={t('chat.resultPagination')}>
                   <button
                     className="icon"
-                    aria-label="이전 페이지"
+                    aria-label={t('navigation.previousPage')}
                     disabled={current === 1}
                     onClick={() => setPage(current - 1)}
                   >
@@ -436,7 +436,7 @@ export function TurnSearch({
                   </small>
                   <button
                     className="icon"
-                    aria-label="다음 페이지"
+                    aria-label={t('navigation.nextPage')}
                     disabled={current === pages}
                     onClick={() => setPage(current + 1)}
                   >
@@ -447,7 +447,7 @@ export function TurnSearch({
             </div>
           )}
           {!!index.length && !results.length && !standalone.length && (
-            <p className="panel hint">일치하는 대화가 없습니다. 검색어나 필터를 바꿔 보세요.</p>
+            <p className="panel hint">{t('chat.noMatchingMessages')}</p>
           )}
           {rows.slice((current - 1) * pageSize, current * pageSize).map((row) => {
             if (row.turn === undefined) {
@@ -455,9 +455,14 @@ export function TurnSearch({
               return (
                 <article className="turn-match panel" key={i}>
                   <div className="row memory-between">
-                    <strong>{i === 0 && messages[i].role === 'assistant' ? '첫 장면' : '메시지'}</strong>
+                    <strong>
+                      {i === 0 && messages[i].role === 'assistant'
+                        ? t('common.openingScene')
+                        : t('chat.message')}
+                    </strong>
                     <button disabled={disabled || !onJump} onClick={() => onJump?.(i)}>
-                      원문 이동 <ArrowUpRight size={15} />
+                      {t('chat.jumpToMessageLink')}
+                      <ArrowUpRight size={15} />
                     </button>
                   </div>
                   <MessageExcerpt message={messages[i]} terms={terms} />
@@ -468,38 +473,43 @@ export function TurnSearch({
             const target =
               hits.includes(inputIndex + 1) && !hits.includes(inputIndex) ? inputIndex + 1 : inputIndex
             return (
-              <article className="turn-match panel" key={id || inputIndex} aria-label={`${turn}턴`}>
+              <article className="turn-match panel" key={id || inputIndex} aria-label={t('chat.turn', turn)}>
                 <div className="row memory-between">
                   <strong>
-                    {turn}턴
+                    {t('chat.turn', turn)}
                     {memory && (
                       <span className="memory-badge">
-                        {memory.source === 'model' ? '모델 요약' : '원문 발췌'}
+                        {memory.source === 'model' ? t('memory.modelSummary') : t('memory.excerpt')}
                       </span>
                     )}
                   </strong>
                   <button disabled={disabled || !onJump} onClick={() => onJump?.(target)}>
-                    원문 이동 <ArrowUpRight size={15} />
+                    {t('chat.jumpToMessageLink')}
+                    <ArrowUpRight size={15} />
                   </button>
                 </div>
                 {memory && (
                   <>
                     <p className="turn-preview">
-                      <b>요약</b>
+                      <b>{t('common.summary')}</b>
                       <TurnExcerpt content={memory.summary} terms={terms} />
                     </p>
                     <details className="turn-chunk" open={expand}>
-                      <summary>청크 상세</summary>
+                      <summary>{t('memory.chunkDetails')}</summary>
                       {[
-                        ['요약', memory.summary],
-                        ['키워드', memory.keywords],
-                        ['인물', memory.characters],
-                        ['사실', memory.facts],
-                        ['관계 변화', memory.relations],
+                        [t('common.summary'), memory.summary],
+                        [t('common.keywords'), memory.keywords],
+                        [t('relationship.person'), memory.characters],
+                        [t('memory.facts'), memory.facts],
+                        [t('relationship.changes'), memory.relations],
                       ].map(([label, content]) => (
                         <p key={label}>
                           <b>{label}</b>
-                          {content ? <TurnExcerpt content={content} terms={terms} full /> : <span>없음</span>}
+                          {content ? (
+                            <TurnExcerpt content={content} terms={terms} full />
+                          ) : (
+                            <span>{t('common.none')}</span>
+                          )}
                         </p>
                       ))}
                     </details>
@@ -508,11 +518,11 @@ export function TurnSearch({
                 {(!memory || !!terms.length) && (
                   <>
                     <p>
-                      <b>입력</b>
+                      <b>{t('common.input')}</b>
                       <MessageExcerpt message={messages[inputIndex]} terms={terms} />
                     </p>
                     <p>
-                      <b>답변</b>
+                      <b>{t('common.reply')}</b>
                       <MessageExcerpt message={messages[inputIndex + 1]} terms={terms} />
                     </p>
                   </>
@@ -527,7 +537,7 @@ export function TurnSearch({
                           onClick={() => change(id, rule === 'pin' ? 'auto' : 'pin')}
                         >
                           <Pin size={14} />
-                          {rule === 'pin' ? '고정 해제' : '기억 고정'}
+                          {rule === 'pin' ? t('common.unpin') : t('chat.pinMemory')}
                         </button>
                         <button
                           aria-pressed={rule === 'exclude'}
@@ -535,7 +545,7 @@ export function TurnSearch({
                           onClick={() => change(id, rule === 'exclude' ? 'auto' : 'exclude')}
                         >
                           <Ban size={14} />
-                          검색 제외
+                          {t('chat.excludeFromSearch')}
                         </button>
                       </>
                     )}
@@ -546,24 +556,20 @@ export function TurnSearch({
                         !onOnce ||
                         (!once && (rule === 'pin' || onceIds.length >= maxOnceTurns || off))
                       }
-                      title={rule === 'pin' ? '이미 고정된 턴입니다.' : undefined}
+                      title={rule === 'pin' ? t('chat.turnAlreadyPinned') : undefined}
                       onClick={() =>
                         onOnce?.(once ? onceIds.filter((item) => item !== id) : [...onceIds, id])
                       }
                     >
                       <CirclePlus size={14} />
-                      이번 응답만
+                      {t('chat.thisReplyOnly')}
                     </button>
                   </div>
                 ) : (
-                  <small>메시지 ID가 없어 원문만 볼 수 있습니다.</small>
+                  <small>{t('chat.missingMessageId')}</small>
                 )}
                 {rule === 'exclude' && (
-                  <small>
-                    {once
-                      ? '이번 응답에만 포함하고 이후에는 다시 제외합니다.'
-                      : '청크 참조에서 제외합니다. 최근 원문은 그대로 사용합니다.'}
-                  </small>
+                  <small>{once ? t('chat.onceOverrideHint') : t('chat.excludedChunkHint')}</small>
                 )}
               </article>
             )

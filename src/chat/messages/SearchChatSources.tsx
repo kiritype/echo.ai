@@ -1,3 +1,4 @@
+import { t } from '../../i18n/index.ts'
 import { useLayoutEffect, useRef } from 'react'
 import { sourceUrl, type SearchAttribution } from '../../../shared/models/searchChat.ts'
 import { suggestionFragment } from './searchSuggestions.ts'
@@ -12,7 +13,14 @@ function GoogleSuggestions({ html }: { html: string }) {
     const content = suggestionFragment(html)
     if (content) root.append(content)
   }, [html])
-  return <div className="search-chat-suggestions" ref={host} role="group" aria-label="Google 검색 제안" />
+  return (
+    <div
+      className="search-chat-suggestions"
+      ref={host}
+      role="group"
+      aria-label={t('chat.googleSuggestions')}
+    />
+  )
 }
 
 export function SearchChatSources({ data }: { data: SearchAttribution }) {
@@ -25,7 +33,7 @@ export function SearchChatSources({ data }: { data: SearchAttribution }) {
       {data.suggestions && <GoogleSuggestions html={data.suggestions} />}
       {sources.length > 0 && (
         <details className="search-chat-sources">
-          <summary>출처 {sources.length}</summary>
+          <summary>{t('chat.sourceCount', sources.length)}</summary>
           <ol>
             {sources.map(({ href, title }) => (
               <li key={href}>

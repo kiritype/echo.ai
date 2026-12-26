@@ -1,3 +1,6 @@
+import { readDevicePreference } from '../../shared/devicePreferences.ts'
+import { t } from '../../i18n/index.ts'
+import { LanguagePicker } from '../../i18n/LanguagePicker.tsx'
 import {
   createContext,
   useContext,
@@ -9,7 +12,8 @@ import {
 } from 'react'
 import { ArrowRight, BookOpen, LockKeyhole, RefreshCw, ShieldCheck } from 'lucide-react'
 import type { SecurityStatus } from '../../../shared/securityTypes.ts'
-import { request, errorText } from '../../shared/api/api.ts'
+import { request } from '../../shared/api/api.ts'
+import { errorFeedback, useFeedback, type Feedback } from '../feedback.ts'
 import { protectDrafts } from '../../app/jobs.tsx'
 import { clearWidgetCache } from '../../widgets/ReactWidget.tsx'
 import { ProtectionForm } from './Protection.tsx'
@@ -17,7 +21,7 @@ import { PairDevice } from './RemoteAccess.tsx'
 import { createSessionCheck } from './sessionCheck.ts'
 
 type Action = 'setup' | 'lock' | 'unlock' | 'configure' | 'forget' | 'pair' | 'logout'
-type InitialSession = SecurityStatus & { pairError?: string }
+type InitialSession = SecurityStatus & { pairError?: Feedback }
 const entryHash = /^#(echo|pair)=/
 type Access = {
   status: SecurityStatus
@@ -31,7 +35,7 @@ export function manualHref(status: SecurityStatus) {
 
 export function useSecurity() {
   const value = useContext(Security)
-  if (!value) throw Error('보안 상태를 확인할 수 없습니다.')
+  if (!value) throw Error(t('security.access.statusUnavailable'))
   return value
 }
 
@@ -40,7 +44,7 @@ export function useSecurity() {
 export async function startSession(): Promise<InitialSession> {
   const params = entryHash.test(location.hash) ? new URLSearchParams(location.hash.slice(1)) : undefined
   if (params) history.replaceState(null, '', location.pathname + location.search)
-  document.documentElement.dataset.theme = localStorage.getItem('echo-theme') === 'dark' ? 'dark' : 'light'
+  document.documentElement.dataset.theme = readDevicePreference('echo-theme') === 'dark' ? 'dark' : 'light'
   const ticket = params?.get('echo')
   if (ticket && location.protocol === 'http:' && ['127.0.0.1', 'localhost'].includes(location.hostname))
     return request<SecurityStatus>('security/session', { ticket })
@@ -54,11 +58,11 @@ export async function startSession(): Promise<InitialSession> {
     code &&
     location.protocol === 'https:'
   ) {
-    if (!/^\d{8}$/.test(code)) return { ...current, pairError: 'QR 코드를 다시 확인하세요.' }
+    if (!/^\d{8}$/.test(code)) return { ...current, pairError: 'security.access.checkQr' }
     try {
       return await request<SecurityStatus>('security/pair', { code })
     } catch (e) {
-      return { ...current, pairError: errorText(e) }
+      return { ...current, pairError: errorFeedback(e) }
     }
   }
   return current
@@ -72,7 +76,7 @@ export function SecurityBoundary({
   children: ReactNode
 }) {
   const [status, setStatus] = useState<SecurityStatus>()
-  const [error, report] = useState('')
+  const [error, report] = useFeedback()
   const [busy, setBusy] = useState(false)
   const changing = useRef(false)
   const generation = useRef(0)
@@ -110,9 +114,9 @@ export function SecurityBoundary({
   }
 
   async function change(action: Action, body: unknown = {}) {
-    if (changing.current) throw Error('변경 사항을 적용하고 있습니다.')
+    if (changing.current) throw Error(t('security.access.applying'))
     if (!!last.current?.remote !== (action === 'pair' || action === 'logout'))
-      throw Error('현재 연결에서 사용할 수 없는 기능입니다.')
+      throw Error(t('security.access.unavailableOnConnection'))
     changing.current = true
     report('')
     setBusy(true)
@@ -138,7 +142,7 @@ export function SecurityBoundary({
           apply(next)
           report(pairError ?? '')
         },
-        (e) => live && version === generation.current && report(errorText(e)),
+        (e) => live && version === generation.current && report(errorFeedback(e)),
       )
     }
     bootstrap(initial)
@@ -204,7 +208,7 @@ export function SecurityBoundary({
             }
           } else if (last.current.mode === 'password') {
             apply({ ...last.current, state: 'locked' })
-            report(errorText(error))
+            report(errorFeedback(error))
           }
         },
       )
@@ -274,8 +278,8 @@ export function SecurityBoundary({
         {status.remote && (
           <div className="session-reconnect" role="status">
             <RefreshCw size={20} />
-            <strong>PC 연결을 확인하고 있습니다</strong>
-            <small>연결되면 자동으로 돌아갑니다. 오래 걸리면 Tailscale 연결을 확인하세요.</small>
+            <strong>{t('security.access.checkingPc')}</strong>
+            <small>{t('security.access.reconnectHint')}</small>
           </div>
         )}
       </Security.Provider>
@@ -283,7 +287,7 @@ export function SecurityBoundary({
   if (!status && !error)
     return (
       <div role="status" className="empty">
-        Echo를 여는 중…
+        {t('app.opening')}
       </div>
     )
   const setup = status?.state === 'setup'
@@ -300,10 +304,11 @@ export function SecurityBoundary({
           {status && !remote && (
             <a className="secure-help" href={manualHref(status)} target="_blank" rel="noreferrer">
               <BookOpen size={15} />
-              사용 설명서
+              {t('program.userGuide')}
             </a>
           )}
         </div>
+        <LanguagePicker />
         {status?.remote ? (
           <PairDevice
             key={status.otpEnabled ? 'otp' : 'pair'}
@@ -313,13 +318,14 @@ export function SecurityBoundary({
           />
         ) : remote ? (
           <button type="button" className="secondary" onClick={() => location.reload()}>
-            <RefreshCw size={16} /> 연결 다시 확인
+            <RefreshCw size={16} />
+            {t('security.access.retryConnection')}
           </button>
         ) : setup ? (
           <>
             <div className="secure-intro">
-              <h1>내 데이터를 어떻게 보호할까요?</h1>
-              <p className="hint">나중에 전체 설정의 보안 및 개인정보에서 바꿀 수 있습니다.</p>
+              <h1>{t('security.access.chooseProtection')}</h1>
+              <p className="hint">{t('security.access.changeLaterHint')}</p>
             </div>
             <ProtectionForm status={status} busy={busy} submit={(settings) => change('setup', settings)} />
           </>
@@ -329,14 +335,12 @@ export function SecurityBoundary({
           <>
             <div className="secure-intro">
               <ShieldCheck size={25} />
-              <h1>Echo를 다시 열어 주세요</h1>
-              <p className="hint">
-                Windows 작업 표시줄의 알림 영역에서 Echo AI 아이콘을 오른쪽 클릭하고 ‘브라우저 열기’를
-                선택하세요. 소스에서 실행했다면 터미널에 표시된 시작 링크를 사용하세요.
-              </p>
+              <h1>{t('security.access.reopen')}</h1>
+              <p className="hint">{t('security.access.reopenInstructions')}</p>
             </div>
             <button className="secondary" onClick={() => location.reload()}>
-              <RefreshCw size={16} /> 연결 다시 확인
+              <RefreshCw size={16} />
+              {t('security.access.retryConnection')}
             </button>
           </>
         )}
@@ -352,7 +356,7 @@ export function SecurityBoundary({
 
 function Unlock({ busy, change }: Pick<Access, 'busy' | 'change'>) {
   const [password, setPassword] = useState('')
-  const [error, report] = useState('')
+  const [error, report] = useFeedback()
   const input = useRef<HTMLInputElement>(null)
   return (
     <form
@@ -364,24 +368,24 @@ function Unlock({ busy, change }: Pick<Access, 'busy' | 'change'>) {
           await change('unlock', { password })
         } catch (e) {
           setPassword('')
-          report(errorText(e))
+          report(errorFeedback(e))
           input.current?.focus()
         }
       }}
     >
       <div className="secure-intro">
         <LockKeyhole size={25} />
-        <h1>Echo가 잠겨 있습니다</h1>
-        <p className="hint">이 PC에서 설정한 Echo 비밀번호를 입력하세요.</p>
+        <h1>{t('security.lock.locked')}</h1>
+        <p className="hint">{t('security.lock.enterPassword')}</p>
       </div>
       <input
         autoFocus
         required
         ref={input}
-        aria-label="Echo 비밀번호"
+        aria-label={t('security.lock.echoPassword')}
         type="password"
         autoComplete="current-password"
-        placeholder="비밀번호"
+        placeholder={t('security.password.label')}
         readOnly={busy}
         maxLength={256}
         value={password}
@@ -393,7 +397,7 @@ function Unlock({ busy, change }: Pick<Access, 'busy' | 'change'>) {
         </p>
       )}
       <button type="submit" className="primary" disabled={busy}>
-        {busy ? '확인 중…' : '잠금 해제'} <ArrowRight size={16} />
+        {busy ? t('security.pair.verifying') : t('security.lock.unlock')} <ArrowRight size={16} />
       </button>
     </form>
   )

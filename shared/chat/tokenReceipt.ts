@@ -13,25 +13,34 @@ export type TokenUsage = {
 }
 
 export const inputLabels = {
-  system: '시스템 프롬프트',
-  work: '작품 프롬프트',
-  characters: '캐릭터',
-  lore: '로어북',
-  room: '방 지침과 노트',
-  persona: '페르소나',
-  memory: '줄거리·기억·관계',
-  recall: '이전 청크·검색',
-  assets: '이미지·컴포넌트',
-  history: '첫 대사와 이전 대화',
-  input: '이번 입력',
-  format: '메시지 형식',
-}
+  system: 'usage.systemPrompt',
+  work: 'usage.storyPrompt',
+  characters: 'common.character',
+  lore: 'common.lorebook',
+  room: 'usage.roomInstructions',
+  persona: 'common.persona',
+  memory: 'usage.storyMemory',
+  recall: 'usage.recalledChunks',
+  assets: 'usage.imagesAndComponents',
+  history: 'usage.priorMessages',
+  input: 'usage.currentInput',
+  format: 'usage.messageFormat',
+} as const
 export type InputParts = Record<keyof typeof inputLabels, number>
 
 // Request-time metadata only. Don't retain prompts, matched text or lore bodies here.
 export type LoreTrigger = 'always' | 'input' | 'history' | 'opening' | 'state' | 'inverse'
-export type LoreExclusion = 'loreBudget' | 'context' | 'group' | 'dependency' | 'duplicate' | 'empty'
-  | 'condition' | 'variable' | 'position' | 'bothBudgets'
+export type LoreExclusion =
+  | 'loreBudget'
+  | 'context'
+  | 'group'
+  | 'dependency'
+  | 'duplicate'
+  | 'empty'
+  | 'condition'
+  | 'variable'
+  | 'position'
+  | 'bothBudgets'
 export type LoreTrace = {
   id: string
   title: string

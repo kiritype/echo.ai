@@ -32,6 +32,46 @@ const read = (
   requested: 'standard' | 'flex' = 'flex',
 ) => generate(model, '', [], () => {}, signal, undefined, undefined, undefined, { requested, received })
 
+test('AI Studio prices both Helium IDs offline and retains estimates with pre-update model lists', () => {
+  const rates = { input: 1.5, output: 7.5, cacheRead: 0.075 }
+  const flex = { input: 0.75, output: 3.75, cacheRead: 0.0375 }
+  for (const model of ['gemini-helium', 'gemini-4-helium', 'models/gemini-4-helium']) {
+    const route = { ...google, model }
+    const info = modelInfo({}, route)
+    assert.deepEqual(info.rates, rates)
+    assert.equal(info.checkedAt, '2026-12-23')
+    assert.deepEqual(tierRates(route, info.rates, 'flex'), flex)
+    assert.equal(flexTarget(route)?.model, model)
+    const current = requestRates(route, info.rates, undefined, googlePaidWritesFrom)
+    assert.equal(current?.cacheWrite, 1.875)
+    assert.equal(tierRates(route, current, 'flex')?.cacheWrite, 0.9375)
+    const old = { provider: 'google' as const, checkedAt: '2026-12-20', supported: false }
+    const entry = { connectionId: 'studio', model, info: { flex: old, checkedAt: old.checkedAt } }
+    const saved = modelInfo({ modelCatalog: [entry] }, route)
+    assert.deepEqual(saved.rates, rates)
+    assert.equal(saved.checkedAt, info.checkedAt)
+    assert.equal(flexTarget(route, saved.flex), undefined)
+    assert.equal(modelInfo({}, { ...route, provider: 'vertex' }).rates, undefined)
+    assert.equal(modelInfo({}, { ...route, provider: 'custom' }).rates, undefined)
+  }
+  assert.equal(modelInfo({}, { ...google, model: 'gemini-4-helium-preview' }).rates, undefined)
+})
+
+test('AI Studio built-in Flex read rates respect exceptions to half-price caching', () => {
+  for (const [model, read] of [
+    ['gemini-3.5-flash-lite', 0.02],
+    ['gemini-2.5-flash-lite', 0.01],
+    ['gemini-3-flash-preview', 0.05],
+    ['gemini-3.1-pro-preview', 0.2],
+  ] as const) {
+    const route = { ...google, model }
+    const info = modelInfo({}, route)
+    const flex = tierRates(route, info.rates, 'flex')
+    assert.equal(flex?.cacheRead, read)
+    assert.equal(flex?.variable, info.rates?.variable)
+  }
+})
+
 test('room Flex preferences require a supported model and the matching route', () => {
   const target = flexTarget(google)!
   assert.equal(roomTier(google), 'standard')

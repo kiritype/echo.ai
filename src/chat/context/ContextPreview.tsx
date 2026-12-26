@@ -1,15 +1,8 @@
+import { t, locale, providerName } from '../../i18n/index.ts'
 import { useState } from 'react'
 import { activeModel, runsLocally } from '../../../shared/models/modelRoutes.ts'
 import { labEnabled } from '../../../labs/registry.ts'
-import {
-  providers,
-  type Bot,
-  type Context,
-  type MemoryContext,
-  type PromptSource,
-  type Room,
-  type Settings,
-} from '../../../shared/types.ts'
+import type { Bot, Context, MemoryContext, PromptSource, Room, Settings } from '../../../shared/types.ts'
 import { useContextEstimate } from '../../shared/hooks/useContextEstimate.ts'
 import { useCostDisplay } from '../../shared/ui/CostDisplay.tsx'
 import { InputBreakdown, MemoryUsageLine } from './TokenReceipts.tsx'
@@ -18,22 +11,22 @@ import { HistoryLimitNote, RecallReportPanel } from './RecallReport.tsx'
 import { displayNames } from '../../shared/ui/CharacterLabel.tsx'
 
 type Props = { room: Room; bot: Bot; settings: Settings; input: string; guidance?: string }
-const sourceNames: Record<PromptSource, string> = {
-  global: '전체 설정',
-  room: '이 채팅방',
-  omitted: '생략',
-}
+const sourceNames = (): Record<PromptSource, string> => ({
+  global: t('navigation.settings'),
+  room: t('context.preview.roomSource'),
+  omitted: t('context.preview.omitted'),
+})
 
 export function ContextPreview(props: Props) {
   const [memory, setMemory] = useState(false)
   return (
     <div className="stack">
-      <nav className="tabs" aria-label="컨텍스트 선택">
+      <nav className="tabs" aria-label={t('context.preview.chooseMode')}>
         <button className={memory ? '' : 'active'} aria-pressed={!memory} onClick={() => setMemory(false)}>
-          {props.guidance === undefined ? '대화 생성' : '답변 다시 생성'}
+          {props.guidance === undefined ? t('context.preview.chatGeneration') : t('chat.regenerateReply')}
         </button>
         <button className={memory ? 'active' : ''} aria-pressed={memory} onClick={() => setMemory(true)}>
-          기억·관계 저장
+          {t('context.preview.saveMemory')}
         </button>
       </nav>
       <Preview key={memory ? 'memory' : 'chat'} {...props} memory={memory} />
@@ -41,10 +34,12 @@ export function ContextPreview(props: Props) {
   )
 }
 
-const number = (n: number) => n.toLocaleString('ko-KR')
+const number = (n: number) => n.toLocaleString(locale())
 function requestedTier(spec: Context | MemoryContext) {
   const tier = spec.route?.requestedTier
-  return tier ? (tier === 'flex' ? 'Flex 요청' : '일반 요청') + ' · ' : ''
+  return tier
+    ? (tier === 'flex' ? t('context.preview.flexRequest') : t('context.preview.standardRequest')) + ' · '
+    : ''
 }
 
 function CostEstimate({ spec }: { spec: Context | MemoryContext }) {
@@ -52,9 +47,9 @@ function CostEstimate({ spec }: { spec: Context | MemoryContext }) {
   return (
     <div>
       {requestedTier(spec)}
-      {spec.route?.searchChat && '토큰 '}예상 비용 · 입력 {detail(spec.estimatedInputCostUsd)} · 출력 한도까지
-      사용 시 합계 {detail(spec.estimatedCostUsd)}
-      {spec.route?.searchChat && <div>서치챗 켜짐 · Google 검색료는 별도입니다.</div>}
+      {spec.route?.searchChat && t('context.preview.tokenPrefix')}
+      {t('context.preview.estimatedCost', detail(spec.estimatedInputCostUsd), detail(spec.estimatedCostUsd))}
+      {spec.route?.searchChat && <div>{t('context.preview.searchSurcharge')}</div>}
       {(spec.estimatedInputCostUsd !== undefined || spec.estimatedCostUsd !== undefined) && (
         <div>{basis}</div>
       )}
@@ -68,24 +63,25 @@ export function ContextStats({ spec, room, settings }: Pick<Props, 'room' | 'set
     <div className="hint">
       {spec.historyAvailable !== undefined && spec.historyIncluded !== undefined && (
         <div>
-          직전 대화 {number(spec.historyIncluded)}/{number(spec.historyAvailable)}쌍 포함
-          {room.prefs.historyTurns === 0 && ' · 최근 대화 0턴 설정으로 제외'}
+          {t('context.preview.recentPairs', number(spec.historyIncluded), number(spec.historyAvailable))}
+          {room.prefs.historyTurns === 0 && t('context.preview.historyDisabled')}
         </div>
       )}
       <div>
-        입력 약 {number(spec.estimatedTokens)} / {number(spec.inputLimit ?? settings.contextSize)}토큰
-        {' · '}출력 한도 {number(spec.route?.maxTokens ?? room.prefs.maxTokens)}토큰
+        {t(
+          'context.preview.tokenBudget',
+          number(spec.estimatedTokens),
+          number(spec.inputLimit ?? settings.contextSize),
+          number(spec.route?.maxTokens ?? room.prefs.maxTokens),
+        )}
       </div>
       {!(spec.route?.local ?? runsLocally(settings.chat)) && <CostEstimate spec={spec} />}
       {spec.pinShortfall ? (
         <strong className="retry-note" role="alert">
-          고정한 대화 원문을 모두 담으려면 약 {number(spec.pinShortfall)}토큰이 더 필요합니다. 전송하려면
-          고정을 해제하거나 입력 한도를 늘려 주세요.
+          {t('context.preview.pinnedShortfall', number(spec.pinShortfall))}
         </strong>
       ) : shortfall > 0 ? (
-        <strong className="retry-note">
-          직전 한 쌍을 포함하려면 입력 한도가 약 {number(shortfall)}토큰 더 필요합니다.
-        </strong>
+        <strong className="retry-note">{t('context.preview.recentPairShortfall', number(shortfall))}</strong>
       ) : (
         <HistoryLimitNote record={spec} />
       )}
@@ -105,11 +101,11 @@ function Preview({ room, bot, settings, input, guidance, memory }: Props & { mem
       <div role="alert" className="error">
         {error}
         <button type="button" className="secondary" onClick={reload}>
-          다시 불러오기
+          {t('common.reload')}
         </button>
       </div>
     )
-  if (!spec) return <p className="hint">불러오는 중…</p>
+  if (!spec) return <p className="hint">{t('common.loading')}</p>
   const config = activeModel(settings, memory ? 'memory' : 'chat')
   const model = spec.route ?? config
   // Older pinned pairs precede the contiguous recent messages in the chat payload.
@@ -124,30 +120,34 @@ function Preview({ room, bot, settings, input, guidance, memory }: Props & { mem
     <>
       <div className="hint">
         <b>
-          {providers[model.provider]} · {model.model || '모델 미선택'}
+          {providerName(model.provider)} · {model.model || t('context.preview.noModel')}
         </b>{' '}
         ·{' '}
         {'consumed' in spec ? (
           spec.consumed ? (
-            '미처리 메시지 ' + (room.count - room.processed) + '개 중 ' + spec.consumed + '개를 요약합니다.'
+            t('context.preview.pendingMessages', room.count - room.processed, spec.consumed)
           ) : (
-            requestedTier(spec) + '새로 요약할 메시지가 없습니다.'
+            t('context.preview.upToDate', requestedTier(spec))
           )
         ) : (
           <>
-            {guidance !== undefined ? '다시 생성' : input.trim() ? '현재 입력 기준' : '다음 입력 예상'}
-            {spec.turnNumber !== undefined && ' · ' + number(spec.turnNumber) + '턴'}
+            {guidance !== undefined
+              ? t('chat.regenerate')
+              : input.trim()
+                ? t('chat.currentInputEstimate')
+                : t('chat.nextInputEstimate')}
+            {spec.turnNumber !== undefined && t('context.preview.turnSuffix', number(spec.turnNumber))}
             <ContextStats spec={spec} room={room} settings={settings} />
             <div>
-              {!spec.loreReport && '로어북 ' + spec.activatedLore.length + '개 · '}
+              {!spec.loreReport && t('context.preview.loreCount', spec.activatedLore.length)}
               {spec.memoryUsage ? (
                 <MemoryUsageLine usage={spec.memoryUsage} />
               ) : (
-                '장기 기억 ' + spec.activatedFacts.length + '개'
+                t('context.preview.memoryCount', spec.activatedFacts.length)
               )}
             </div>
             <div>
-              포함된 등장인물 {spec.activatedCharacters?.length ?? 0}명
+              {t('context.preview.includedCharacters', spec.activatedCharacters?.length ?? 0)}
               {!!spec.activatedCharacters?.length &&
                 ' · ' +
                   bot.characters
@@ -162,24 +162,29 @@ function Preview({ room, bot, settings, input, guidance, memory }: Props & { mem
             {!!spec.consumed && (
               <>
                 <div>
-                  입력 약 {number(spec.estimatedTokens)} / {number(spec.inputLimit ?? settings.memorySize)}
-                  토큰 · 출력 한도 {number(model.maxTokens)}토큰
+                  {t(
+                    'context.preview.tokenBudget',
+                    number(spec.estimatedTokens),
+                    number(spec.inputLimit ?? settings.memorySize),
+                    number(model.maxTokens),
+                  )}
                 </div>
                 {!(spec.route?.local ?? runsLocally(config)) && <CostEstimate spec={spec} />}
                 {spec.consumed < room.count - room.processed && (
                   <strong className="retry-note">
-                    모델 한도로 {room.count - room.processed - spec.consumed}개 메시지가 다음 갱신으로
-                    넘어갑니다.
+                    {t('context.preview.deferredMessages', room.count - room.processed - spec.consumed)}
                   </strong>
                 )}
               </>
             )}
             <div>
-              기억 지침 · <b>{sourceNames[spec.sources.memory]}</b> ／ 관계 지침 ·{' '}
-              <b>{sourceNames[spec.sources.relation]}</b>
-              {spec.sources.summaryGuide && ' ／ 추가 요약 지침 포함'}
+              {t('context.preview.memoryPrompt')}
+              <b>{sourceNames()[spec.sources.memory]}</b>
+              {t('context.preview.relationshipPrompt')}
+              <b>{sourceNames()[spec.sources.relation]}</b>
+              {spec.sources.summaryGuide && t('context.preview.summaryGuide')}
             </div>
-            <div>저장된 대화 기준입니다. 미리보기에서는 모델을 호출하지 않습니다.</div>
+            <div>{t('context.preview.savedMessagesOnly')}</div>
           </>
         )}
       </div>
@@ -198,15 +203,19 @@ function Preview({ room, bot, settings, input, guidance, memory }: Props & { mem
         </>
       )}
       <div>
-        <b>시스템 프롬프트</b>
+        <b>{t('usage.systemPrompt')}</b>
         <pre className="panel">{spec.system}</pre>
       </div>
       {spec.messages.map((m, i) => (
         <div key={i}>
           <b>
             {pinnedPairs?.[Math.floor(i / 2)] &&
-              '고정 원문 · ' + pinnedPairs[Math.floor(i / 2)].turn + '턴 · '}
-            {memory ? '요약 대상 및 이전 기록' : m.role === 'user' ? room.prefs.userName : bot.title}
+              t('context.preview.pinnedText', pinnedPairs[Math.floor(i / 2)].turn)}
+            {memory
+              ? t('context.preview.summarySource')
+              : m.role === 'user'
+                ? room.prefs.userName
+                : bot.title}
           </b>
           <pre className="panel">{memory ? JSON.stringify(JSON.parse(m.content), null, 2) : m.content}</pre>
         </div>

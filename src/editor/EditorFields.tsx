@@ -1,3 +1,4 @@
+import { t, locale } from '../i18n/index.ts'
 import { ImagePlus, Trash2 } from 'lucide-react'
 import { Picker } from '../shared/ui/FilePicker.tsx'
 import { upload } from '../shared/api/files.ts'
@@ -12,12 +13,20 @@ type Props = DraftProps & {
 
 export type EditorFields = ReturnType<typeof createEditorFields>
 
+// These IDs are also used by the editor styles and image insertion controls.
+const fieldIds = {
+  'editor.field.mainPrompt': 'editor-메인-프롬프트',
+  'editor.field.firstMessage': 'editor-첫-메시지',
+  'editor.field.content': 'editor-설정-내용',
+  'editor.field.jsxCode': 'editor-JSX-코드',
+}
+
 export function createEditorFields({ draft, edit, tab, run }: Props) {
   function imagePicker(label: string, assign: (url: string, file: File) => void) {
     return (
       <Picker
         label={label}
-        pick={(file) => run('이미지 업로드 중…', async () => assign(await upload(file), file))}
+        pick={(file) => run(t('editor.image.uploading'), async () => assign(await upload(file), file))}
       />
     )
   }
@@ -26,9 +35,14 @@ export function createEditorFields({ draft, edit, tab, run }: Props) {
       <div className="editor-portrait">
         <div>{url ? <img src={url} alt={label} /> : <ImagePlus size={30} strokeWidth={1.5} />}</div>
         <div className="row">
-          {imagePicker(url ? '교체' : label + ' 추가', assign)}
+          {imagePicker(url ? t('editor.action.replace') : t('editor.action.addNamed', label), assign)}
           {url && (
-            <button className="icon" type="button" aria-label={label + ' 삭제'} onClick={() => assign('')}>
+            <button
+              className="icon"
+              type="button"
+              aria-label={t('common.deleteNamed', label)}
+              onClick={() => assign('')}
+            >
               <Trash2 size={16} />
             </button>
           )}
@@ -38,7 +52,7 @@ export function createEditorFields({ draft, edit, tab, run }: Props) {
   }
 
   function textEditor(
-    label: string,
+    label: keyof typeof fieldIds,
     value: string,
     assign: (text: string) => void,
     rows: number,
@@ -46,28 +60,28 @@ export function createEditorFields({ draft, edit, tab, run }: Props) {
   ) {
     const limit = 100000
     const accept = code ? '.jsx,.js,.txt' : '.txt,.md'
-    const fieldId = 'editor-' + label.replaceAll(' ', '-')
+    const fieldId = fieldIds[label]
     return (
       <div className="field">
         <div className="row editor-between">
           <label htmlFor={fieldId}>
-            {label}{' '}
+            {t(label)}{' '}
             <span className="hint">
-              {value.length.toLocaleString('ko-KR')}자
+              {t('common.characterCount', value.length.toLocaleString(locale()))}
               {tab === '로어북' &&
-                ' · ' + new TextEncoder().encode(value).length.toLocaleString('ko-KR') + ' B'}
+                ' · ' + new TextEncoder().encode(value).length.toLocaleString(locale()) + ' B'}
             </span>
           </label>
           <Picker
-            label="파일 불러오기"
+            label={t('editor.file.load')}
             accept={accept}
             pick={(file) =>
-              run('파일 읽는 중…', async () => {
+              run(t('editor.file.reading'), async () => {
                 if (!accept.split(',').some((ext) => file.name.toLowerCase().endsWith(ext)))
-                  throw new Error(accept + ' 파일을 선택하세요.')
+                  throw new Error(t('editor.file.chooseType', accept))
                 const text = file.size <= 4 * limit ? await file.text() : ''
                 if (!text.trim() || text.length > limit)
-                  throw new Error(`1~${limit.toLocaleString('ko-KR')}자의 파일을 선택하세요.`)
+                  throw new Error(t('editor.file.chooseLength', limit.toLocaleString(locale())))
                 assign(text)
               })
             }

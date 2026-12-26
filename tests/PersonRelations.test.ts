@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { createServer } from 'vite'
-import type { AppearancePerson } from '../labs/illustrations/appearance.ts'
+import type { RoomPerson } from '../shared/characters/people.ts'
 import type { RelationEvent } from '../shared/types.ts'
 
 test('the room people manager shows only the selected person’s relationships and history', async (t) => {
@@ -17,9 +17,9 @@ test('the room people manager shows only the selected person’s relationships a
     '/src/chat/messages/PersonRelations.tsx',
   )
 
-  const cast: AppearancePerson = { subject: 'cast:one', name: '모래', kind: 'cast', active: false }
-  const persona: AppearancePerson = { subject: 'persona:user', name: '단비', kind: 'persona', active: true }
-  const npc: AppearancePerson = { subject: 'npc:alex', name: 'Alex', kind: 'npc', active: true }
+  const cast: RoomPerson = { subject: 'cast:one', name: '모래', kind: 'cast', active: false }
+  const persona: RoomPerson = { subject: 'persona:user', name: '단비', kind: 'persona', active: true }
+  const npc: RoomPerson = { subject: 'npc:alex', name: 'Alex', kind: 'npc', active: true }
   const outgoing = {
     id: '1',
     fromId: 'one',
@@ -38,7 +38,7 @@ test('the room people manager shows only the selected person’s relationships a
     memory: { relations: [incoming, outgoing, other, unbound] },
   }
   const props = { room, person: cast, people: [cast, { ...cast, subject: 'cast:two' }, npc, persona] }
-  const render = (person: AppearancePerson, events: RelationEvent[] = []) =>
+  const render = (person: RoomPerson, events: RelationEvent[] = []) =>
     renderToStaticMarkup(createElement(PersonRelationList, { ...props, person, events }))
 
   await t.test('both directions use stable IDs, with the current name and graph access', () => {

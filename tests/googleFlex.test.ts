@@ -1,6 +1,9 @@
 import { strict as assert } from 'node:assert'
 import test from 'node:test'
 import { googleFlex } from '../server/models/googleFlex.ts'
+import { createFlexCatalog } from '../server/models/flexCatalog.ts'
+import { cacheModels, modelInfo } from '../shared/models/modelCatalog.ts'
+import { defaultPrompts, type ModelConfig, type ModelOption, type Settings } from '../shared/types.ts'
 
 const at = Date.UTC(2026, 11, 31, 23, 59, 59, 999)
 const support = `# Flex
@@ -56,6 +59,67 @@ test('only checked text models are supported, with paid prices parsed independen
     ],
     ['gemini-new', {}],
   ])
+})
+
+test('a fresh Google quote updates both exact Helium IDs and supersedes old missing prices', async (t) => {
+  const docs = support.replace('gemini-test', 'gemini-helium')
+  const pricing = heading.replace('gemini-test', 'gemini-helium') + standard + flex
+  t.mock.method(
+    globalThis,
+    'fetch',
+    async (url: string) => new Response(url.endsWith('pricing.md') ? pricing : docs),
+  )
+  const config: ModelConfig = {
+    provider: 'google',
+    connectionId: 'studio',
+    model: 'gemini-4-helium',
+    baseUrl: '',
+    apiKey: '',
+    temperature: 1,
+    maxTokens: 8000,
+  }
+  const options: ModelOption[] = ['gemini-4-helium', 'gemini-helium', 'gemini-helium-custom'].map((id) => ({
+    id,
+  }))
+  const saved: Settings = {
+    ...defaultPrompts,
+    userName: '테스트',
+    persona: '',
+    chat: config,
+    memory: config,
+    separate: false,
+    interval: 1,
+    contextSize: 16384,
+    memorySize: 8192,
+    connections: [{ ...config, id: 'studio', name: 'Studio' }],
+    modelCatalog: [
+      {
+        connectionId: 'studio',
+        model: config.model,
+        info: { flex: { provider: 'google', checkedAt: '2026-12-20', supported: false } },
+      },
+    ],
+  }
+  const catalog = createFlexCatalog()
+  const result = await catalog.refresh(config, options, [], new AbortController().signal)
+  assert.equal(result.partial, false)
+  const next = { ...saved, modelCatalog: cacheModels(saved, { studio: { options } }) }
+  catalog.validate(next, saved)
+  for (const option of options.slice(0, 2)) {
+    const route = { ...config, model: option.id }
+    const info = modelInfo(next, route)
+    assert.deepEqual(info.rates, modelInfo(saved, route, option).rates)
+    assert.equal(info.flex?.supported, true)
+    assert.equal(info.flex?.rates?.cacheRead, 0.02)
+    assert.equal(info.rates?.input, 0.3)
+    assert.equal(info.checkedAt, info.flex?.checkedAt)
+  }
+  assert.equal(options[2].info?.flex?.supported, false)
+  const withdrawn = docs.replace('gemini-off', 'gemini-4-helium')
+  const explicit = googleFlex(withdrawn, pricing, at)
+  assert.ok(explicit)
+  assert.ok(explicit.has('gemini-helium'))
+  assert.equal(explicit.has('gemini-4-helium'), false)
 })
 
 test('text, implicit caching and identical Standard read rates exclude audio and storage prices', () => {

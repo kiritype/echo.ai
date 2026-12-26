@@ -1,17 +1,31 @@
+import { t } from '../i18n/index.ts'
 import { Cable, FlaskConical, MonitorCog, ShieldCheck, SlidersHorizontal, TextQuote } from 'lucide-react'
 
 export const tabs = {
-  models: ['모델 배정', SlidersHorizontal],
-  connections: ['연결 관리', Cable],
-  prompts: ['기본 프롬프트', TextQuote],
-  program: ['프로그램 설정', MonitorCog],
-  security: ['보안 및 개인정보', ShieldCheck],
-  labs: ['실험실', FlaskConical],
+  get models() {
+    return [t('settings.navigation.models'), SlidersHorizontal] as const
+  },
+  get connections() {
+    return [t('settings.navigation.connections'), Cable] as const
+  },
+  get prompts() {
+    return [t('settings.navigation.prompts'), TextQuote] as const
+  },
+  get program() {
+    return [t('program.title'), MonitorCog] as const
+  },
+  get security() {
+    return [t('settings.navigation.security'), ShieldCheck] as const
+  },
+  get labs() {
+    return [t('session.general.labs'), FlaskConical] as const
+  },
 } as const
-const sections = [
-  ['AI 설정', ['models', 'connections', 'prompts']],
-  ['앱 설정', ['program', 'security', 'labs']],
-] as const
+const sections = () =>
+  [
+    [t('settings.navigation.aiGroup'), ['models', 'connections', 'prompts']],
+    [t('settings.navigation.appGroup'), ['program', 'security', 'labs']],
+  ] as const
 
 export type SettingsTab = keyof typeof tabs
 
@@ -35,8 +49,8 @@ export function SettingsNavigation({
   const unavailable = (id: SettingsTab) => demo && id === 'security'
   const visible = (id: SettingsTab) => !remote || id !== 'security'
   return (
-    <nav className="ai-rail" aria-label="전체 설정">
-      {sections.map(([group, items]) => (
+    <nav className="ai-rail" aria-label={t('navigation.settings')}>
+      {sections().map(([group, items]) => (
         <div key={group} role="group" aria-label={group}>
           <small>{group}</small>
           {items.filter(visible).map((id) => {
@@ -57,7 +71,7 @@ export function SettingsNavigation({
         </div>
       ))}
       <select
-        aria-label="설정 항목"
+        aria-label={t('settings.navigation.sections')}
         value={tab}
         disabled={busy}
         onChange={(event) => {
@@ -65,7 +79,7 @@ export function SettingsNavigation({
           if (isSettingsTab(id) && visible(id)) go(id)
         }}
       >
-        {sections.map(([group, items]) => (
+        {sections().map(([group, items]) => (
           <optgroup label={group} key={group}>
             {items.filter(visible).map((id) => (
               <option key={id} value={id} disabled={unavailable(id)}>

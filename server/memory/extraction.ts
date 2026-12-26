@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
-import type { Bot, Memory, Turn, TurnChunk } from '../../shared/types.ts'
+import type { Bot, Memory, Prefs, Turn, TurnChunk } from '../../shared/types.ts'
 import { characterNameKey as normalize, currentFact, defaultPrompts } from '../../shared/types.ts'
 import { defaultSummaryLength, memoryDefaults } from '../../shared/defaults.ts'
 import { plainFacts, plainNames } from './recallPeople.ts'
@@ -12,7 +12,7 @@ import {
   type Observation,
 } from './facts.ts'
 import { narrative, tokens } from '../chat/transcript.ts'
-import { evidence, isUnnamed, mentions } from './mentions.ts'
+import { confirmedAppearance, evidence, mentions, potentialName } from './mentions.ts'
 import { maskNames, type NameRange } from '../../shared/chat/names.ts'
 import { characterLabels, relationPair } from '../../shared/characters/characterNames.ts'
 import { namesakeRecording } from '../../labs/namesakes/recording.ts'
@@ -25,7 +25,10 @@ import {
   type Participant,
 } from './prompt.ts'
 
-type SummaryOptions = {
+type RecordingPrefs = Pick<Prefs, 'autoRegisterCharacters' | 'useWorkTitle'>
+export type RecordingChunk = TurnChunk & { discoveries?: { name: string; role: string }[] }
+
+type SummaryOptions = RecordingPrefs & {
   openingNames?: NameRange[]
   summaryLength: number
   summaryGuide: string
@@ -85,12 +88,15 @@ export function extractionPrompt(
     owners = new Map(),
     relationEvidence,
     distinguishNamesakes = false,
+    useWorkTitle,
+    autoRegisterCharacters,
   }: SummaryOptions = { summaryLength: defaultSummaryLength, summaryGuide: '' },
 ): { system: string; messages: Turn[]; consumed: number } {
   const render = template(bot, userName, summaryLength)
   const resolve = template(bot, userName)
   const labels = characterLabels(bot.characters, userName)
-  const people = participantDirectory(bot, userName, labels, true)
+  const people = participantDirectory(bot, userName, labels, true, { useWorkTitle })
+  const automatic = new Set(bot.characters.filter((c) => c.firstSeenTurn).map((c) => c.id))
   const namesakes = distinguishNamesakes ? namesakeRecording(bot.characters, labels, owners) : undefined
   const system = [
     render(memoryPrompt.trim()),
@@ -98,9 +104,12 @@ export function extractionPrompt(
     namesakes?.instruction,
     summaryGuide.trim() && '[추가 요약 기준]\n' + render(summaryGuide.trim()),
     '한국어 JSON 객체 하나만 출력하세요. turns의 user와 assistant 한 쌍마다 chunks 한 건씩, turn은 1부터 pairCount까지. 단독 첫 인사는 제외하고 쌍이 없으면 {"chunks":[]}로 답하세요.',
-    'summary에는 해당 턴만 요약하고 keywords에는 검색할 이름·장소·사건, characters에는 등장인물 이름을 쓰세요. 사실과 관계 변화도 턴별로 기록하고 없으면 빈 배열을 쓰세요.',
+    'summary는 해당 턴 요약, keywords는 이름·장소·사건, 사실·관계 변화가 없으면 빈 배열입니다.',
+    autoRegisterCharacters === false
+      ? 'characters에는 등장인물 이름을 쓰세요.'
+      : 'characters는 답변 속 등장인물의 고유 이름(관계 없는 새 인물·숫자 활동명 포함, 임시 배역 제외)입니다.',
     'facts의 단일 상태는 subject에 대상 이름만, attribute에 값이 바뀌어도 그대로 유지되는 속성명만 적으세요. 주소·장소·직업의 실제 값은 content에만 적으세요. 이사 전후의 attribute는 모두 "거주지"입니다. 단일 상태가 아니면 둘 다 빈칸으로 두세요.',
-    '같은 대상의 같은 속성이 바뀌면 이전 속성명을 그대로 쓰고 previous에는 해당 previousFacts의 순번을 적으세요(1부터, 없으면 0).',
+    '같은 대상·속성은 이전 속성명과 previousFacts 순번(previous, 1부터, 없으면 0)을 쓰세요.',
     '{"chunks":[{"turn":1,"summary":"","keywords":[],"characters":[],"facts":[{"content":"","keywords":[],"subject":"","attribute":"","previous":0}],"relations":[{"from":"","to":"","label":"","detail":""}]}]}',
   ]
     .filter(Boolean)
@@ -108,7 +117,11 @@ export function extractionPrompt(
   const data = {
     userName,
     participants: [...people].flatMap(([label, person]) =>
-      person.enabled === false || (!distinguishNamesakes && person.name !== label) ? [] : [label],
+      person.enabled === false ||
+      (!distinguishNamesakes && person.name !== label) ||
+      (person.id && automatic.has(person.id))
+        ? []
+        : [label],
     ),
     ...(namesakes && { namesakes: namesakes.hints }),
     previousSummary: resolve(distinguishNamesakes ? memory.summary : plainNames(memory.summary, people)),
@@ -162,8 +175,17 @@ export function extractionPrompt(
     throw new Error('기억 모델의 컨텍스트가 부족합니다. 이전 요약을 줄이거나 입력 한도를 늘려 주세요.')
   }
   const text = normalize(data.turns.map((t) => t.content).join('\n'))
+  // Long-running simulation rooms can accumulate hundreds of minor characters.
+  // Keep the current exchange's input space ahead of their optional labels.
+  if (automatic.size) {
+    for (const [label, person] of people) {
+      if (!person.id || !automatic.has(person.id) || person.enabled === false) continue
+      if (!distinguishNamesakes && person.name !== label) continue
+      if (mentions(text, person.name)) append(data.participants, label)
+    }
+  }
   namesakes?.collect(data, linkedAliases(bot), matches, append)
-  const relations = visibleRelations(bot, memory, userName, labels, distinguishNamesakes, people)
+  const relations = visibleRelations(bot, memory, userName, labels, distinguishNamesakes, people, { useWorkTitle })
   for (const { from, to, label, detail } of relations) {
     if (namesakes?.unconfirmed(from) || namesakes?.unconfirmed(to)) continue
     if (
@@ -215,12 +237,14 @@ export function mergeExtraction(
   window: FactWindow & {
     relationEvidence?: ReadonlyMap<number, string>
     formerPersonas?: ReadonlySet<string>
+    bot?: Bot
+    prefs?: RecordingPrefs
   } = {
     firstTurn: 0,
     throughTurn: 0,
     previousIds: [],
   },
-  onChunk?: (chunk: TurnChunk) => void,
+  onChunk?: (chunk: RecordingChunk) => void,
 ): Memory {
   const invalid = new Error('기억 모델의 응답이 올바른 JSON 형식이 아닙니다. 기존 기억은 유지됩니다.')
   let result: unknown
@@ -269,6 +293,13 @@ export function mergeExtraction(
   }
   const names = new Map<string, Participant & { label: string }>()
   const namesakes = new Set<string>()
+  const aliases = new Map<string, string | null>()
+  for (const person of window.bot?.characters ?? []) {
+    for (const alias of person.speakerAliases ?? []) {
+      const key = normalize(alias)
+      aliases.set(key, aliases.has(key) && aliases.get(key) !== person.id ? null : person.id)
+    }
+  }
   if (allowed) {
     for (const [label, person] of allowed) {
       names.set(normalize(label), { ...person, label })
@@ -278,7 +309,11 @@ export function mergeExtraction(
   const participant = (v: unknown) => {
     const name = recordedName(field(v, 100), allowed)
     if (!allowed) return { name, label: name, id: undefined }
-    const person = names.get(normalize(name))
+    const key = normalize(name)
+    const alias = aliases.get(key)
+    let person = names.get(key)
+    if (aliases.has(key) && (!alias || (person && person.id !== alias))) return
+    if (alias && !person) person = [...names.values()].find((p) => p.id === alias)
     if (person?.enabled === false) return
     if (!window.distinguishNamesakes && person && namesakes.has(normalize(person.name))) return
     return person
@@ -293,8 +328,9 @@ export function mergeExtraction(
     if (!r.toId) localNames.set(normalize(r.to), r.to)
   }
   const evidenceByTurn = window.relationEvidence
+  const discover = !!window.bot && window.prefs?.autoRegisterCharacters !== false
   const aggregate = legacy && evidenceByTurn ? [...evidenceByTurn.values()].join('\n') : ''
-  const chunks = new Map<number, TurnChunk>()
+  const chunks = new Map<number, RecordingChunk>()
   // Only positions relative to this request are trusted. Relation changes
   // for the same direction must be applied in the order of the exchanges.
   for (const [relative, entry] of [...entries].sort(([a], [b]) => a - b)) {
@@ -360,17 +396,36 @@ export function mergeExtraction(
     }
     const changes = new Map<string, TurnChunk['relations'][number]>()
     const unregistered = new Set<string>()
+    const discoveries = new Map<string, { name: string; role: string }>()
     const prose = legacy ? aggregate : evidenceByTurn?.get(relative)
-    function relationPerson(value: string) {
+    // evidence() folds line breaks within each side. Only the assistant half
+    // of this exact pair can introduce an AI-created guest.
+    const answer = (!legacy || count === 1) && evidenceByTurn?.get(relative)?.split('\n')[1]
+    function relationPerson(value: string, appearanceOnly = false) {
       const person = resolve(value)
       if (person || !prose) return person
       const name = field(value, 100)
       const key = normalize(name)
       // A disabled or ambiguous cast member must never re-enter as a
       // name-only speaker. Reserve both literal names and disambiguated labels.
-      if (names.has(key) || namesakes.has(key) || window.formerPersonas?.has(key) || isUnnamed(name)) return
-      if (!/^\p{L}[\p{L}\p{M}\p{N} .·・'’\-]*$/u.test(name) || !mentions(prose, name)) return
+      if (
+        names.has(key) ||
+        namesakes.has(key) ||
+        aliases.has(key) ||
+        window.formerPersonas?.has(key) ||
+        (window.bot && key === normalize(window.bot.title)) ||
+        !potentialName(name) ||
+        !mentions(prose, name)
+      )
+        return
       const label = localNames.get(key) ?? name
+      const verified = answer && confirmedAppearance(answer, label)
+      if (/^\p{N}/u.test(key) && !verified) return
+      if (discover && verified) {
+        discoveries.set(key, verified)
+        unregistered.add(label)
+        localNames.set(key, label)
+      } else if (appearanceOnly) return
       return { name: label, label, id: undefined }
     }
     for (const item of list(entry.relations, 12)) {
@@ -418,7 +473,7 @@ export function mergeExtraction(
       const turn = window.firstTurn + relative - 1
       const characters = new Set<string>()
       for (const value of strings(entry.characters, 32, 100)) {
-        const person = resolve(value)
+        const person = discover ? relationPerson(value, true) : resolve(value)
         if (person?.label) characters.add(person.label)
       }
       for (const owner of factOwners) characters.add(owner)
@@ -437,6 +492,7 @@ export function mergeExtraction(
         characters: [...characters],
         ...(participants.length && { participants }),
         ...(unregistered.size && { unregistered: [...unregistered] }),
+        ...(discoveries.size && { discoveries: [...discoveries.values()] }),
         keywords: strings(entry.keywords, 8, 80),
         factIds: [],
         relations: [...changes.values()],

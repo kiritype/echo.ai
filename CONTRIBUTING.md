@@ -59,6 +59,7 @@ npm start
 | 캐릭터, 이미지, 페르소나, 유저노트 원본 | [src/vault](src/vault)의 `characters`, `gallery`, `personas`, `notes` |
 | 전체 설정과 JSX 위젯 | [src/settings](src/settings), [src/widgets](src/widgets) |
 | 여러 화면에서 쓰는 UI, 요청 처리, 훅 | [src/shared](src/shared) |
+| 표시 언어와 번역 | [언어 선택과 표시](src/i18n/index.ts), [한국어](shared/i18n/ko.json), [영어](shared/i18n/en.json), [일본어](shared/i18n/ja.json) |
 | 서버와 브라우저가 함께 쓰는 타입과 규칙 | [shared](shared) |
 | 대화·기억 모델의 입출력 토큰 초기값, 기억 범위 프리셋과 검색 한도 | [shared/defaults.ts](shared/defaults.ts) |
 | 서버 시작과 API 등록 | [server/index.ts](server/index.ts), [server/app.ts](server/app.ts) |
@@ -67,13 +68,20 @@ npm start
 
 화면 전용 CSS는 해당 기능 폴더에 두고 [스타일 진입점](src/app/styles.ts)에서 한 번씩 불러옵니다. 전역 선택자가 있으므로 불러오는 순서를 바꾸면 다른 화면에도 영향을 줄 수 있습니다.
 
+## 화면 문구와 번역
+
+- 화면에서는 `t('chat.send')`처럼 기능과 의미로 키를 정합니다. 같은 작업에 공통으로 쓰는 문구는 `common.save`처럼 공유하고 문맥에 따라 뜻이 달라지면 별도 키를 둡니다. 표현만 고칠 때는 기존 키를 유지합니다.
+- 세 언어 파일에 같은 키를 넣습니다. `t('common.modelName', name)`처럼 이름과 숫자는 인자로 전달하고 각 언어의 어순에 맞춰 `{0}`, `{1}`의 위치를 정합니다. 사용자 원문, 모델 ID, 저장 값은 그대로 유지합니다.
+- 언어를 바꿀 때 함께 갱신해야 하는 화면에는 `MessageKey`를 보관하고 렌더링할 때 번역합니다. [기존 메시지 처리](src/i18n/messages.ts)는 서버가 이미 문장으로 반환한 오류나 저장된 이전 기록을 읽을 때 사용합니다.
+- `node --test tests/i18n.test.ts tests/i18nCoverage.test.ts`로 언어 전환, 누락·중복 키와 치환값을 확인합니다.
+
 ## 브랜치와 PR
 
 | 대상 | 허용하는 출발 브랜치 | 목적 |
 | --- | --- | --- |
 | `dev` | `feat/...`, `fix/...` 등 작업 브랜치 | 변경 통합과 회귀 검사 |
 | `staging` | 같은 저장소의 `dev` | 배포 후보와 Windows 실행 파일 검증 |
-| `main` | 같은 저장소의 `staging` | 안정 버전과 웹 매뉴얼 운영 |
+| `main` | 같은 저장소의 `staging` | 안정 버전과 Windows 릴리스 |
 
 1. 최신 `origin/dev`에서 이슈별 작업 브랜치를 만드세요. 포크에서 보낸 PR도 `dev`를 대상으로 합니다.
 2. 이름은 아래 커밋 유형 중 하나 뒤에 `/`와 영문 소문자·숫자·하이픈으로 쓴 설명을 붙입니다. 이슈 번호를 넣으면 관련 변경을 찾기 쉽습니다. 예를 들어 `fix/room-123`, `docs/windows-start`를 사용할 수 있습니다.
@@ -81,6 +89,10 @@ npm start
 4. **Echo policy**, **Echo Linux**, **Echo Windows** 검사와 리뷰 대화 해결을 마친 뒤 **Create a merge commit**으로 병합합니다. 이렇게 하면 작업 브랜치의 개별 커밋이 `dev`에 그대로 남습니다. 승격 PR에서는 병합 결과의 파일이 출발 브랜치와 같은지도 검사합니다.
 
 세 브랜치 모두 보호 규칙이 적용되어 직접 푸시, 강제 푸시와 삭제가 차단됩니다. 개인 프로젝트이므로 필수 승인 인원은 0명입니다. 관리자는 [릴리스 가이드](docs/release.md)에서 규칙 확인 방법을 볼 수 있습니다.
+
+### 웹 매뉴얼과 모델 카탈로그
+
+[웹 매뉴얼과 모델 카탈로그](manual/README.md#공개-자료-갱신)는 각각 `manual`, `catalog` 브랜치에 둡니다. 두 브랜치는 앱의 승격 절차와 분리하며 서로 병합하지 않습니다. 각 운영 브랜치에 푸시하면 해당 자료만 게시됩니다. 앱 변경에 수반되는 동봉 설명서와 내장 기본값은 앱 PR에서 검토하고 정식 공개 시점에 운영 브랜치와 대조하세요.
 
 ### 커밋하고 푸시하기
 
