@@ -1,3 +1,4 @@
+import { t, locale } from '../i18n/index.ts'
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import { RefreshCw, TriangleAlert } from 'lucide-react'
 import type { RouterRevision } from '../../shared/jobs.ts'
@@ -45,28 +46,33 @@ export function BalanceButton({
   const failed = entries.some((entry) => entry.error)
   const lines = targets.map(({ name, role }, i) => {
     const { value, error } = entries[i] ?? {}
-    const label = role === 'memory' ? '기억' : targets.length > 1 ? '대화' : ''
-    const status = error === 'auth' ? '조회 권한 확인 필요' : error ? '조회 실패' : ''
+    const label = role === 'memory' ? t('common.memory') : targets.length > 1 ? t('common.chat') : ''
+    const status =
+      error === 'auth' ? t('usage.balancePermissionRequired') : error ? t('usage.balanceFetchFailed') : ''
     const text = value
-      ? (error ? '이전 ' : '') + amount(value.balanceUsd)
+      ? (error ? t('usage.previousBalancePrefix') : '') + amount(value.balanceUsd)
       : error
         ? error === 'auth'
-          ? '권한 확인'
-          : '조회 실패'
-        : '조회 중'
+          ? t('usage.checkPermission')
+          : t('usage.balanceFetchFailed')
+        : t('usage.fetchingBalance')
     const detail = [
       label,
       name,
       status,
       text,
-      value?.grantUsd !== undefined && '별도 지급 잔액 ' + amount(value.grantUsd),
-      value && new Date(value.checkedAt).toLocaleString('ko-KR') + ' 확인',
+      value?.grantUsd !== undefined && t('usage.grantBalancePrefix') + amount(value.grantUsd),
+      value && new Date(value.checkedAt).toLocaleString(locale()) + t('usage.balanceCheckedSuffix'),
     ]
       .filter(Boolean)
       .join(' · ')
     return { label, text, detail, error }
   })
-  const title = ['OpenRouter 계정 잔액', ...lines.map((line) => line.detail), '잔액 새로고침'].join('\n')
+  const title = [
+    t('usage.routerBalance'),
+    ...lines.map((line) => line.detail),
+    t('usage.refreshBalance'),
+  ].join('\n')
   return (
     <button
       type="button"

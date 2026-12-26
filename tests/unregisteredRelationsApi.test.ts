@@ -97,7 +97,11 @@ test('a new speaker gets one room-scoped relationship that the next chat and rec
   )
   assert.equal(met.memory.relations.length, 1)
   const [saved] = met.memory.relations
-  assert.deepEqual(saved, { id: saved.id, ...first })
+  const [guest] = met.prefs.guestCharacters!
+  assert.equal(guest.name, '라온')
+  assert.equal(guest.firstSeenTurn, 1)
+  assert.equal(guest.role, '등대지기')
+  assert.deepEqual(saved, { id: saved.id, ...first, fromId: guest.id })
   assert.deepEqual(met.chunks?.[0].relations, [first])
   await close()
   echo = createApp(dir)
@@ -117,7 +121,8 @@ test('a new speaker gets one room-scoped relationship that the next chat and rec
   )
   assert.ok(calls[2].messages[0].content.includes('라온 → ' + first.to + ' · 경계'))
   assert.deepEqual(JSON.parse(calls[3].messages[1].content).previousRelations, [first])
-  const updated = { id: saved.id, ...next }
+  assert.deepEqual(trusted.prefs.guestCharacters, [guest])
+  const updated = { id: saved.id, ...next, fromId: guest.id }
   assert.deepEqual(trusted.memory.relations, [updated])
   const history = () => api<RelationEvent[]>(path + '/relations')
   assert.deepEqual(
@@ -131,6 +136,7 @@ test('a new speaker gets one room-scoped relationship that the next chat and rec
   assert.ok((await preview(trusted)).system.includes('라온 → ' + first.to + ' · 신뢰'))
   const other = await open()
   assert.deepEqual(other.memory.relations, [])
+  assert.ok(!other.prefs.guestCharacters?.length)
   assert.doesNotMatch((await preview(other)).system, /라온 →/)
   assert.deepEqual(echo.db.bot(story.id).characters, story.characters)
 
@@ -148,6 +154,7 @@ test('a new speaker gets one room-scoped relationship that the next chat and rec
   )
   assert.ok((await preview(restored)).system.includes('라온 → ' + first.to + ' · 경계'))
   const empty = await removeLast(restored)
+  assert.ok(!empty.prefs.guestCharacters?.length)
   assert.deepEqual(empty.memory.relations, [])
   assert.deepEqual(await history(), [])
   assert.doesNotMatch((await preview(empty)).system, /라온 →/)

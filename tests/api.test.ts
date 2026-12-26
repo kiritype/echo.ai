@@ -10,6 +10,7 @@ import { Readable } from 'node:stream'
 import { json } from 'node:stream/consumers'
 import test, { type TestContext } from 'node:test'
 import sharp from 'sharp'
+import referenceCatalog from '../model-catalog.json' with { type: 'json' }
 import { createApp } from '../server/app.ts'
 import { tokens } from '../server/chat/transcript.ts'
 import { connectedSettings, consentScope, googleStudioUrl } from '../shared/models/modelRoutes.ts'
@@ -19,6 +20,7 @@ import { cacheModels, costUsd } from '../shared/models/modelCatalog.ts'
 import { seedIds, seeds } from '../server/storage/seeds.ts'
 import { phoneCall, phoneWork } from './tupleFixture.ts'
 import { summarizeReceipts, type TokenReceipt } from '../shared/chat/tokenReceipt.ts'
+import type { UsageReport } from '../shared/chat/usage.ts'
 import type {
   Context,
   Library,
@@ -31,6 +33,7 @@ import type {
   Room,
 } from '../shared/types.ts'
 
+const referenceUrl = 'https://catalog.echoai.cftm.net/model-catalog-v1.json'
 const uuidV4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
 
 function assertBranchedMemory(branch: Memory, original: Memory) {
@@ -513,6 +516,282 @@ test('a Gemini room writes its cache preference to chat and retry only, preservi
   assert.ok(receipts.every((r) => r.usage.cacheRead === 12000 && r.usage.input === 20000))
 })
 
+function heliumModels(initial: Library['settings']) {
+  const settings = connectedSettings(initial)
+  const route = {
+    provider: 'google' as const,
+    connectionId: settings.chat.connectionId!,
+    model: 'gemini-4-helium',
+  }
+  const connections = settings.connections.map((c) =>
+    c.id === route.connectionId
+      ? { ...c, provider: route.provider, apiKey: 'mock', baseUrl: googleStudioUrl }
+      : c,
+  )
+  const chat = { ...settings.chat, ...route, baseUrl: googleStudioUrl, reasoningEffort: 'low' as const }
+  const memory = { ...chat, model: 'gemini-helium', reasoningEffort: 'minimal' as const, maxTokens: 1536 }
+  const next = { ...settings, connections, chat, memory, separate: true }
+  return { route, chat, memory, next }
+}
+
+test('Helium keeps both model IDs, room and memory thinking levels and per-request estimates', async (t) => {
+  const { api, base, path, initial, send } = await setup(t)
+  const { route, chat, memory, next } = heliumModels((await api<Library>('library')).settings)
+  await api('settings', { ...next, externalConsent: consentScope(next) })
+  const saved = (await api<Library>('library')).settings
+  assert.equal(saved.chat.reasoningEffort, 'low')
+  assert.equal(saved.memory.reasoningEffort, 'minimal')
+  const reasoning = { ...route, level: 'xhigh' }
+  await api(path + '/prefs', { title: initial.title, prefs: { ...initial.prefs, reasoning } })
+  assert.deepEqual((await api(path)).prefs.reasoning, reasoning)
+  const preview = await api<Context>(path + '/context', { content: '계속' })
+
+  const local = globalThis.fetch
+  const calls: [string, number][] = []
+  t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+    if (url.startsWith(base + '/api/')) return local(url, init)
+    const { generationConfig: config } = JSON.parse(String(init.body))
+    const model = config.responseJsonSchema ? memory.model : chat.model
+    assert.equal(url, googleStudioUrl + '/models/' + model + ':streamGenerateContent?alt=sse')
+    calls.push([config.thinkingConfig?.thinkingLevel, config.maxOutputTokens])
+    const text = config.responseJsonSchema
+      ? JSON.stringify({ summary: '기억', facts: [], relations: [] })
+      : '답변'
+    return Response.json({
+      candidates: [{ content: { parts: [{ text }] }, finishReason: 'STOP' }],
+      usageMetadata: {
+        promptTokenCount: 4000,
+        cachedContentTokenCount: 1000,
+        candidatesTokenCount: 300,
+        thoughtsTokenCount: 200,
+      },
+    })
+  })
+  assert.ok((await send(initial.count, '계속')).at(-1)?.done)
+  await api(path + '/prefs', { title: initial.title, prefs: initial.prefs })
+  assert.ok((await send(initial.count + 2, '', true)).at(-1)?.done)
+  assert.deepEqual(calls, [
+    ['XHIGH', initial.prefs.maxTokens],
+    ['MINIMAL', memory.maxTokens],
+    ['LOW', initial.prefs.maxTokens],
+    ['MINIMAL', memory.maxTokens],
+  ])
+
+  assert.equal(preview.estimatedInputCostUsd, (preview.estimatedTokens * 1.5) / 1e6)
+  const receipts = (await api<TokenReceipt[]>(path + '/receipts')).reverse()
+  assert.deepEqual(
+    receipts.map((r) => r.model),
+    [chat.model, memory.model, chat.model, memory.model],
+  )
+  const estimate = (3000 * 1.5 + 1000 * 0.075 + 500 * 7.5) / 1e6
+  for (const r of receipts) assert.equal(costUsd(r.rates, r.usage), estimate)
+  const { groups } = await api<UsageReport>('usage')
+  assert.equal(
+    groups.reduce((n, g) => n + g.totals.estimated, 0),
+    4,
+  )
+  for (const { totals } of groups) assert.equal(totals.estimatedUsd, estimate * totals.requests)
+})
+
+test('Google thinking capability gates saved levels without guessing levels for new models', async (t) => {
+  const { api, base, path, initial, request, send } = await setup(t)
+  const { route, chat, memory, next } = heliumModels((await api<Library>('library')).settings)
+  const future = 'gemini-future-text'
+  const local = globalThis.fetch
+  const calls: [string, unknown][] = []
+  let thinking = true
+  t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+    if (url.startsWith(base + '/api/')) return local(url, init)
+    // Pricing can be unavailable while the authenticated model list still works.
+    if (url === referenceUrl) return new Response(null, { status: 503 })
+    if (url.startsWith('https://aistudio.google.com/docs/')) return new Response(null, { status: 503 })
+    if (url === googleStudioUrl + '/models?pageSize=1000') {
+      return Response.json({
+        models: [chat.model, memory.model, future].map((id) => ({
+          name: 'models/' + id,
+          supportedGenerationMethods: ['generateContent'],
+          outputTokenLimit: 65536,
+          thinking: id === future || thinking,
+        })),
+      })
+    }
+    const { generationConfig: config } = JSON.parse(String(init.body))
+    const model = url.match(/\/models\/([^:]+):streamGenerateContent/)?.[1]
+    assert.ok(model)
+    calls.push([model, config.thinkingConfig])
+    const text = config.responseJsonSchema
+      ? JSON.stringify({ summary: '기억', facts: [], relations: [] })
+      : '답변'
+    return Response.json({ candidates: [{ content: { parts: [{ text }] }, finishReason: 'STOP' }] })
+  })
+
+  const refresh = async (enabled: boolean, model = chat.model) => {
+    thinking = enabled
+    const config = { ...chat, model, apiKey: 'mock' }
+    const catalog = await api<{ options: ModelOption[] }>('models', { slot: 'chat', config, inspect: true })
+    assert.deepEqual(
+      catalog.options.map((o) => o.info?.thinking),
+      [enabled, enabled, true],
+    )
+    const modelCatalog = cacheModels(next, { [route.connectionId]: catalog })
+    const draft = { ...next, chat: { ...chat, model }, modelCatalog }
+    await api('settings', { ...draft, externalConsent: consentScope(draft) })
+    next.modelCatalog = (await api<Library>('library')).settings.modelCatalog
+    for (const { id } of catalog.options) {
+      const info = next.modelCatalog?.find((e) => e.model === id)?.info
+      assert.equal(info?.maxOutput, 65536)
+      assert.equal(info?.thinking, id === future || enabled)
+    }
+  }
+  const prefs = (level: string) => ({
+    title: initial.title,
+    prefs: { ...initial.prefs, reasoning: { ...route, level } },
+  })
+  await refresh(true)
+  await api(path + '/prefs', prefs('xhigh'))
+  await refresh(false)
+  assert.equal((await request(path + '/prefs', prefs('high'))).status, 400)
+  assert.ok((await send(initial.count, '계속')).at(-1)?.done)
+  const retry = async () => assert.ok((await send(initial.count + 2, '', true)).at(-1)?.done)
+  await retry()
+  await refresh(true)
+  await retry()
+  await refresh(true, future)
+  await retry()
+  assert.deepEqual(calls, [
+    [chat.model, undefined],
+    [memory.model, undefined],
+    [chat.model, undefined],
+    [memory.model, undefined],
+    [chat.model, { thinkingLevel: 'XHIGH' }],
+    [memory.model, { thinkingLevel: 'MINIMAL' }],
+    [future, undefined],
+    [memory.model, { thinkingLevel: 'MINIMAL' }],
+  ])
+})
+
+test('refreshing local and custom endpoints does not contact the public catalog', async (t) => {
+  const { api, base } = await setup(t)
+  const { chat } = (await api<Library>('library')).settings
+  const local = globalThis.fetch
+  const requests: string[] = []
+  t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+    if (url.startsWith(base + '/api/')) return local(url, init)
+    requests.push(String(url))
+    return Response.json({ data: [{ id: 'example' }] })
+  })
+  for (const [provider, baseUrl] of [
+    ['custom', chat.baseUrl],
+    ['openai', 'https://proxy.example.org/v1'],
+  ]) {
+    const config = { ...chat, provider, baseUrl, apiKey: 'mock' }
+    const result = await api<{ models: string[]; reference?: unknown }>('models', {
+      slot: 'chat',
+      config,
+      inspect: true,
+    })
+    assert.deepEqual(result.models, ['example'])
+    assert.equal(result.reference, undefined)
+    assert.deepEqual(requests.splice(0), [baseUrl + '/models'])
+  }
+})
+
+test('Studio refresh replaces verified levels and prices without restarting or repricing old receipts', async (t) => {
+  const { api, base, path, initial, request, send } = await setup(t)
+  const { chat, next } = heliumModels((await api<Library>('library')).settings)
+  const model = 'gemini-example'
+  const route = { connectionId: chat.connectionId, provider: chat.provider, model }
+  const config = { ...chat, model }
+  const draft = { ...next, chat: config, memory: config, separate: false }
+  const first = { levels: ['low', 'high'], rates: { input: 10, output: 20 } }
+  const second = { levels: ['minimal', 'medium'], rates: { input: 12, output: 24 } }
+  const local = globalThis.fetch
+  const sent: unknown[] = []
+  const initialRevision = referenceCatalog.revision + 1
+  let revision = initialRevision
+  let lookups = 0
+  let offline = false
+  let thinking = true
+  t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+    const address = String(url)
+    if (address.startsWith(base + '/api/')) return local(url, init)
+    if (address === referenceUrl) {
+      lookups++
+      if (offline) return new Response(null, { status: 503 })
+      const catalog = structuredClone(referenceCatalog)
+      return Response.json({
+        ...catalog,
+        revision,
+        google: { ...catalog.google, [model]: revision === initialRevision ? first : second },
+      })
+    }
+    if (address.startsWith('https://aistudio.google.com/docs/')) return new Response(null, { status: 503 })
+    if (address === googleStudioUrl + '/models?pageSize=1000') {
+      return Response.json({
+        models: [{ name: 'models/' + model, supportedGenerationMethods: ['generateContent'], thinking }],
+      })
+    }
+    assert.equal(address, googleStudioUrl + '/models/' + model + ':streamGenerateContent?alt=sse')
+    sent.push(JSON.parse(String(init.body)).generationConfig.thinkingConfig)
+    return Response.json({
+      candidates: [{ content: { parts: [{ text: '답변' }] }, finishReason: 'STOP' }],
+      usageMetadata: { promptTokenCount: 1000, candidatesTokenCount: 100 },
+    })
+  })
+
+  const save = async (modelCatalog: Library['settings']['modelCatalog']) => {
+    await api('settings', { ...draft, externalConsent: consentScope(draft), modelCatalog })
+    draft.modelCatalog = (await api<Library>('library')).settings.modelCatalog
+    return draft.modelCatalog!.find((e) => e.model === model)!.info.reference
+  }
+  const refresh = async () => {
+    const catalog = await api<{ options: ModelOption[]; reference: { source: string; revision: number } }>(
+      'models',
+      { slot: 'chat', config: { ...config, apiKey: 'mock' }, inspect: true },
+    )
+    assert.equal(catalog.reference.source, offline ? 'saved' : 'remote')
+    assert.equal(catalog.reference.revision, revision)
+    const published = catalog.options[0].info?.reference
+    assert.ok(published)
+    const expected = revision === initialRevision ? first : second
+    assert.deepEqual(published.levels, expected.levels)
+    assert.deepEqual(published.rates, expected.rates)
+    assert.deepEqual(await save(cacheModels(draft, { [route.connectionId]: catalog })), published)
+    const quote = await api<Context>(path + '/context', { content: '다음' })
+    assert.equal(quote.estimatedInputCostUsd, (quote.estimatedTokens * expected.rates.input) / 1e6)
+    return published
+  }
+  const prefs = (level: string) => ({
+    title: initial.title,
+    prefs: { ...initial.prefs, memoryInterval: 0, reasoning: { ...route, level } },
+  })
+  const published = await refresh()
+  const forged = structuredClone(draft.modelCatalog!)
+  forged[0].info.reference = { ...published, levels: ['xhigh'], rates: { input: 0, output: 0 } }
+  assert.deepEqual(await save(forged), published)
+  assert.equal((await request(path + '/prefs', prefs('xhigh'))).status, 400)
+  await api(path + '/prefs', prefs('high'))
+  assert.ok((await send(initial.count, '계속')).at(-1)?.done)
+  revision++
+  await refresh()
+  const retry = async () => assert.ok((await send(initial.count + 2, '', true)).at(-1)?.done)
+  await retry() // Neither the room's high nor the global low remains supported.
+  await api(path + '/prefs', prefs('medium'))
+  offline = true
+  await refresh()
+  await retry()
+  thinking = false
+  await refresh()
+  await retry()
+  assert.equal(lookups, 4)
+  assert.deepEqual(sent, [{ thinkingLevel: 'HIGH' }, undefined, { thinkingLevel: 'MEDIUM' }, undefined])
+  const receipts = (await api<TokenReceipt[]>(path + '/receipts')).reverse()
+  assert.deepEqual(
+    receipts.map((r) => r.rates),
+    [first.rates, second.rates, second.rates, second.rates],
+  )
+})
+
 test('Gemini SearchChat keeps room sources out of memory, receipts and replacement answers', async (t) => {
   const { api, base, path, initial, request, send } = await setup(t)
   const prefs = (searchChat?: boolean) => ({
@@ -823,6 +1102,7 @@ test('Google refresh discovers a new Flex model, protects its quote and blocks a
   t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
     const address = String(url)
     if (address.startsWith(base + '/api/')) return localFetch(url, init)
+    if (address === referenceUrl) return new Response(null, { status: 503 })
     const headers = new Headers(init.headers)
     if (address.startsWith('https://aistudio.google.com/docs/')) {
       assert.equal(init.method ?? 'GET', 'GET')
@@ -1877,7 +2157,7 @@ test('global prompt overrides apply to existing rooms, in order, only on the int
   assert.equal(
     (await request(path + '/memory', { memory: initial.memory, processed: 0, baseUpdated: initial.updated }))
       .status,
-    400,
+    409,
   )
   assert.deepEqual(calls[1].messages, [{ role: 'system', content: recording.system }, ...recording.messages])
   assert.equal((await api<MemoryContext>(path + '/memory-context')).consumed, 0)
@@ -2664,7 +2944,10 @@ test('room cast switches affect both prompts and generated relations without edi
     { baseUpdated: off.updated, ids: [guest.id, 'missing'] },
     { baseUpdated: off.updated, ids: [] },
   ]) {
-    assert.equal((await request(path + '/cast', { ...bad, enabled: false })).status, 400)
+    assert.equal(
+      (await request(path + '/cast', { ...bad, enabled: false })).status,
+      bad.baseUpdated === first.updated ? 409 : 400,
+    )
   }
   const allOff = await change(off.updated, ids, false)
   assert.deepEqual(allOff.disabledCharacterIds, ids)

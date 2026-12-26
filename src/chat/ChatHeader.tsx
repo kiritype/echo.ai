@@ -1,3 +1,4 @@
+import { t } from '../i18n/index.ts'
 import type { Ref } from 'react'
 import {
   Info,
@@ -12,15 +13,12 @@ import {
   ArrowLeft,
   Menu,
   PanelRight,
-  Image as ImageIcon,
-  ImageOff,
 } from 'lucide-react'
 import type { SessionDrawer } from './session/useSessionDrawer.ts'
 import type { Panel } from './session/sessionTypes.ts'
 import { RouterBalance } from '../app/RouterBalance.tsx'
 
 type Props = {
-  illustrations?: { enabled: boolean; toggle: () => void }
   turns?: number
   pendingJobs?: number
   title: string
@@ -36,7 +34,6 @@ type Props = {
 }
 
 export function ChatHeader({
-  illustrations,
   turns,
   pendingJobs,
   title,
@@ -57,16 +54,16 @@ export function ChatHeader({
       <button
         className="icon echo-toggle"
         popoverTarget="echo-navigation"
-        title="전체 메뉴"
-        aria-label="전체 메뉴"
+        title={t('navigation.mainMenu')}
+        aria-label={t('navigation.mainMenu')}
       >
         <Menu size={19} />
-        {!!pendingJobs && <span className="update-dot" aria-label={'진행 중 ' + pendingJobs + '건'} />}
+        {!!pendingJobs && <span className="update-dot" aria-label={t('app.activeTaskCount', pendingJobs)} />}
       </button>
       <button
         className="brand chat-home"
-        title="대화 목록"
-        aria-label="대화 목록"
+        title={t('navigation.chatList')}
+        aria-label={t('navigation.chatList')}
         onClick={() => open('rooms')}
       >
         <ArrowLeft size={18} />
@@ -77,7 +74,7 @@ export function ChatHeader({
       </button>
       <button
         className="room-title"
-        title="이 방의 설정 열기"
+        title={t('chat.openRoomSettings')}
         disabled={panelState === 'busy'}
         onClick={() => panel('reading')}
       >
@@ -86,33 +83,18 @@ export function ChatHeader({
       <button
         ref={renameButton}
         className="icon rename-room"
-        title="세션 이름 변경"
-        aria-label="세션 이름 변경"
+        title={t('chat.renameSession')}
+        aria-label={t('chat.renameSession')}
         disabled={locked}
         onClick={rename}
       >
         <Pencil size={15} />
       </button>
-      {!!turns && <small className="head-turn">{turns}턴</small>}
+      {!!turns && <small className="head-turn">{t('chat.turn', turns)}</small>}
       <div className="spacer" />
-      {illustrations && (
-        <button
-          className="scene-switch"
-          title={'장면 일러스트 ' + (illustrations.enabled ? '끄기' : '켜기')}
-          aria-label="장면 일러스트"
-          role="switch"
-          aria-checked={illustrations.enabled}
-          disabled={locked || hasDraft || savingCast}
-          onClick={illustrations.toggle}
-        >
-          {illustrations.enabled ? <ImageIcon size={16} /> : <ImageOff size={16} />}
-          <span>장면 일러스트</span>
-          <i aria-hidden="true" />
-        </button>
-      )}
       <button
         className="icon focus-toggle"
-        title="집중 모드"
+        title={t('chat.focusMode')}
         aria-pressed={full}
         disabled={hasDraft || savingCast}
         onClick={toggleFocus}
@@ -121,8 +103,8 @@ export function ChatHeader({
       </button>
       <button
         className="icon"
-        title="대화 검색"
-        aria-label="대화 검색"
+        title={t('chat.search')}
+        aria-label={t('chat.search')}
         aria-expanded={searching}
         onClick={toggleSearch}
       >
@@ -131,35 +113,35 @@ export function ChatHeader({
       <button
         className="token-btn relations"
         disabled={locked}
-        title="관계도"
+        title={t('relationship.map')}
         onClick={() => open('relations')}
       >
         <Network size={16} />
-        <span>관계도</span>
+        <span>{t('relationship.map')}</span>
       </button>
       <button
         className="token-btn"
         disabled={savingCast || hasDraft}
-        title="전송할 컨텍스트 미리보기"
+        title={t('chat.previewOutgoingContext')}
         onClick={() => open('context')}
       >
         <Info size={16} />
-        <span>컨텍스트</span>
+        <span>{t('common.context')}</span>
       </button>
       <button
         className="token-btn"
-        title="채팅방 토큰 영수증"
-        aria-label="채팅방 토큰 영수증"
+        title={t('chat.tokenReceipts')}
+        aria-label={t('chat.tokenReceipts')}
         disabled={hasDraft || savingCast}
         onClick={showReceipt}
       >
         <ReceiptText size={16} />
-        <span>영수증</span>
+        <span>{t('usage.receipts')}</span>
       </button>
       <button
         className="cast-shortcut"
-        title="인물 관리"
-        aria-label={`인물 관리 · ${onCount}명 참여 / 전체 ${total}명`}
+        title={t('chat.managePeople')}
+        aria-label={t('chat.participantCount', onCount, total)}
         aria-haspopup="dialog"
         disabled={locked || hasDraft || savingCast}
         onClick={cast.open}
@@ -171,20 +153,20 @@ export function ChatHeader({
       </button>
       <button
         className="icon scene-open"
-        title="현재 장면"
-        aria-label="현재 장면 열기"
+        title={t('chat.currentScene')}
+        aria-label={t('chat.openCurrentScene')}
         aria-expanded={tab === 'scene'}
         disabled={hasDraft || savingCast}
         onClick={() => (tab === 'scene' ? closeDrawer() : panel('scene'))}
       >
         <PanelRight size={17} />
-        <span>장면</span>
+        <span>{t('common.scene')}</span>
       </button>
       <RouterBalance />
       <button
         className="icon"
-        title="채팅방 설정"
-        aria-label="채팅방 설정"
+        title={t('chat.roomSettings')}
+        aria-label={t('chat.roomSettings')}
         aria-expanded={tab === 'reading'}
         aria-controls={tab ? 'session-settings' : undefined}
         disabled={panelState === 'busy'}

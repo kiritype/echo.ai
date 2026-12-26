@@ -1,3 +1,4 @@
+import { t } from '../../i18n/index.ts'
 import { characterNameKey, type Character } from '../../../shared/types.ts'
 export { displayNames } from '../../../labs/namesakes/logic.ts'
 
@@ -17,15 +18,14 @@ export function NamesakeNotice({
   if (!key || !people.some((c) => c.id !== id && characterNameKey(c.name) === key)) return null
   return (
     <small className="actor-warning" role="status">
-      같은 이름의 인물이 있어 대화와 기억이 섞일 수 있습니다. 이름을 다르게 짓거나 전체 설정 → 실험실에서
-      동명이인 구분을 켜세요.
+      {t('library.namesakeWarning')}
     </small>
   )
 }
 
 // Keep the short identifier visible when a narrow list truncates a long name.
 export function CharacterLabel({ name, label }: { name: string; label?: string }) {
-  if (!name.trim()) return '이름 없음'
+  if (!name.trim()) return t('common.unnamed')
   if (!label || name === label) return name.trim()
   const title = label.trim()
   const at = title.lastIndexOf(' [')

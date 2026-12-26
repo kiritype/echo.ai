@@ -119,6 +119,7 @@ export function contextChunks(
   participants: ReadonlyMap<string, { id?: string; name?: string; enabled?: boolean } | boolean>,
   distinguishNamesakes = false,
   render?: (text: string) => string,
+  excludedTitle?: string,
 ): ContextChunk[] {
   const records = chunks.filter((chunk) => chunk.turn <= through)
   const display = new Map(participants)
@@ -143,6 +144,8 @@ export function contextChunks(
   const facts = new Map(plainFacts(current, display, ambiguous).map((fact) => [fact.id, fact]))
   const labels = new Map<string, string>()
   const reserved = new Set<string>()
+  const title = excludedTitle && normalize(excludedTitle)
+  if (title) reserved.add(title)
   for (const [label, person] of participants) {
     reserved.add(normalize(label))
     if (typeof person === 'object' && person.name) reserved.add(normalize(person.name))
@@ -155,6 +158,8 @@ export function contextChunks(
     const resolve = (label: string) => {
       if (unregistered?.includes(label)) return reserved.has(normalize(label)) ? undefined : label
       const participant = participants.get(label)
+      if (title && normalize(label) === title && !owners.has(label) && typeof participant === 'object' && participant.id)
+        return
       const id = owners.get(label) ?? (typeof participant === 'object' && participant.id)
       if (!id) return participant ? label : undefined
       if (labels.has(id)) ids.add(id)

@@ -1,3 +1,4 @@
+import { t } from '../i18n/index.ts'
 import { useState, type ReactNode } from 'react'
 import { Folder, FolderPlus, Plus, Search, Settings2, Trash2 } from 'lucide-react'
 
@@ -72,14 +73,14 @@ export function VaultIndex({
         <span className="spacer" />
         <button type="button" className="primary" onClick={() => add()}>
           <Plus size={15} />
-          추가
+          {t('common.add')}
         </button>
       </div>
       <label className="vault-search">
         <Search size={16} />
         <input
           type="search"
-          aria-label={label + ' 검색'}
+          aria-label={t('vault.action.search', label)}
           placeholder={placeholder}
           value={query}
           onChange={(e) => {
@@ -89,17 +90,24 @@ export function VaultIndex({
         />
       </label>
       <div className="vault-folders">
-        {[{ id: '*', name: '전체' }, ...folders, { id: '', name: '미분류' }].map((f) => (
-          <button type="button" key={f.id} aria-pressed={folder === f.id} onClick={() => chooseFolder(f.id)}>
-            {f.id && f.id !== '*' && <Folder size={13} />}
-            {f.name}
-          </button>
-        ))}
+        {[{ id: '*', name: t('common.all') }, ...folders, { id: '', name: t('common.uncategorized') }].map(
+          (f) => (
+            <button
+              type="button"
+              key={f.id}
+              aria-pressed={folder === f.id}
+              onClick={() => chooseFolder(f.id)}
+            >
+              {f.id && f.id !== '*' && <Folder size={13} />}
+              {f.name}
+            </button>
+          ),
+        )}
         <button
           type="button"
           className="icon"
-          title="폴더 추가"
-          aria-label="폴더 추가"
+          title={t('vault.folder.add')}
+          aria-label={t('vault.folder.add')}
           onClick={() => {
             if (leave()) setFolderDraft({ name: '' })
           }}
@@ -110,8 +118,8 @@ export function VaultIndex({
           <button
             type="button"
             className="icon"
-            title="선택 폴더 관리"
-            aria-label="선택 폴더 관리"
+            title={t('vault.folder.manage')}
+            aria-label={t('vault.folder.manage')}
             onClick={() => {
               if (leave()) setFolderDraft({ id: filter.id, name: filter.name })
             }}
@@ -123,19 +131,18 @@ export function VaultIndex({
       {folderDraft && (
         <div className="panel stack">
           <label className="field">
-            {folderDraft.id ? '폴더 이름 변경' : '폴더 추가'}
+            {folderDraft.id ? t('vault.folder.rename') : t('vault.folder.add')}
             <input
               autoFocus
               value={folderDraft.name}
               maxLength={20}
-              placeholder="폴더 이름"
+              placeholder={t('vault.folder.name')}
               onChange={(e) => setFolderDraft({ ...folderDraft, name: e.target.value })}
             />
           </label>
           {folderDraft.id && (
             <small>
-              삭제하면 이 폴더의 항목 {items.filter((v) => v.folderId === folderDraft.id).length}개를 미분류로
-              옮깁니다.
+              {t('vault.folder.deleteImpact', items.filter((v) => v.folderId === folderDraft.id).length)}
             </small>
           )}
           {error && (
@@ -147,12 +154,11 @@ export function VaultIndex({
             {folderDraft.id && (
               <button
                 type="button"
-                title="폴더 삭제"
-                aria-label="폴더 삭제"
+                title={t('vault.folder.delete')}
+                aria-label={t('vault.folder.delete')}
                 className="icon"
                 onClick={() => {
-                  if (folderDraft.id && confirm('폴더를 삭제하고 항목은 미분류로 옮길까요?'))
-                    dropFolder(folderDraft.id)
+                  if (folderDraft.id && confirm(t('vault.folder.confirmDelete'))) dropFolder(folderDraft.id)
                 }}
               >
                 <Trash2 size={15} />
@@ -160,7 +166,7 @@ export function VaultIndex({
             )}
             <span className="spacer" />
             <button type="button" className="secondary" onClick={reset}>
-              취소
+              {t('common.cancel')}
             </button>
             <button
               type="button"
@@ -168,7 +174,7 @@ export function VaultIndex({
               disabled={!folderDraft.name.trim()}
               onClick={() => saveFolder(folderDraft)}
             >
-              {folderDraft.id ? '변경' : '추가'}
+              {folderDraft.id ? t('vault.action.change') : t('common.add')}
             </button>
           </div>
         </div>

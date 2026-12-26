@@ -1,7 +1,7 @@
 import https from 'node:https'
 import { Readable } from 'node:stream'
 import type { ModelConfig, Provider, Turn } from '../../shared/models/config.ts'
-import type { ModelOption } from '../../shared/types.ts'
+import type { ModelInfo, ModelOption } from '../../shared/types.ts'
 import { routerInfo, validCap, type RouterListing } from '../../shared/models/catalogSource.ts'
 import type { TokenUsage } from '../../shared/chat/tokenReceipt.ts'
 import { googleStudioUrl, needsStudioReset } from '../../shared/models/modelRoutes.ts'
@@ -285,7 +285,7 @@ async function request<T>(
   }
 }
 
-type ModelInfo = RouterListing & {
+type ModelListing = RouterListing & {
   id?: string
   name?: string
   supported_parameters?: string[]
@@ -308,6 +308,7 @@ type StudioPage = {
     name?: string
     displayName?: string
     supportedGenerationMethods?: string[]
+    thinking?: unknown
     inputTokenLimit?: number
     outputTokenLimit?: number
   }[]
@@ -329,10 +330,11 @@ async function studioCatalog(config: ModelConfig, signal?: AbortSignal) {
       const id = item.name.replace(/^models\//, '')
       // generateContent also serves specialized image and speech models without chat output.
       if (!studioModelId.test(id) || /(?:^|-)(?:embedding|image|tts|live|audio)(?:-|$)/i.test(id)) continue
-      const option: ModelOption = { id }
+      const option = models.get(id) ?? { id }
       if (typeof item.displayName === 'string' && item.displayName.trim()) option.name = item.displayName
       if (count(item.inputTokenLimit) && item.inputTokenLimit > 0) option.contextSize = item.inputTokenLimit
-      if (validCap(item.outputTokenLimit)) option.info = { maxOutput: item.outputTokenLimit }
+      if (validCap(item.outputTokenLimit)) option.info = { ...option.info, maxOutput: item.outputTokenLimit }
+      if (typeof item.thinking === 'boolean') option.info = { ...option.info, thinking: item.thinking }
       models.set(id, option)
     }
     const next = page.nextPageToken
@@ -365,7 +367,7 @@ async function catalog(config: ModelConfig, signal?: AbortSignal): Promise<Model
   const query = config.provider === 'anthropic' ? '?limit=1000' : ''
   const path = config.provider === 'openrouter' ? '/models/user' : '/models' + query
   return request(config, path, null, signal, async (response) => {
-    const data = (await response.json()) as { data?: ModelInfo[] } | null
+    const data = (await response.json()) as { data?: ModelListing[] } | null
     const items = data?.data
     if (!Array.isArray(items))
       throw new ProviderError('모델 목록을 읽을 수 없습니다. API 기본 주소를 확인하세요.')
@@ -458,19 +460,20 @@ export async function inspectModels(config: ModelConfig, signal?: AbortSignal): 
 }
 
 type CacheRequest = { preference: PromptCache; prefixLength?: number }
+type GenerationConfig = ModelConfig & { info?: ModelInfo }
 
 function generationRequest(
-  config: ModelConfig,
+  config: GenerationConfig,
   system: string,
   turns: Turn[],
   schema?: object,
   usage = false,
   cache?: CacheRequest,
 ) {
-  const { provider, temperature, maxTokens } = config
+  const { provider, temperature, maxTokens, reasoningEffort } = config
   const model = config.model.trim()
   if (!model) throw new ProviderError('모델 설정에서 사용할 모델을 선택하세요.')
-  const effort = supportsEffort(config) ? config.reasoningEffort : undefined
+  const effort = supportsEffort(config, reasoningEffort, config.info) ? reasoningEffort : undefined
   // No breakpoint or write preference on structured memory calls. Only the
   // server's prompt builder supplies the split, never text markers from a work.
   const mode = !schema && roomCacheMode(config, cache?.preference)
@@ -526,7 +529,7 @@ function generationRequest(
     }
   }
   const openai = provider === 'openai'
-  const reasoning = openai && /^(?:o\d|gpt-(?:[5-9]|sol))/i.test(model)
+  const reasoning = openai && (/^(?:o\d|gpt-(?:[5-9]|sol))/i.test(model) || !!config.info?.reference?.levels?.length)
   if (
     provider === 'openrouter' &&
     typeof config.routerReasoning === 'number' &&
@@ -787,7 +790,7 @@ function extract(provider: Provider, packet: Packet) {
 }
 
 export async function generate(
-  config: ModelConfig,
+  config: GenerationConfig,
   system: string,
   messages: Turn[],
   onDelta: (chunk: string) => void,

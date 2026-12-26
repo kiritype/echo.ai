@@ -1,3 +1,4 @@
+import { t, locale } from '../../i18n/index.ts'
 import { useState } from 'react'
 import { createPortal } from 'react-dom'
 import { ArrowUpRight, ChevronDown, ChevronRight, Pin, PinOff } from 'lucide-react'
@@ -18,12 +19,12 @@ export type PinnedTurnActions = {
 }
 
 type Props = PinnedTurnActions & { room: ReadingRoom; settings: Settings; locked?: boolean }
-const number = (value: number) => value.toLocaleString('ko-KR')
+const number = (value: number) => value.toLocaleString(locale())
 
 export function PinnedTurns({ dirty, ...props }: Props & { dirty: boolean }) {
   const [open, show] = useState(false)
   const count = Object.values(props.room.turnRecall ?? {}).filter((mode) => mode === 'pin').length
-  const label = '고정한 대화 (' + number(count) + ')'
+  const label = t('chat.pinnedTurns', number(count))
   return (
     <>
       <button
@@ -38,7 +39,7 @@ export function PinnedTurns({ dirty, ...props }: Props & { dirty: boolean }) {
         <span>
           <strong>{label}</strong>
         </span>
-        {dirty && <small>설정 저장 후 확인</small>}
+        {dirty && <small>{t('chat.saveToInspectPins')}</small>}
         <ChevronRight size={15} />
       </button>
       {open &&
@@ -54,7 +55,7 @@ export function PinnedTurns({ dirty, ...props }: Props & { dirty: boolean }) {
               />
             ) : (
               <p role="status" className="hint">
-                고정한 대화가 없습니다. 메시지를 우클릭하거나 메시지 아래 ⋯ 메뉴에서 ‘기억 고정’을 선택하세요.
+                {t('chat.noPinnedTurns')}
               </p>
             )}
           </Modal>,
@@ -73,11 +74,11 @@ function PinnedPreview(props: Props) {
       <p role="alert">
         {error}{' '}
         <button type="button" onClick={retry}>
-          다시 시도
+          {t('common.retry')}
         </button>
       </p>
     ) : (
-      <p role="status">고정한 대화를 불러오는 중…</p>
+      <p role="status">{t('chat.loadingPinnedTurns')}</p>
     )
   return <LoadedPins {...props} />
 }
@@ -89,11 +90,11 @@ function LoadedPins(props: Props) {
         <div className="error pin-error" role="alert">
           {error}
           <button type="button" onClick={reload}>
-            다시 확인
+            {t('program.checkAgain')}
           </button>
         </div>
       ) : !spec ? (
-        <small role="status">입력 토큰 계산 중…</small>
+        <small role="status">{t('chat.estimatingInputTokens')}</small>
       ) : null}
       <PinnedTurnList {...props} context={spec && 'inputParts' in spec ? spec : undefined} />
     </div>
@@ -141,23 +142,22 @@ export function PinnedTurnList({
   return (
     <div className="pinned-turns stack">
       <div className="pin-estimate" aria-live="polite">
-        {total !== undefined && <strong>고정 원문 약 {number(total)}토큰</strong>}
+        {total !== undefined && <strong>{t('chat.pinnedTokenEstimate', number(total))}</strong>}
         {context && (
           <small>
-            {input.trim() ? '현재 입력 기준' : '다음 입력 예상'} ·{' '}
-            {!shortfall && '전체 입력 약 ' + number(context.estimatedTokens) + '토큰 / '}
-            입력 한도 {number(context.inputLimit ?? settings.contextSize)}토큰
+            {input.trim() ? t('chat.currentInputEstimate') : t('chat.nextInputEstimate')} ·{' '}
+            {!shortfall && t('chat.totalInputEstimate', number(context.estimatedTokens))}
+            {t('chat.inputTokenLimit', number(context.inputLimit ?? settings.contextSize))}
           </small>
         )}
         <small>
-          매번 내 메시지와 답변을 원문으로 보냅니다. 최근 대화와 겹쳐도 한 번만 포함합니다.
-          {!runsLocally(settings.chat) && ' 외부 모델에 전송되며 비용이 늘 수 있습니다.'}
+          {t('chat.pinnedTurnsHint')}
+          {!runsLocally(settings.chat) && t('chat.pinnedExternalCost')}
         </small>
       </div>
       {shortfall > 0 && (
         <p className="error" role="alert">
-          고정한 대화를 모두 담으려면 약 {number(shortfall)}토큰이 더 필요합니다. 전송하려면 고정을 해제하거나
-          채팅방 설정의 입출력에서 입력 한도를 늘려 주세요.
+          {t('chat.pinnedTokenShortfall', number(shortfall))}
         </p>
       )}
       {error && (
@@ -166,45 +166,46 @@ export function PinnedTurnList({
         </p>
       )}
       {pins.reverse().map(({ turn, pos, answerId, entry }) => (
-        <article key={answerId} className="panel pin-pair" aria-label={number(turn) + '턴'}>
+        <article key={answerId} className="panel pin-pair" aria-label={t('chat.turn', number(turn))}>
           <div className="pin-heading">
-            <strong>{number(turn)}턴</strong>
+            <strong>{t('chat.turn', number(turn))}</strong>
             {entry && (
               <small>
                 {entry.outcome === 'history'
-                  ? '최근 원문에 포함'
+                  ? t('chat.includedInRecent')
                   : entry.outcome === 'included'
-                    ? '원문 포함'
-                    : '미포함'}
-                {entry.originalTokens !== undefined && ' · 약 ' + number(entry.originalTokens) + '토큰'}
+                    ? t('chat.fullTextIncluded')
+                    : t('chat.notIncluded')}
+                {entry.originalTokens !== undefined &&
+                  t('chat.tokenEstimateSuffix', number(entry.originalTokens))}
               </small>
             )}
           </div>
           <div className="pin-actions">
             <button type="button" disabled={disabled} onClick={() => onJump(pos)}>
               <ArrowUpRight size={15} />
-              원문 이동
+              {t('chat.jumpToMessage')}
             </button>
             <button type="button" disabled={disabled} onClick={() => unpin(answerId)}>
               <PinOff size={14} />
-              {saving === answerId ? '해제 중…' : '고정 해제'}
+              {saving === answerId ? t('chat.unpinning') : t('common.unpin')}
             </button>
           </div>
           <details>
-            <summary aria-label={number(turn) + '턴 원문'}>
+            <summary aria-label={t('chat.fullTurn', number(turn))}>
               <span className="pin-teaser">
                 <span>{room.messages[pos].content.slice(0, 120)}</span>
                 <span>{room.messages[pos + 1].content.slice(0, 120)}</span>
               </span>
-              <span className="pin-collapse">원문 접기</span>
+              <span className="pin-collapse">{t('chat.collapseFullText')}</span>
               <ChevronDown size={15} />
             </summary>
             <p>
-              <b>나</b>
+              <b>{t('chat.self')}</b>
               {room.messages[pos].content}
             </p>
             <p>
-              <b>답변</b>
+              <b>{t('common.reply')}</b>
               {room.messages[pos + 1].content}
             </p>
           </details>

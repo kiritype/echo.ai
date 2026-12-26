@@ -1,3 +1,4 @@
+import { localizeMessage, t } from '../i18n/index.ts'
 import { RefreshCw, X } from 'lucide-react'
 import { jobLabel, running, type Job } from '../../shared/jobs.ts'
 import type { Room, Turn } from '../../shared/types.ts'
@@ -56,23 +57,24 @@ export function ChatStatus({ room, progress, error, locked, panel, retrySummary,
       {activeJob && (
         <div className="job-progress row" role="status">
           <span className="job-dot" />
-          {jobLabel(activeJob)} · {activeJob.stage === 'memory' ? activeJob.memoryModel : activeJob.chatModel}
+          {t(jobLabel(activeJob))} ·{' '}
+          {activeJob.stage === 'memory' ? activeJob.memoryModel : activeJob.chatModel}
           <span className="spacer" />
-          <small>{recording ? '다음 메시지를 미리 작성할 수 있어요' : '다른 화면에서도 계속됩니다'}</small>
+          <small>{recording ? t('chat.draftNextHint') : t('chat.backgroundTaskHint')}</small>
         </div>
       )}
       {result.error ? (
         <div className="error row" role="alert">
-          <span>작업 후 최신 대화를 불러오지 못했습니다. {result.error}</span>
+          <span>{t('chat.refreshAfterJobFailed', result.error)}</span>
           <button type="button" className="secondary" onClick={result.retry}>
             <RefreshCw size={14} />
-            다시 불러오기
+            {t('common.reload')}
           </button>
         </div>
       ) : (
         result.pending && (
           <div className="job-progress row" role="status">
-            최신 대화를 불러오는 중…
+            {t('chat.loadingLatest')}
           </div>
         )
       )}
@@ -80,25 +82,25 @@ export function ChatStatus({ room, progress, error, locked, panel, retrySummary,
         <div className="error row" role="alert">
           {error instanceof PinShortfallError ? (
             <div>
-              {error.message}
+              {localizeMessage(error.original)}
               <div className="row pin-recovery">
                 <button disabled={locked} onClick={() => panel('memory')}>
-                  기억·관계 열기
+                  {t('chat.openMemory')}
                 </button>
                 <button disabled={locked} onClick={() => panel('output')}>
-                  입력 한도 조정
+                  {t('chat.adjustInputLimit')}
                 </button>
               </div>
             </div>
           ) : (
-            error || issue
+            error || localizeMessage(issue)
           )}
           {!error && issue && (job?.saved || job?.kind === 'summary') && room.processed < room.count && (
             <button className="secondary" disabled={locked} onClick={retrySummary}>
-              기억 갱신 재시도
+              {t('chat.retryMemoryUpdate')}
             </button>
           )}
-          <button className="icon" title="안내 닫기" onClick={close}>
+          <button className="icon" title={t('chat.dismissNotice')} onClick={close}>
             <X size={15} />
           </button>
         </div>

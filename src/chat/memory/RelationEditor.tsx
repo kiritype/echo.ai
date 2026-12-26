@@ -1,3 +1,4 @@
+import { t } from '../../i18n/index.ts'
 import { ArrowRightLeft, ChevronDown, Plus, Trash2 } from 'lucide-react'
 import type { Bot, Memory, Room } from '../../../shared/types.ts'
 import { localImageUrl } from '../../../shared/works/gallery.ts'
@@ -13,7 +14,7 @@ function Person({ name, avatar }: { name: string; avatar?: string }) {
       ) : (
         <span aria-hidden="true">{Array.from(name)[0] || '?'}</span>
       )}
-      <strong>{name || '이름'}</strong>
+      <strong>{name || t('common.name')}</strong>
     </span>
   )
 }
@@ -45,7 +46,7 @@ export function RelationEditor({
   function avatar(name: string, id?: string) {
     if (id) return avatars.get(id)
     if (name === userName) return room.prefs.avatar
-    if (!bot.characters.length && name === bot.title) return bot.cover
+    if (name === bot.title && people.suggestions.includes(name)) return bot.cover
   }
 
   function changeRelation(id: string, patch: Partial<Relation>) {
@@ -62,13 +63,11 @@ export function RelationEditor({
     <>
       <div className="row memory-between">
         <span className="hint">
-          {relations.length
-            ? '왼쪽 인물이 상대를 어떻게 보는지 나타냅니다.'
-            : '아직 기록된 관계가 없습니다. 처음 만난 상황을 직접 설정할 수 있어요.'}
+          {relations.length ? t('relationship.directionHint') : t('relationship.emptyGraph')}
         </span>
         <button className="secondary" disabled={busy} onClick={addRelation}>
           <Plus size={16} />
-          관계 추가
+          {t('relationship.add')}
         </button>
       </div>
       <datalist id="memory-names">
@@ -85,7 +84,7 @@ export function RelationEditor({
             onClick={() => setEditing(editing === r.id ? '' : r.id)}
           >
             <Person name={people.display(r.from, r.fromId)} avatar={avatar(r.from, r.fromId)} />
-            <span className="memory-link">{r.label || '관계 입력'}</span>
+            <span className="memory-link">{r.label || t('relationship.edit')}</span>
             <Person name={people.display(r.to, r.toId)} avatar={avatar(r.to, r.toId)} />
             <ChevronDown size={16} />
           </button>
@@ -94,7 +93,7 @@ export function RelationEditor({
             <>
               <div className="memory-names">
                 <label className="field">
-                  인물
+                  {t('relationship.person')}
                   <input
                     list="memory-names"
                     maxLength={100}
@@ -105,14 +104,14 @@ export function RelationEditor({
                 </label>
                 <button
                   className="icon"
-                  aria-label="관계 방향 바꾸기"
+                  aria-label={t('relationship.reverseDirection')}
                   disabled={busy}
                   onClick={() => changeRelation(r.id, reverseRelation(r))}
                 >
                   <ArrowRightLeft size={16} />
                 </button>
                 <label className="field">
-                  상대
+                  {t('relationship.counterpart')}
                   <input
                     list="memory-names"
                     maxLength={100}
@@ -132,28 +131,28 @@ export function RelationEditor({
                     disabled={busy}
                     onClick={() => changeRelation(r.id, people.select(side, name))}
                   >
-                    현재 등장인물 ‘{name}’에 연결
+                    {t('relationship.linkCurrentPerson', name)}
                   </button>
                 )
               })}
               <label className="field">
-                관계
+                {t('relationship.label')}
                 <input
                   maxLength={100}
                   value={r.label}
                   disabled={busy}
-                  placeholder="신뢰하는 동료"
+                  placeholder={t('relationship.labelExample')}
                   onChange={(e) => changeRelation(r.id, { label: e.target.value })}
                 />
               </label>
               <label className="field">
-                상세 내용
+                {t('relationship.details')}
                 <textarea
                   rows={2}
                   maxLength={3000}
                   value={r.detail}
                   disabled={busy}
-                  placeholder="어떤 계기로 관계가 바뀌었나요?"
+                  placeholder={t('relationship.detailPlaceholder')}
                   onChange={(e) => changeRelation(r.id, { detail: e.target.value })}
                 />
               </label>
@@ -163,7 +162,7 @@ export function RelationEditor({
                 onClick={() => change({ relations: relations.filter((item) => item.id !== r.id) })}
               >
                 <Trash2 size={16} />
-                관계 삭제
+                {t('relationship.delete')}
               </button>
             </>
           )}

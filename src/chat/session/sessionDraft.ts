@@ -15,6 +15,7 @@ function comparable(prefs: Prefs) {
     labs: Object.fromEntries(Object.entries(prefs.labs ?? {}).filter(([, v]) => v != null)),
     flex: prefs.flex ?? {},
     searchChat: prefs.searchChat ?? false,
+    autoRegisterCharacters: prefs.autoRegisterCharacters ?? true,
   }
 }
 

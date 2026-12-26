@@ -46,7 +46,6 @@ function mobileRoute(method: string, path: string) {
   if (method === 'GET')
     return (
       roomRead.test(path) ||
-      /^\/api\/rooms\/[0-9a-f-]{36}\/illustrations(?:\/[0-9a-f-]{36})?$/.test(path) ||
       workRead.test(path) ||
       media.test(path) ||
       isUploadUrl(path) ||

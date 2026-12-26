@@ -1,3 +1,4 @@
+import { t, locale, localizeMessage } from '../i18n/index.ts'
 import { useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { ArrowLeftRight, Download, FileUp } from 'lucide-react'
@@ -29,102 +30,107 @@ type Target = { settings: Settings; disabled?: boolean } & (
   | { scope: 'room'; prefs: Prefs; work?: Bot['roomDefaults']; edit: (patch: Partial<Prefs>) => void }
 )
 type Group = [string, [SettingKey, string, string?][]]
-const globalFields: Group[] = [
+const globalFields = (): Group[] => [
   [
-    '대화 생성',
+    t('context.preview.chatGeneration'),
     [
-      ['contextSize', '입력 한도', '토큰'],
-      ['maxTokens', '총 출력 한도', '토큰'],
-      ['temperature', '온도'],
+      ['contextSize', t('context.budget.inputLimit'), t('common.tokens')],
+      ['maxTokens', t('session.output.totalLimit'), t('common.tokens')],
+      ['temperature', t('session.output.temperature')],
     ],
   ],
   [
-    '기억·관계',
+    t('common.memoryAndRelationships'),
     [
-      ['memorySize', '기억 입력 한도', '토큰'],
-      ['memoryMaxTokens', '기억 총 출력 한도', '토큰'],
-      ['memoryTemperature', '기억 온도'],
-      ['interval', '갱신 주기'],
+      ['memorySize', t('settings.fields.memoryInputLimit'), t('common.tokens')],
+      ['memoryMaxTokens', t('settings.fields.memoryOutputLimit'), t('common.tokens')],
+      ['memoryTemperature', t('settings.fields.memoryTemperature')],
+      ['interval', t('settings.fields.updateInterval')],
     ],
   ],
   [
-    '비용 표시',
+    t('settings.cost.title'),
     [
-      ['currency', '표시 통화'],
-      ['exchangeRate', '환율', '원'],
-      ['extraPercent', '추가 비용률', '%'],
+      ['currency', t('settings.fields.displayCurrency')],
+      ['exchangeRate', t('settings.fields.exchangeRate'), t('usage.wonSuffix')],
+      ['extraPercent', t('settings.fields.extraPercent'), '%'],
     ],
   ],
-  ['실험실', [['namesakes', '동명이인 구분']]],
+  [t('session.general.labs'), [['namesakes', t('program.distinguishNamesakes')]]],
 ]
-const roomFields: Group[] = [
+const roomFields = (): Group[] => [
   [
-    '입출력',
+    t('session.tabs.inputOutput'),
     [
-      ['inputLimit', '입력 한도', '토큰'],
-      ['maxTokens', '총 출력 한도', '토큰'],
-      ['temperature', '온도'],
-      ['loreBudget', '로어북 예산', '자'],
+      ['inputLimit', t('context.budget.inputLimit'), t('common.tokens')],
+      ['maxTokens', t('session.output.totalLimit'), t('common.tokens')],
+      ['temperature', t('session.output.temperature')],
+      ['loreBudget', t('session.output.loreBudget'), t('session.output.characterUnit')],
     ],
   ],
   [
-    '기억·관계',
+    t('common.memoryAndRelationships'),
     [
-      ['memoryInterval', '갱신 주기'],
-      ['historyTurns', '최근 대화 원문', '턴'],
-      ['chunkTurns', '이전 청크 전문', '턴'],
-      ['recallEnabled', '이전 청크 자동 검색'],
-      ['recallLimit', '검색 결과 상한', '턴'],
-      ['sensitivity', '검색 감도', '%'],
-      ['searchMode', '검색 방식'],
-      ['recallBudget', '검색 결과 입력 한도', '토큰'],
-      ['factLimit', '추가로 보낼 장기 사실', '개'],
-      ['summaryLength', '턴당 요약 길이', '자'],
+      ['memoryInterval', t('settings.fields.updateInterval')],
+      ['historyTurns', t('settings.fields.recentMessages'), t('context.recall.turnUnit')],
+      ['chunkTurns', t('session.recall.previousChunks'), t('context.recall.turnUnit')],
+      ['recallEnabled', t('session.recall.searchOlderChunks')],
+      ['recallLimit', t('settings.fields.recallLimit'), t('context.recall.turnUnit')],
+      ['sensitivity', t('session.recall.sensitivity'), '%'],
+      ['searchMode', t('settings.fields.searchMode')],
+      ['recallBudget', t('session.memory.recallBudget'), t('common.tokens')],
+      ['factLimit', t('session.memory.additionalFacts'), t('library.sessionCountSuffix')],
+      ['summaryLength', t('settings.fields.summaryLength'), t('session.output.characterUnit')],
     ],
   ],
   [
-    '읽기',
+    t('session.tabs.readingShort'),
     [
-      ['fontFamily', '글꼴'],
-      ['fontSize', '글자 크기', 'px'],
-      ['lineHeight', '줄 간격'],
-      ['paragraphSpacing', '문단 간격', 'em'],
-      ['dialogue', '대사 강조'],
-      ['textColor', '기본 텍스트 색'],
-      ['dialogueColor', '대사 색'],
-      ['thoughtColor', '속마음 색'],
-      ['speakerFormat', '인물별 말풍선 형식'],
+      ['fontFamily', t('session.reading.font')],
+      ['fontSize', t('session.reading.fontSize'), 'px'],
+      ['lineHeight', t('session.reading.lineSpacing')],
+      ['paragraphSpacing', t('session.reading.paragraphSpacing'), 'em'],
+      ['dialogue', t('session.reading.highlightDialogue')],
+      ['textColor', t('settings.fields.textColor')],
+      ['dialogueColor', t('settings.fields.dialogueColor')],
+      ['thoughtColor', t('settings.fields.thoughtColor')],
+      ['speakerFormat', t('settings.fields.speakerFormat')],
     ],
   ],
 ]
-const names = new Map([
-  ['pretendard', '프리텐다드'],
-  ['system', '시스템'],
-  ['serif', '명조'],
-  ['keyword', '키워드'],
-  ['hybrid', '키워드+의미'],
-])
-const modes = [
-  ['export', '내보내기'],
-  ['import', '가져오기'],
-  ['reset', '기본값 복원'],
-] as const
-type Mode = (typeof modes)[number][0]
+const names = () =>
+  new Map([
+    ['pretendard', t('settings.font.pretendard')],
+    ['system', t('settings.font.system')],
+    ['serif', t('settings.font.serif')],
+    ['keyword', t('common.keywords')],
+    ['hybrid', t('context.recall.hybridMode')],
+  ])
+const modes = () =>
+  [
+    ['export', t('common.export')],
+    ['import', t('common.import')],
+    ['reset', t('settings.prompts.restoreDefaults')],
+  ] as const
+type Mode = ReturnType<typeof modes>[number][0]
 
 function label(settings: Settings, key: SettingKey, value: SettingsValues[SettingKey], unit = '') {
-  if (value === undefined) return key === 'inputLimit' ? '다른 모델에 지정됨' : '대화 모델 공유'
+  if (value === undefined)
+    return key === 'inputLimit' ? t('settings.defaults.otherModel') : t('settings.defaults.sharedChatModel')
   if (value === null) {
-    if (key === 'inputLimit') return '전체 따르기 · ' + settings.contextSize.toLocaleString('ko-KR') + '토큰'
-    if (key === 'memoryInterval') return '전체 따르기 · ' + intervalLabel(settings.interval)
-    if (key === 'speakerFormat') return '작품 따르기'
-    return '테마 기본색'
+    if (key === 'inputLimit')
+      return t('settings.defaults.globalTokens', settings.contextSize.toLocaleString(locale()))
+    if (key === 'memoryInterval') return t('settings.defaults.globalValue', intervalLabel(settings.interval))
+    if (key === 'speakerFormat') return t('settings.defaults.inheritStory')
+    return t('settings.defaults.themeColor')
   }
-  if (typeof value === 'boolean') return value ? '켜짐' : '꺼짐'
+  if (typeof value === 'boolean') return value ? t('context.search.enabled') : t('common.off')
   if (typeof value === 'number') {
     if (key === 'interval' || key === 'memoryInterval') return intervalLabel(value)
-    return value.toLocaleString('ko-KR') + unit
+    const separator = locale() === 'en-US' && /^[a-z]/i.test(unit) ? ' ' : ''
+    return value.toLocaleString(locale()) + separator + unit
   }
-  return names.get(value) ?? (value || '꺼짐')
+  return names().get(value) ?? (value || t('common.off'))
 }
 
 function Selection({
@@ -176,7 +182,7 @@ function TransferBody({ target, mode, close }: { target: Target; mode: Mode; clo
       : roomValues(settings, target.prefs, target.work, reset)
   const current = values(false)
   const candidate = mode === 'import' ? (imported ?? {}) : mode === 'reset' ? values(true) : current
-  const groups = scope === 'global' ? globalFields : roomFields
+  const groups = scope === 'global' ? globalFields() : roomFields()
   const available = groups
     .flatMap(([, rows]) => rows.map(([key]) => key))
     .filter((key) => candidate[key] !== undefined)
@@ -190,12 +196,12 @@ function TransferBody({ target, mode, close }: { target: Target; mode: Mode; clo
     change([])
     setReading(true)
     try {
-      if (source.size > settingsFileLimit) throw new Error('64KB 이하의 설정 파일을 선택하세요.')
+      if (source.size > settingsFileLimit) throw new Error(t('settings.transfer.fileTooLarge'))
       const parsed = parseSettingsFile(scope, await source.text())
       setImported(parsed)
       change(Object.keys(parsed) as SettingKey[])
     } catch (err) {
-      report(err instanceof Error ? err.message : '설정 파일을 읽지 못했습니다.')
+      report(err instanceof Error ? localizeMessage(err.message) : t('settings.transfer.readFailed'))
     } finally {
       setReading(false)
     }
@@ -218,7 +224,7 @@ function TransferBody({ target, mode, close }: { target: Target; mode: Mode; clo
         apply = () => target.edit(patch)
       }
     } catch (err) {
-      warning = err instanceof Error ? err.message : '선택한 항목을 확인하세요.'
+      warning = err instanceof Error ? localizeMessage(err.message) : t('settings.transfer.checkSelection')
     }
   }
 
@@ -226,14 +232,14 @@ function TransferBody({ target, mode, close }: { target: Target; mode: Mode; clo
     <>
       <p className="hint">
         {exporting
-          ? '현재 편집 중인 값에서 체크한 항목만 JSON으로 저장합니다. 연결·인증·보안 설정과 개인 자료는 포함하지 않습니다.'
+          ? t('settings.transfer.exportHint')
           : mode === 'import'
-            ? '같은 종류의 설정 파일을 선택하세요. 이 기기의 연결과 보안 설정은 유지됩니다.'
+            ? t('settings.transfer.importHint')
             : scope === 'global'
-              ? '선택한 값만 배포 초기값으로 복원합니다. 모델 연결은 유지됩니다.'
-              : '이 작품에서 새 방을 만들 때의 값으로 복원합니다. 전체 따르기는 방별 지정을 해제합니다.'}
-        {scope === 'global' && !settings.separate && ' 기억 모델을 공유하면 대화 출력과 온도를 함께 씁니다.'}
-        {mode === 'import' && scope === 'room' && ' 방별 입력 한도는 현재 대화 모델에 지정합니다.'}
+              ? t('settings.transfer.resetGlobalHint')
+              : t('settings.transfer.resetRoomHint')}
+        {scope === 'global' && !settings.separate && t('settings.transfer.sharedModelHint')}
+        {mode === 'import' && scope === 'room' && t('settings.transfer.roomInputHint')}
       </p>
       {mode === 'import' && (
         <>
@@ -255,16 +261,22 @@ function TransferBody({ target, mode, close }: { target: Target; mode: Mode; clo
             onClick={() => file.current?.click()}
           >
             <FileUp size={16} />
-            {reading ? '읽는 중…' : imported ? '다른 JSON 파일 선택' : 'JSON 파일 선택'}
+            {reading
+              ? t('settings.transfer.reading')
+              : imported
+                ? t('settings.transfer.replaceFile')
+                : t('settings.transfer.chooseFile')}
           </button>
         </>
       )}
       {available.length > 0 && (
         <>
           <div className="row">
-            <Selection title="전체 선택" keys={available} selected={keys} change={change} />
+            <Selection title={t('common.selectAll')} keys={available} selected={keys} change={change} />
             <span className="spacer" />
-            <small>{exporting ? '현재 값' : '현재 값 → 적용할 값'}</small>
+            <small>
+              {exporting ? t('settings.transfer.currentValue') : t('settings.transfer.valueComparison')}
+            </small>
           </div>
           <div className="transfer-list">
             {groups.map(([title, rows]) => {
@@ -292,7 +304,7 @@ function TransferBody({ target, mode, close }: { target: Target; mode: Mode; clo
                           {label(settings, key, current[key], unit)}
                           {!exporting &&
                             (current[key] === candidate[key] ? (
-                              ' · 동일'
+                              t('settings.transfer.unchanged')
                             ) : (
                               <strong> → {label(settings, key, candidate[key], unit)}</strong>
                             ))}
@@ -306,8 +318,11 @@ function TransferBody({ target, mode, close }: { target: Target; mode: Mode; clo
           </div>
           {!exporting && (
             <small role="status">
-              {changes}개 변경 예정 · 초안에 반영한 뒤 {scope === 'global' ? '설정 적용' : '저장'}을 눌러야
-              저장됩니다.
+              {t(
+                'settings.transfer.pendingChanges',
+                changes,
+                scope === 'global' ? t('settings.save.applySettings') : t('common.save'),
+              )}
             </small>
           )}
         </>
@@ -319,7 +334,7 @@ function TransferBody({ target, mode, close }: { target: Target; mode: Mode; clo
       )}
       <div className="actions">
         <button type="button" className="secondary" onClick={close}>
-          취소
+          {t('common.cancel')}
         </button>
         <button
           type="button"
@@ -333,7 +348,7 @@ function TransferBody({ target, mode, close }: { target: Target; mode: Mode; clo
           }}
         >
           {exporting && <Download size={16} />}
-          {exporting ? 'JSON 내보내기' : '초안에 반영'}
+          {exporting ? t('common.exportJson') : t('settings.transfer.applyToDraft')}
         </button>
       </div>
     </>
@@ -352,18 +367,22 @@ export function SettingsTransfer(target: Target) {
         onClick={() => setMode('export')}
       >
         <ArrowLeftRight size={16} />
-        설정 가져오기·내보내기·복원
+        {t('settings.transfer.title')}
       </button>
       {mode &&
         createPortal(
           <Modal
-            title={target.scope === 'global' ? '전체 설정 관리' : '채팅방 설정 관리'}
+            title={
+              target.scope === 'global'
+                ? t('settings.transfer.manageGlobal')
+                : t('settings.transfer.manageRoom')
+            }
             width={580}
             close={close}
           >
             <div className="settings-transfer">
-              <div className="tabs" role="group" aria-label="설정 관리 방식">
-                {modes.map(([id, title]) => (
+              <div className="tabs" role="group" aria-label={t('settings.transfer.mode')}>
+                {modes().map(([id, title]) => (
                   <button
                     type="button"
                     key={id}

@@ -1,3 +1,4 @@
+import { t, locale } from '../i18n/index.ts'
 import { z } from 'zod'
 import { labValues } from '../../labs/registry.ts'
 import { defaultParagraphSpacing } from '../../shared/chat/reading.ts'
@@ -92,30 +93,28 @@ function validate(scope: Scope, values: unknown): SettingsValues {
   const result = (scope === 'global' ? globalSchema : roomSchema).safeParse(values)
   if (!result.success) {
     const key = result.error.issues[0].path[0]
-    throw new Error(
-      key
-        ? '설정값의 형식이나 범위를 확인하세요. (' + String(key) + ')'
-        : '허용되지 않은 항목이나 잘못된 설정 형식입니다.',
-    )
+    throw new Error(key ? t('settings.file.invalidValue', String(key)) : t('settings.file.invalidFormat'))
   }
   if (Object.values(result.data).every((value) => value === undefined))
-    throw new Error('설정 항목을 한 개 이상 선택하세요.')
+    throw new Error(t('settings.file.selectItems'))
   return result.data
 }
 
 export function parseSettingsFile(scope: Scope, text: string) {
-  if (text.length > settingsFileLimit) throw new Error('64KB 이하의 설정 파일을 선택하세요.')
+  if (text.length > settingsFileLimit) throw new Error(t('settings.transfer.fileTooLarge'))
   let file: unknown
   try {
     file = JSON.parse(text.replace(/^\uFEFF/, ''))
   } catch {
-    throw new Error('올바른 JSON 파일을 선택하세요.')
+    throw new Error(t('settings.file.invalidJson'))
   }
   const parsed = header.safeParse(file)
-  if (!parsed.success) throw new Error('Echo AI 설정 파일 형식을 확인하세요.')
-  if (parsed.data.version !== version) throw new Error('지원하지 않는 설정 파일 버전입니다.')
+  if (!parsed.success) throw new Error(t('settings.file.invalidHeader'))
+  if (parsed.data.version !== version) throw new Error(t('settings.file.unsupportedVersion'))
   if (parsed.data.scope !== scope)
-    throw new Error((scope === 'global' ? '전체' : '채팅방') + ' 설정 파일을 선택하세요.')
+    throw new Error(
+      t('settings.file.wrongScope', scope === 'global' ? t('common.all') : t('settings.file.chatScope')),
+    )
   return validate(scope, parsed.data.values)
 }
 
@@ -201,10 +200,7 @@ export function globalPatch(settings: Settings, values: SettingsValues): GlobalP
       temperature: v.temperature ?? settings.chat.temperature,
     }
   if (v.memoryMaxTokens !== undefined || v.memoryTemperature !== undefined) {
-    if (!settings.separate)
-      throw new Error(
-        '기억 모델을 공유 중입니다. 기억 전용 출력과 온도를 선택 해제하거나 먼저 모델을 분리하세요.',
-      )
+    if (!settings.separate) throw new Error(t('settings.file.memoryModelShared'))
     patch.memory = {
       ...settings.memory,
       maxTokens: v.memoryMaxTokens ?? settings.memory.maxTokens,
@@ -225,15 +221,22 @@ export function globalPatch(settings: Settings, values: SettingsValues): GlobalP
   }
   const next = { ...settings, ...patch }
   const issue = routerBudgetIssue(next)
-  if (issue) throw new Error(issue.message)
+  if (issue)
+    throw new Error(
+      t(
+        'usage.invalidReasoningBudget',
+        issue.role === 'chat' ? t('common.chat') : t('common.memoryAndRelationships'),
+      ),
+    )
   for (const role of ['chat', 'memory'] as const) {
     const budget = requestBudget(next, role)
     if (budget.input < (role === 'chat' ? next.contextSize : next.memorySize))
       throw new Error(
-        (role === 'chat' ? '대화' : '기억') +
-          ' 입력 한도를 ' +
-          budget.input.toLocaleString('ko-KR') +
-          '토큰 이하로 조정하세요.',
+        t(
+          'settings.validation.inputLimitExceeded',
+          role === 'chat' ? t('common.chat') : t('common.memory'),
+          budget.input.toLocaleString(locale()),
+        ),
       )
   }
   return patch
@@ -255,8 +258,7 @@ export function roomPatch(settings: Settings, prefs: Prefs, values: SettingsValu
   const patch: Partial<Prefs> = plain
   if (inputLimit !== undefined) {
     const { connectionId, model } = settings.chat
-    if (inputLimit !== null && !model.trim())
-      throw new Error('입력 한도를 지정하려면 먼저 대화 모델을 선택하세요.')
+    if (inputLimit !== null && !model.trim()) throw new Error(t('settings.file.chooseChatFirst'))
     patch.inputLimit =
       inputLimit === null
         ? undefined
@@ -282,7 +284,7 @@ export function roomPatch(settings: Settings, prefs: Prefs, values: SettingsValu
   const next = { ...prefs, ...patch }
   const { input } = requestBudget(settings, 'chat', next.maxTokens, next.inputLimit)
   if ((roomInput(settings, next.inputLimit) ?? 0) > input)
-    throw new Error('방 입력 한도를 ' + input.toLocaleString('ko-KR') + '토큰 이하로 조정하세요.')
+    throw new Error(t('settings.file.roomInputExceeded', input.toLocaleString(locale())))
   const reasoning = settings.chat.routerReasoning
   if (
     settings.chat.provider === 'openrouter' &&
@@ -290,6 +292,6 @@ export function roomPatch(settings: Settings, prefs: Prefs, values: SettingsValu
     !roomReasoning(settings, prefs.reasoning) &&
     reasoning >= next.maxTokens
   )
-    throw new Error('총 출력 한도는 전체 설정의 추론 예산보다 커야 합니다.')
+    throw new Error(t('settings.file.reasoningBudgetExceeded'))
   return patch
 }

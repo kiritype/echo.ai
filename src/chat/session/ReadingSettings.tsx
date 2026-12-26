@@ -1,3 +1,4 @@
+import { t } from '../../i18n/index.ts'
 import { Baseline, Minus, Plus, RotateCcw, Type } from 'lucide-react'
 import { useSyncExternalStore, type CSSProperties } from 'react'
 import {
@@ -32,35 +33,40 @@ function StepControl({ label, min, max, step, value, display, change }: StepProp
       <output aria-label={label}>{display}</output>
       <button
         type="button"
-        aria-label={label + ' 줄이기'}
+        aria-label={t('session.reading.decrease', label)}
         disabled={value <= min}
         onClick={() => move(-step)}
       >
         <Minus size={17} aria-hidden="true" />
       </button>
-      <button type="button" aria-label={label + ' 늘리기'} disabled={value >= max} onClick={() => move(step)}>
+      <button
+        type="button"
+        aria-label={t('session.reading.increase', label)}
+        disabled={value >= max}
+        onClick={() => move(step)}
+      >
         <Plus size={17} aria-hidden="true" />
       </button>
     </div>
   )
 }
 
-const swatches: { key: ReadingColor; label: string; quotes?: string }[] = [
-  { key: 'text', label: '기본 텍스트' },
-  { key: 'dialogue', label: '대사 강조', quotes: '“ ”' },
-  { key: 'thought', label: '속마음', quotes: '‘ ’' },
+const swatches = (): { key: ReadingColor; label: string; quotes?: string }[] => [
+  { key: 'text', label: t('session.reading.bodyText') },
+  { key: 'dialogue', label: t('session.reading.highlightDialogue'), quotes: '“ ”' },
+  { key: 'thought', label: t('chat.thought'), quotes: '‘ ’' },
 ]
 
-const spacingLabels = [
-  '가장 좁게',
-  '아주 좁게',
-  '좁게',
-  '조금 좁게',
-  '보통',
-  '조금 넓게',
-  '넓게',
-  '아주 넓게',
-  '가장 넓게',
+const spacingLabels = () => [
+  t('session.spacing.tightest'),
+  t('session.spacing.veryTight'),
+  t('session.spacing.tight'),
+  t('session.spacing.slightlyTight'),
+  t('common.medium'),
+  t('session.spacing.slightlyWide'),
+  t('session.spacing.wide'),
+  t('session.spacing.veryWide'),
+  t('session.spacing.widest'),
 ]
 
 // A pinned drawer can stay open when the user switches themes.
@@ -79,7 +85,7 @@ export function ReadingSettings({ prefs, edit, workFormat }: SessionEditor & { w
     () => document.documentElement.dataset.theme === 'dark',
     () => false,
   )
-  const changed = !prefs.dialogue || swatches.some(({ key }) => textColors?.[key])
+  const changed = !prefs.dialogue || swatches().some(({ key }) => textColors?.[key])
   function setColor(key: ReadingColor, color?: string) {
     const next = { ...textColors }
     if (color) next[key] = color.toUpperCase()
@@ -89,22 +95,23 @@ export function ReadingSettings({ prefs, edit, workFormat }: SessionEditor & { w
   return (
     <div className="reading-settings" style={readingStyle(prefs) as CSSProperties}>
       <h3>
-        <Type size={15} aria-hidden="true" /> 텍스트 설정
+        <Type size={15} aria-hidden="true" />
+        {t('session.reading.textSettings')}
       </h3>
       <div className="sp-card reading-controls">
         <label className="reading-row">
-          글꼴
+          {t('session.reading.font')}
           <select
             value={prefs.fontFamily ?? 'pretendard'}
             onChange={(e) => edit({ fontFamily: e.target.value as Prefs['fontFamily'] })}
           >
             <option value="pretendard">Pretendard</option>
-            <option value="system">시스템 기본</option>
-            <option value="serif">명조체</option>
+            <option value="system">{t('session.reading.systemFont')}</option>
+            <option value="serif">{t('session.reading.serifFont')}</option>
           </select>
         </label>
         <StepControl
-          label="글자 크기"
+          label={t('session.reading.fontSize')}
           min={12}
           max={24}
           step={1}
@@ -113,7 +120,7 @@ export function ReadingSettings({ prefs, edit, workFormat }: SessionEditor & { w
           change={(fontSize) => edit({ fontSize })}
         />
         <StepControl
-          label="줄 간격"
+          label={t('session.reading.lineSpacing')}
           min={1.4}
           max={2.6}
           step={0.05}
@@ -122,35 +129,37 @@ export function ReadingSettings({ prefs, edit, workFormat }: SessionEditor & { w
           change={(lineHeight) => edit({ lineHeight })}
         />
         <StepControl
-          label="문단 간격"
+          label={t('session.reading.paragraphSpacing')}
           min={0.4}
           max={2}
           step={0.2}
           value={paragraphSpacing}
-          display={spacingLabels[Math.round((paragraphSpacing - 0.4) / 0.2)]}
+          display={spacingLabels()[Math.round((paragraphSpacing - 0.4) / 0.2)]}
           change={(paragraphSpacing) => edit({ paragraphSpacing })}
         />
       </div>
       <div className="reading-colors-heading">
         <h3>
-          <Baseline size={15} aria-hidden="true" /> 색상 설정
+          <Baseline size={15} aria-hidden="true" />
+          {t('session.reading.colorSettings')}
         </h3>
         <button
           type="button"
-          aria-label="색상 초기화"
+          aria-label={t('session.reading.resetColors')}
           disabled={!changed}
           onClick={() => edit({ dialogue: true, textColors: {} })}
         >
-          <RotateCcw size={14} aria-hidden="true" /> 초기화
+          <RotateCcw size={14} aria-hidden="true" />
+          {t('session.reading.reset')}
         </button>
       </div>
       <div className="sp-card reading-controls">
-        {swatches.map(({ key, label, quotes }) => {
+        {swatches().map(({ key, label, quotes }) => {
           const auto = !textColors?.text && (key === 'text' || !prefs.dialogue)
           const value = readingColor(prefs, key, dark)
           return (
             <div className="reading-color" key={key}>
-              <label title={label + ' · ' + (auto ? '자동' : value)}>
+              <label title={label + ' · ' + (auto ? t('session.cache.automatic') : value)}>
                 <span>
                   {label}
                   {quotes && <span className="reading-quotes"> ({quotes})</span>}
@@ -161,7 +170,7 @@ export function ReadingSettings({ prefs, edit, workFormat }: SessionEditor & { w
                 >
                   <input
                     type="color"
-                    aria-label={label + ' 색상'}
+                    aria-label={t('session.reading.colorFor', label)}
                     value={value}
                     onChange={(e) => setColor(key, e.target.value)}
                   />
@@ -170,8 +179,8 @@ export function ReadingSettings({ prefs, edit, workFormat }: SessionEditor & { w
               {textColors?.[key] && (
                 <button
                   type="button"
-                  aria-label={label + ' 색상 초기화'}
-                  title={label + ' 색상 초기화'}
+                  aria-label={t('session.reading.resetColorFor', label)}
+                  title={t('session.reading.resetColorFor', label)}
                   onClick={() => setColor(key)}
                 >
                   <RotateCcw size={14} aria-hidden="true" />
@@ -189,14 +198,16 @@ export function ReadingSettings({ prefs, edit, workFormat }: SessionEditor & { w
           change={(speakerFormat) => edit({ speakerFormat })}
         />
       </div>
-      <section className="reading-preview" aria-label="미리보기">
-        <h3>미리보기</h3>
+      <section className="reading-preview" aria-label={t('common.preview')}>
+        <h3>{t('common.preview')}</h3>
         <div className="reading-preview-body" style={{ fontSize, lineHeight }}>
-          <p className="echo-rich-thought">‘벌써 비가 그쳤네.’</p>
+          <p className="echo-rich-thought">{t('session.sample.thought')}</p>
           <p>
-            그가 <em className="echo-rich-narration">살며시</em> 창을 열었다.
+            {t('session.sample.subject')}
+            <em className="echo-rich-narration">{t('session.sample.adverb')}</em>
+            {t('session.sample.action')}
           </p>
-          <p className="echo-rich-dialogue">“우리 조금 걸을까?”</p>
+          <p className="echo-rich-dialogue">{t('session.sample.dialogue')}</p>
         </div>
       </section>
     </div>

@@ -1,3 +1,4 @@
+import { t, localizeMessage, useLocale } from '../i18n/index.ts'
 import { useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type Ref } from 'react'
 import { upload, downloadJSON } from '../shared/api/files.ts'
 import { createEditorFields } from './EditorFields.tsx'
@@ -37,6 +38,7 @@ const emptySelection: Selection = {
 }
 
 export function BotEditor({ ref, bot, initialCast, settings, onSave, onState, deleted }: Props) {
+  useLocale()
   const [saved, setSaved] = useState(bot)
   const [draft, setDraft] = useState(bot)
   const dirty = useMemo(() => changes(draft, saved).length > 0, [draft, saved])
@@ -60,8 +62,10 @@ export function BotEditor({ ref, bot, initialCast, settings, onSave, onState, de
   const [busy, setBusy] = useState('')
   const [error, setError] = useState<string | SettingError>('')
   const generalError = deleted
-    ? '다른 창에서 작품을 삭제했습니다. 이 탭을 닫기 전에 필요한 내용을 새 작품으로 옮겨 주세요.'
-    : typeof error === 'string' ? error : ''
+    ? t('editor.draft.workDeletedElsewhere')
+    : typeof error === 'string'
+      ? error
+      : ''
   const settingError = typeof error === 'string' ? undefined : error
   const invalidControl = useRef<HTMLInputElement>(null)
   const [notice, setNotice] = useState('')
@@ -121,7 +125,7 @@ export function BotEditor({ ref, bot, initialCast, settings, onSave, onState, de
     try {
       await work()
     } catch (err) {
-      setError(err instanceof Error ? err.message : '변경 사항을 처리하지 못했습니다.')
+      setError(err instanceof Error ? localizeMessage(err.message) : t('editor.draft.changeFailed'))
     } finally {
       setBusy('')
     }
@@ -147,7 +151,7 @@ export function BotEditor({ ref, bot, initialCast, settings, onSave, onState, de
       return false
     }
     let success = false
-    await run('저장 중…', async () => {
+    await run(t('common.saving'), async () => {
       // A background library refresh must not silently rebase this editor's draft.
       const body = prepareDraft(saved, draft)
       checkWorkSize({ ...body, baseUpdated: saved.updated ?? null })
@@ -162,7 +166,7 @@ export function BotEditor({ ref, bot, initialCast, settings, onSave, onState, de
   }
 
   function importLore(file: File) {
-    return run('로어북 읽는 중…', async () => {
+    return run(t('editor.lore.reading'), async () => {
       checkImportSize('로어북', file.size)
       const imported = parseLore(await file.text())
       const combined = [...lore, ...imported]
@@ -172,15 +176,13 @@ export function BotEditor({ ref, bot, initialCast, settings, onSave, onState, de
       })
       edit({ lore: combined })
       updateSelection({ id: imported[0].id, query: '' })
-      setNotice(
-        `로어북 ${imported.length}개 항목을 추가했습니다. 등장인물은 자동으로 연결되지 않습니다. 저장하면 적용됩니다.`,
-      )
+      setNotice(t('editor.lore.importSummary', imported.length))
     })
   }
 
   function exportLore() {
     const dependencyIssue = loreDependencyIssue(lore)
-    if (dependencyIssue) return setError(dependencyIssue)
+    if (dependencyIssue) return setError(localizeMessage(dependencyIssue))
     for (const entry of lore) {
       const issue = loreIssue(entry.title, entry.keywords)
       if (issue) {
@@ -193,13 +195,13 @@ export function BotEditor({ ref, bot, initialCast, settings, onSave, onState, de
   }
 
   async function uploadForCharacter(file: File) {
-    setBusy('이미지 업로드 중…')
+    setBusy(t('editor.image.uploading'))
     setError('')
     setNotice('')
     try {
       return await upload(file)
     } catch (err) {
-      setError(err instanceof Error ? err.message : '이미지를 업로드하지 못했습니다.')
+      setError(err instanceof Error ? localizeMessage(err.message) : t('gallery.uploadFailed'))
       throw err
     } finally {
       setBusy('')
@@ -208,10 +210,10 @@ export function BotEditor({ ref, bot, initialCast, settings, onSave, onState, de
 
   function insert(markup: string) {
     const next = [greeting, markup].filter(Boolean).join('\n\n')
-    if (next.length > 100000) return setError('첫 메시지는 100,000자까지 입력할 수 있습니다.')
+    if (next.length > 100000) return setError(t('editor.opening.greetingTooLong'))
     updateScene({ content: next })
     switchTab('첫 장면')
-    setNotice('첫 메시지 끝에 추가했습니다.')
+    setNotice(t('editor.opening.appendedToGreeting'))
   }
 
   const list = {
@@ -248,7 +250,7 @@ export function BotEditor({ ref, bot, initialCast, settings, onSave, onState, de
           }}
         >
           <div className="stack editor-form">
-            <h2>{sectionLabels[tab]}</h2>
+            <h2>{t(sectionLabels[tab])}</h2>
             {(generalError || notice) && (
               <div
                 ref={feedback}
@@ -257,8 +259,13 @@ export function BotEditor({ ref, bot, initialCast, settings, onSave, onState, de
               >
                 {generalError || notice}
                 {!deleted && generalError && saved.updated !== undefined && dirty && (
-                  <a className="lore-link" href={'#edit/' + saved.id} target="_blank" rel="noopener noreferrer">
-                    새 탭에서 저장본 보기
+                  <a
+                    className="lore-link"
+                    href={'#edit/' + saved.id}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    {t('editor.navigation.openSavedInTab')}
                   </a>
                 )}
                 {tab === '로어북' && selected && (
@@ -269,7 +276,7 @@ export function BotEditor({ ref, bot, initialCast, settings, onSave, onState, de
                       document.getElementById('lore-' + selected)?.scrollIntoView({ block: 'start' })
                     }
                   >
-                    펼친 로어로 이동
+                    {t('editor.navigation.jumpToExpandedLore')}
                   </button>
                 )}
               </div>
@@ -327,13 +334,13 @@ export function BotEditor({ ref, bot, initialCast, settings, onSave, onState, de
                 compare={compare}
                 compared={compared}
                 restore={(version) => {
-                  if (dirty && !confirm('저장하지 않은 편집 내용을 이 버전으로 덮어쓸까요?')) return
+                  if (dirty && !confirm(t('editor.history.confirmReplaceDraft'))) return
                   setDraft({ ...version, id: bot.id, sourceId: bot.sourceId })
                   setSelections({})
                   scroll.current = {}
                   setSceneId('')
                   switchTab('기본 정보')
-                  setNotice('이전 버전을 불러왔습니다. 저장하면 이 버전으로 복원됩니다.')
+                  setNotice(t('editor.history.restoredDraft'))
                 }}
               />
             )}

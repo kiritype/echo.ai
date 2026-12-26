@@ -1,3 +1,4 @@
+import { t } from '../../i18n/index.ts'
 import { useMemo, useState } from 'react'
 import { Ban, CirclePlus, Pin, Ellipsis, Pencil, RefreshCw, CheckCheck } from 'lucide-react'
 import type { Bot, Room } from '../../../shared/types.ts'
@@ -10,7 +11,6 @@ import { speakerDisplay } from '../../../shared/chat/speakers.ts'
 import { setOnceRecall, type useRetryDraft } from '../../app/jobs.tsx'
 import { AnswerReceiptButton } from '../context/TokenReceipts.tsx'
 import { SearchChatSources } from './SearchChatSources.tsx'
-import { SceneImage, type useIllustrations } from './SceneImage.tsx'
 import type { MenuAnchor } from './TurnMenu.tsx'
 import type { PairSelection } from './DeletePair.tsx'
 import type { useTranscriptScroll } from './useTranscriptScroll.ts'
@@ -44,7 +44,6 @@ export function useMessageActions() {
 }
 
 type Props = {
-  illustrations?: ReturnType<typeof useIllustrations>
   room: Room
   bot: Bot
   progress: ChatProgress
@@ -58,7 +57,6 @@ type Props = {
 }
 
 export function MessageList({
-  illustrations,
   room,
   bot,
   progress,
@@ -149,20 +147,13 @@ export function MessageList({
           speakers={m.role === 'assistant' ? speakers : undefined}
         />
         {attribution && <SearchChatSources data={attribution} />}
-        {illustrations &&
-          m.role === 'assistant' &&
-          !replacing &&
-          editing?.pos !== i &&
-          room.messageIds?.[i] && (
-            <SceneImage scenes={illustrations} turnId={room.messageIds[i]} content={m.content} />
-          )}
         {!generating && (
           <div className="turn-actions row" inert={busy || !!editing}>
             {i === messages.length - 1 && lastPair(room) && (
               <button
                 className="icon"
-                title="다시 생성"
-                aria-label="다시 생성"
+                title={t('chat.regenerate')}
+                aria-label={t('chat.regenerate')}
                 aria-expanded={retryInput.guidance !== undefined}
                 onClick={() => retryInput.edit(retryInput.guidance === undefined ? '' : undefined)}
               >
@@ -171,7 +162,7 @@ export function MessageList({
             )}
             <button
               className="icon"
-              title="메시지 수정"
+              title={t('chat.editMessage')}
               onClick={() =>
                 modify({
                   pos: i,
@@ -185,7 +176,8 @@ export function MessageList({
             </button>
             <button
               className="icon"
-              title="더 보기"
+              data-action="more"
+              title={t('common.more')}
               aria-expanded={more?.index === i}
               aria-haspopup="dialog"
               onClick={(e) => {
@@ -206,28 +198,28 @@ export function MessageList({
             {answerId && rule === 'pin' && (
               <button
                 className="turn-flag"
-                title="기억 고정 해제"
-                aria-label="기억 고정 해제"
+                title={t('chat.unpinMemory')}
+                aria-label={t('chat.unpinMemory')}
                 onClick={() => clearRule(answerId)}
               >
                 <Pin size={13} fill="currentColor" />
-                기억 고정
+                {t('chat.pinMemory')}
               </button>
             )}
             {answerId && rule === 'exclude' && (
               <button
                 className="turn-flag excluded"
-                title="검색 제외 해제"
+                title={t('chat.restoreToSearch')}
                 onClick={() => clearRule(answerId)}
               >
                 <Ban size={13} />
-                검색 제외
+                {t('chat.excludeFromSearch')}
               </button>
             )}
             {answerId && selected && (
               <button
                 className="turn-flag"
-                title="이번 응답 선택 해제"
+                title={t('chat.removeOnce')}
                 onClick={() =>
                   setOnceRecall(
                     room,
@@ -236,7 +228,7 @@ export function MessageList({
                 }
               >
                 <CirclePlus size={13} />
-                이번 응답만
+                {t('chat.thisReplyOnly')}
               </button>
             )}
           </div>
@@ -275,7 +267,7 @@ export function DraftAnswer({
           streaming
         />
       ) : (
-        <span className="pending">{activeJob && jobLabel(activeJob)}…</span>
+        <span className="pending">{activeJob && t(jobLabel(activeJob))}…</span>
       )}
     </div>
   )

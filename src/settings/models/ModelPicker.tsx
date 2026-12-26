@@ -1,3 +1,4 @@
+import { t, locale } from '../../i18n/index.ts'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import {
   BrainCircuit,
@@ -32,12 +33,19 @@ import {
   switchAssignment,
 } from '../../../shared/models/modelChoices.ts'
 import type { ModelConnection, ModelOption, ModelRef } from '../../../shared/types.ts'
-import type { Catalogs } from './ModelConnections.tsx'
+import { CatalogReference, type Catalogs } from './ModelConnections.tsx'
 import { ProviderMark } from './ProviderMark.tsx'
-import { cacheModels, modelInfo, publicModels, priceLabel } from '../../../shared/models/modelCatalog.ts'
+import {
+  cacheModels,
+  catalogModelId,
+  modelInfo,
+  publicModels,
+  priceLabel,
+} from '../../../shared/models/modelCatalog.ts'
 import { flexQuote } from '../../../shared/models/serviceTier.ts'
 import { useCostDisplay } from '../../shared/ui/CostDisplay.tsx'
 import { FlexRate } from '../../shared/ui/FlexRate.tsx'
+import { googleThinkingLabel } from '../../shared/ui/reasoningLabels.ts'
 
 type Props = {
   saved: ConnectedSettings
@@ -49,13 +57,18 @@ type Props = {
 }
 const norm = (value: string) => value.toLowerCase().replace(/[\s/_.-]+/g, '')
 function status(c: ModelConnection, o?: ModelOption) {
-  if (keyRequired(c)) return '인증 필요'
-  if (runsLocally(c)) return o?.loaded === true ? '로드됨' : o?.loaded === false ? '설치됨' : '로컬'
-  if (o?.price === 'free') return '무료'
-  if (o?.price === 'paid') return '유료'
-  return '외부 API'
+  if (keyRequired(c)) return t('model.picker.authRequired')
+  if (runsLocally(c))
+    return o?.loaded === true
+      ? t('model.status.loaded')
+      : o?.loaded === false
+        ? t('model.picker.installed')
+        : t('common.local')
+  if (o?.price === 'free') return t('model.picker.free')
+  if (o?.price === 'paid') return t('model.picker.paid')
+  return t('common.externalApi')
 }
-const count = (size: number) => (size % 1024 === 0 ? size / 1024 + 'K' : size.toLocaleString('ko-KR'))
+const count = (size: number) => (size % 1024 === 0 ? size / 1024 + 'K' : size.toLocaleString(locale()))
 
 export function ModelPicker({ saved, draft, edit, connect, registry, children }: Props) {
   const { money } = useCostDisplay()
@@ -97,15 +110,19 @@ export function ModelPicker({ saved, draft, edit, connect, registry, children }:
   const [limit, setLimit] = useState(60)
   const { connections, modelFavorites = [] } = draft
   const selected = activeModel(draft, role)
+  const selectedId = catalogModelId(selected)
   const applied = activeModel(saved, role)
   const selectedInfo = modelInfo(
     draft,
     selected,
-    registry.catalogs[selected.connectionId!]?.options.find((o) => o.id === selected.model),
+    registry.catalogs[selected.connectionId!]?.options.find((o) => o.id === selectedId),
   )
   const selectedFlex = flexQuote(selected, selectedInfo)
   const shown = connections.filter((c) => !filter || filter === c.id)
   const { catalogs, inspect } = registry
+  const referenceConnection =
+    shown.find((c) => c.id === selected.connectionId && catalogs[c.id]?.reference) ??
+    shown.find((c) => catalogs[c.id]?.reference)
   useEffect(() => {
     for (const c of connections) {
       if (!catalogs[c.id] && runsLocally(c) && available(c)) void inspect(c)
@@ -144,7 +161,11 @@ export function ModelPicker({ saved, draft, edit, connect, registry, children }:
           ? [publicModels(c).map((model) => ({ connectionId: c.id, model }))]
           : []),
       )
-      return refs.map((ref) => ({ ref, c, option: options.get(ref.model) }))
+      return refs.map((ref) => ({
+        ref,
+        c,
+        option: options.get(catalogModelId({ provider: c.provider, model: ref.model })),
+      }))
     })
     .filter(
       ({ ref, c, option }) =>
@@ -167,7 +188,13 @@ export function ModelPicker({ saved, draft, edit, connect, registry, children }:
         <span>{c.name === 'LM Studio / Bionic' ? 'LM Studio' : c.name}</span>
         <i
           className={problem ? 'warn' : catalogs[c.id] && !catalogs[c.id]?.loading ? 'ok' : ''}
-          aria-label={problem ? '확인 필요' : catalogs[c.id]?.loading ? '조회 중' : '연결 상태'}
+          aria-label={
+            problem
+              ? t('session.shortcuts.checkRequired')
+              : catalogs[c.id]?.loading
+                ? t('usage.fetchingBalance')
+                : t('model.picker.connectionStatus')
+          }
         />
       </button>
     )
@@ -176,7 +203,8 @@ export function ModelPicker({ saved, draft, edit, connect, registry, children }:
     const mem = r === 'memory'
     const m = activeModel(draft, r)
     const c = connections.find((v) => v.id === m.connectionId)!
-    const opt = catalogs[c.id]?.options.find((v) => v.id === m.model)
+    const id = catalogModelId(m)
+    const opt = catalogs[c.id]?.options.find((v) => v.id === id)
     const Icon = runsLocally(c) ? Monitor : Cloud
     return (
       <div className={'pick-slot' + (r === role ? ' selected' : '')}>
@@ -190,18 +218,19 @@ export function ModelPicker({ saved, draft, edit, connect, registry, children }:
         >
           <span>
             {mem ? <BrainCircuit size={16} /> : <MessageSquareText size={16} />}{' '}
-            {mem ? '기억·관계' : '대화 모델'} {!mem && <ChevronDown size={14} />}
+            {mem ? t('common.memoryAndRelationships') : t('model.picker.chatModel')}{' '}
+            {!mem && <ChevronDown size={14} />}
           </span>
-          <strong title={m.model}>{opt?.name || m.model || '모델 선택'}</strong>
+          <strong title={m.model}>{opt?.name || m.model || t('common.chooseModel')}</strong>
           <small>
             <Icon size={14} />
             {c.name} · {status(c, opt)}
-            {mem && ' · 기본 ' + intervalLabel(draft.interval)}
+            {mem && t('model.picker.defaultSuffix', intervalLabel(draft.interval))}
           </small>
         </button>
         {mem && (
           <label className="pick-link">
-            대화와 동일
+            {t('model.picker.sameAsChat')}
             <input
               type="checkbox"
               role="switch"
@@ -223,12 +252,12 @@ export function ModelPicker({ saved, draft, edit, connect, registry, children }:
       <div className="pick-layout">
         <div className="pick-side">
           <div className="row">
-            <b>내 연결</b>
+            <b>{t('model.picker.myConnections')}</b>
             <span className="spacer" />
             <button
               className="icon"
               type="button"
-              title="연결 관리"
+              title={t('settings.navigation.connections')}
               onClick={() => connect(filter || undefined)}
             >
               <Settings2 size={16} />
@@ -236,26 +265,30 @@ export function ModelPicker({ saved, draft, edit, connect, registry, children }:
           </div>
           <button type="button" aria-pressed={!filter} onClick={() => adjust()}>
             <LayoutGrid size={16} />
-            전체 모델
+            {t('common.allModels')}
           </button>
           {[true, false].map((pc) => {
             const group = connections.filter((c) => runsLocally(c) === pc)
             return group.length ? (
               <div className="pick-group" key={String(pc)}>
-                <small>{pc ? '로컬' : '외부 API'}</small>
+                <small>{pc ? t('common.local') : t('common.externalApi')}</small>
                 {group.map(railItem)}
               </div>
             ) : null
           })}
           <button type="button" className="secondary" onClick={() => connect()}>
             <Plus size={15} />
-            연결 추가
+            {t('connection.editor.add')}
           </button>
-          <small className="pick-ready">{ready}개 연결에서 모델 확인</small>
+          <small className="pick-ready">{t('model.picker.checkConnections', ready)}</small>
         </div>
         <div className="pick-compact row">
-          <select value={filter} onChange={(e) => adjust(e.target.value)} aria-label="연결별 모델 보기">
-            <option value="">전체 모델</option>
+          <select
+            value={filter}
+            onChange={(e) => adjust(e.target.value)}
+            aria-label={t('model.picker.groupByConnection')}
+          >
+            <option value="">{t('common.allModels')}</option>
             {connections.map((c) => (
               <option key={c.id} value={c.id}>
                 {c.name}
@@ -264,7 +297,7 @@ export function ModelPicker({ saved, draft, edit, connect, registry, children }:
           </select>
           <button className="secondary" type="button" onClick={() => connect()}>
             <Plus size={14} />
-            연결 추가
+            {t('connection.editor.add')}
           </button>
         </div>
         <div className="pick-body">
@@ -273,26 +306,29 @@ export function ModelPicker({ saved, draft, edit, connect, registry, children }:
             {card('memory')}
           </div>
           <div className="pick-current-budget">
-            <strong>{role === 'chat' ? '대화' : '기억'}</strong>
+            <strong>{role === 'chat' ? t('common.chat') : t('common.memory')}</strong>
             <span>
-              입력 {count(role === 'chat' ? draft.contextSize : draft.memorySize)} · 출력{' '}
-              {count(selected.maxTokens)}
+              {t(
+                'model.picker.inputAndOutput',
+                count(role === 'chat' ? draft.contextSize : draft.memorySize),
+                count(selected.maxTokens),
+              )}
             </span>
             {selected.model && !runsLocally(selected) && (
               <span>
-                {selectedFlex && '일반 '}
-                {priceLabel(selectedInfo.rates, money)}
+                {selectedFlex && t('model.picker.standardPrefix')}
+                {priceLabel(selectedInfo.rates, money, t)}
               </span>
             )}
             <button type="button" onClick={() => reveal(false)}>
-              한도·단가 보기
+              {t('model.picker.showLimitsAndRates')}
             </button>
             {(selectedFlex || selectedInfo.flex) && (
               <FlexRate quote={selectedFlex} checkedAt={selectedInfo.flex?.checkedAt} />
             )}
           </div>
           {role === 'memory' && !draft.separate && (
-            <p className="hint">아래에서 모델을 선택하면 기억·관계에 따로 사용합니다.</p>
+            <p className="hint">{t('model.picker.separateMemoryHint')}</p>
           )}
           <div className="pick-tools row">
             <label>
@@ -307,14 +343,14 @@ export function ModelPicker({ saved, draft, edit, connect, registry, children }:
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') e.preventDefault()
                 }}
-                aria-label="모델 검색"
-                placeholder="모델명, ID, 연결 검색"
+                aria-label={t('model.picker.search')}
+                placeholder={t('model.picker.searchPlaceholder')}
               />
             </label>
             <button
               type="button"
               className="secondary"
-              aria-label="즐겨찾기만 보기"
+              aria-label={t('model.picker.favoritesOnly')}
               aria-pressed={stars}
               onClick={() => {
                 starOnly(!stars)
@@ -322,57 +358,70 @@ export function ModelPicker({ saved, draft, edit, connect, registry, children }:
               }}
             >
               <Star size={15} />
-              <span>즐겨찾기</span>
+              <span>{t('common.favorite')}</span>
             </button>
             <button
               type="button"
               className="secondary"
-              title="모델 목록 새로고침"
-              aria-label="모델 목록 새로고침"
+              title={t('model.picker.refresh')}
+              aria-label={t('model.picker.refresh')}
               disabled={busy || !shown.some(available)}
               onClick={() => shown.filter(available).forEach((c) => void inspect(c))}
             >
               <RefreshCw size={15} />
             </button>
           </div>
+          {referenceConnection && (
+            <CatalogReference
+              status={catalogs[referenceConnection.id].reference}
+              name={shown.length > 1 ? referenceConnection.name : undefined}
+            />
+          )}
           {shown.some((c) => !runsLocally(c) && available(c) && !catalogs[c.id]) && (
             <p className="hint">
-              연결을 선택하면 저장된 정보와 기본 목록을 볼 수 있습니다. 새로고침하면 사용 가능한 모델과 단가,
-              Flex 지원 여부를 조회합니다.
+              {t('model.picker.refreshHint')}
+              {shown.some((c) => c.provider === 'google') && t('model.picker.studioThinkingHint')}
             </p>
           )}
           {shown.map((c) => {
             const result = catalogs[c.id]
             const issue = keyRequired(c)
-              ? '인증 필요'
+              ? t('model.picker.authRequired')
               : !available(c)
-                ? '연결 정보 필요'
+                ? t('model.picker.missingConnection')
                 : result?.problem ||
                   (result && !result.loading && !result.options.length
                     ? c.provider === 'strata'
-                      ? 'Strata에서 모델을 먼저 실행하세요.'
-                      : '조회된 대화 모델 없음'
+                      ? t('model.picker.startStrata')
+                      : t('model.picker.noChatModels')
                     : '')
             return issue ? (
               <button type="button" key={c.id} className="pick-issue" onClick={() => connect(c.id)}>
-                {c.name} · {issue} <b>연결 설정</b>
+                {c.name} · {issue} <b>{t('model.assignment.connectionSettings')}</b>
               </button>
             ) : null
           })}
           <div className="pick-table">
             <div className="pick-labels">
               <span>
-                {role === 'chat' ? '대화' : '기억·관계'} 모델 선택 · {rows.length}
+                {role === 'chat' ? t('common.chat') : t('common.memoryAndRelationships')}
+                {t('model.picker.selectionCount', rows.length)}
               </span>
-              <span>연결</span>
-              <span>컨텍스트</span>
-              <span>상태</span>
+              <span>{t('setup.step.connection')}</span>
+              <span>{t('common.context')}</span>
+              <span>{t('model.picker.status')}</span>
             </div>
             {rows.slice(0, limit).map(({ c, ref, option }) => {
               const chosen = sameModel(selected, ref)
               const route = { ...c, ...ref }
               const info = modelInfo(draft, route, option)
               const flex = flexQuote(route, info)
+              const details = [
+                info.maxOutput !== undefined && t('model.picker.maxOutput', count(info.maxOutput)),
+                googleThinkingLabel(route, info),
+              ]
+                .filter(Boolean)
+                .join(' · ')
               const size = info.contextWindow ?? info.maxInput
               const star = isStar(ref)
               const label = ref.model + ' · ' + c.name
@@ -397,21 +446,21 @@ export function ModelPicker({ saved, draft, edit, connect, registry, children }:
                         {option?.name && option.name !== ref.model && <small>{ref.model}</small>}
                         {!runsLocally(c) && (
                           <small className="pick-rate">
-                            {flex && '일반 '}
-                            {priceLabel(info.rates, money)}
+                            {flex && t('model.picker.standardPrefix')}
+                            {priceLabel(info.rates, money, t)}
                           </small>
                         )}
                         {flex ? (
                           <FlexRate quote={flex} compact />
                         ) : info.flex?.supported === false ? (
-                          <small>Flex 미지원</small>
+                          <small>{t('usage.flexUnsupported')}</small>
                         ) : c.provider === 'openrouter' &&
                           option &&
                           !catalogs[c.id]?.reviewed?.includes(ref.model) ? (
-                          <small>선택 시 Flex 지원 확인</small>
+                          <small>{t('model.picker.checkFlexOnSelect')}</small>
                         ) : null}
-                        {info.maxOutput !== undefined && <small>최대 출력 {count(info.maxOutput)}</small>}
-                        {!chosen && sameModel(applied, ref) && <small>현재 적용 중</small>}
+                        {details && <small>{details}</small>}
+                        {!chosen && sameModel(applied, ref) && <small>{t('model.picker.active')}</small>}
                       </span>
                     </span>
                     <span className="pick-provider">
@@ -421,17 +470,17 @@ export function ModelPicker({ saved, draft, edit, connect, registry, children }:
                     <span>{size ? count(size) : '—'}</span>
                     <span className={runsLocally(c) ? 'pick-local' : ''}>
                       {offline
-                        ? '확인 필요'
+                        ? t('session.shortcuts.checkRequired')
                         : unlisted
-                          ? '미확인'
+                          ? t('common.unknown')
                           : !option && !runsLocally(c)
-                            ? '참고용'
+                            ? t('model.picker.referenceOnly')
                             : status(c, option)}
                     </span>
                   </button>
                   <button
                     type="button"
-                    aria-label={label + ' 즐겨찾기'}
+                    aria-label={t('model.picker.favoriteNamed', label)}
                     aria-pressed={star}
                     className="icon"
                     onClick={() => toggleStar(ref)}
@@ -444,24 +493,24 @@ export function ModelPicker({ saved, draft, edit, connect, registry, children }:
             {!rows.length && (
               <p className="hint pick-empty" role="status">
                 {busy
-                  ? '모델 목록을 불러오는 중…'
+                  ? t('model.picker.loading')
                   : stars
-                    ? '즐겨찾기한 모델이 없습니다.'
+                    ? t('model.picker.noFavorites')
                     : term
-                      ? '일치하는 모델이 없습니다.'
-                      : '모델을 불러오지 못하면 서버를 확인하거나 모델 ID를 직접 입력하세요.'}
+                      ? t('model.picker.noMatches')
+                      : t('model.picker.manualIdHint')}
               </p>
             )}
             {rows.length > limit && (
               <button type="button" className="secondary" onClick={() => setLimit(limit + 60)}>
-                더 보기 · {rows.length - limit}개 남음
+                {t('model.picker.showMore', rows.length - limit)}
               </button>
             )}
           </div>
           <div className="pick-links row">
             <button type="button" onClick={() => reveal(true)}>
               <Plus size={14} />
-              모델 ID 직접 입력
+              {t('model.assignment.enterModelId')}
             </button>
             <span className="spacer" />
             <button
@@ -470,7 +519,8 @@ export function ModelPicker({ saved, draft, edit, connect, registry, children }:
               aria-expanded={expanded}
             >
               <SlidersHorizontal size={14} />
-              세부 설정 {expanded ? '접기' : ''}
+              {t('model.picker.advancedSettings')}
+              {expanded ? t('common.collapse') : ''}
             </button>
           </div>
         </div>

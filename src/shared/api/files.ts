@@ -1,3 +1,4 @@
+import { t, localizeMessage } from '../../i18n/index.ts'
 import { localFetch } from './api.ts'
 
 export const imageTypes = ['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/avif']
@@ -13,7 +14,7 @@ export function uploadType(file: File) {
 export async function upload(file: File) {
   const type = uploadType(file)
   if (!type || !file.size || file.size > 10 * 1024 * 1024) {
-    throw new Error('10MB 이하의 JPG, PNG, WebP, GIF 또는 AVIF 이미지를 선택하세요.')
+    throw new Error(t('gallery.invalidUpload'))
   }
   const response = await localFetch('/api/upload', {
     method: 'POST',
@@ -21,7 +22,7 @@ export async function upload(file: File) {
     body: file,
   })
   const data = await response.json()
-  if (!response.ok || !data.url) throw new Error(data.error || '이미지를 업로드하지 못했습니다.')
+  if (!response.ok || !data.url) throw new Error(localizeMessage(data.error) || t('gallery.uploadFailed'))
   return data.url as string
 }
 

@@ -1,6 +1,11 @@
-# Echo 웹 매뉴얼 관리
+# Echo 동봉 매뉴얼과 공개 자료 관리
 
-[공개 웹 매뉴얼](https://echoai.cftm.net/)은 Cloudflare Workers에서 제공하는 정적 사이트입니다. 사용자용 원고는 [시작하기](pages/start.md)에서 시작합니다. 원고와 캡처를 수정한 뒤 다시 빌드하세요.
+여기 있는 [원고](pages/start.md)와 캡처는 Windows 앱에 동봉합니다. 공개 자료는 아래 두 브랜치에서 각각 관리합니다. 앱 빌드와 패키징은 저장소에 고정한 파일만 읽습니다.
+
+| 자료 | 운영 브랜치와 원본 | 게시 위치 |
+| --- | --- | --- |
+| 웹 매뉴얼 | [manual](https://github.com/kiritype/echo.ai/tree/manual)의 `manual/pages/`, `manual/images/` | [사용 설명서](https://echoai.cftm.net/) |
+| 추론 단계와 단가 | [catalog](https://github.com/kiritype/echo.ai/tree/catalog)의 `model-catalog.json` | [model-catalog-v1.json](https://catalog.echoai.cftm.net/model-catalog-v1.json) |
 
 ## 열기와 빌드
 
@@ -9,7 +14,7 @@ Node.js 24.16.0 이상을 사용합니다. 저장소 루트에서 처음 한 번
 | 명령 | 결과 |
 | --- | --- |
 | `npm run manual:build` | 원고와 캡처를 검사하고 `manual/dist/index.html`과 각 장의 HTML을 생성합니다. |
-| `npm run manual:check` | Wrangler가 매뉴얼을 빌드하고 배포할 정적 파일을 검사합니다. 업로드하지 않습니다. |
+| `npm run manual:check` | 내장 카탈로그의 형식과 크기를 검사하고 오프라인 매뉴얼을 빌드합니다. |
 | `npm run manual:preview` | 설명서를 빌드한 뒤 미리보기 서버를 시작합니다. 브라우저에서 [로컬 미리보기](http://127.0.0.1:3230/)를 여세요. |
 | `npm run manual:demo` | 앱을 빌드한 뒤 [촬영 전용 Echo](http://127.0.0.1:3232/#home)를 제공합니다. 콘솔에 예시 채팅의 주소도 표시합니다. |
 
@@ -17,42 +22,37 @@ Node.js 24.16.0 이상을 사용합니다. 저장소 루트에서 처음 한 번
 
 오프라인에서는 `manual/dist/index.html`을 직접 엽니다. 글꼴과 아이콘 사용 허가서, 스타일, 검색 색인, 그림이 모두 포함됩니다. 다른 위치로 옮길 때는 **빌드된 폴더 전체**를 함께 복사하세요. 외부 사이트의 도움말 링크를 열 때는 인터넷이 필요합니다.
 
-## Cloudflare에 직접 게시하기
+## 공개 자료 갱신
 
-저장소 루트에서 `npm run manual:check`로 배포할 파일을 확인합니다. [Wrangler 설정](../wrangler.jsonc)은 `manual/dist/`만 배포합니다. 이 디렉터리에 이전 빌드의 파일이 남아 있으면 먼저 별도 폴더로 옮기세요.
-
-운영자가 직접 게시하려면 `npx wrangler whoami`로 대상 계정을 확인하고 다음 명령을 실행합니다. 이 명령은 공개 사이트를 갱신합니다.
+각 운영 브랜치는 독립 이력을 가집니다. 기존 작업 폴더가 없으면 아래처럼 별도 폴더에서 추적합니다. 같은 이름의 로컬 브랜치가 이미 있다면 `git worktree list`에서 위치를 확인하세요.
 
 ```sh
-npx wrangler deploy --strict
+git fetch origin manual catalog
+git worktree add --track -b manual ../echo-manual origin/manual
+git worktree add --track -b catalog ../echo-catalog origin/catalog
 ```
 
-수동 배포 전에는 `npx wrangler deployments status --name echo-ai-manual`로 현재 버전을 확인하세요. 게시한 뒤에도 버전과 트래픽을 확인하고 [시작하기](https://echoai.cftm.net/), [기억 고정](https://echoai.cftm.net/chat#기억-고정), [문제 해결](https://echoai.cftm.net/troubleshooting)에서 검색, 목차 이동과 화면 확대를 확인하세요. **다음 자동 배포는 그때의 `main` 원고를 사용합니다.** 로컬에서만 수동으로 올린 내용은 덮어쓸 수 있습니다.
+1. 해당 작업 폴더에서 `git status -sb`로 브랜치와 변경을 확인합니다. 깨끗한 상태에서 `git pull --ff-only`와 `npm ci`를 실행합니다.
+2. [매뉴얼](https://github.com/kiritype/echo.ai/blob/manual/README.md)은 `npm run manual:check`와 `npm run manual:preview`로 검사합니다. [카탈로그](https://github.com/kiritype/echo.ai/blob/catalog/README.md)는 제공사 자료를 확인하고 `revision`을 올린 뒤 `npm test`와 `npm run catalog:check`로 검사합니다. 수정 전 공개본보다 기준일이 빨라지면 안 됩니다.
+3. 공개할 변경만 검토해 커밋합니다. **운영 브랜치 푸시는 즉시 배포를 시작합니다.** 매뉴얼은 `git push origin manual`, 카탈로그는 `git push origin catalog`를 사용합니다.
+4. Cloudflare에서 해당 커밋의 배포 성공을 확인합니다. 매뉴얼은 변경한 장과 검색·캡처 확대를 확인합니다. 카탈로그는 공개 JSON의 번호와 날짜를 확인하고, 지원 앱에서 **모델 목록 새로고침** 후 **원격 확인**과 단계·단가를 점검하고 설정을 적용합니다.
 
-## Cloudflare Workers Builds 연결
+[Workers Builds](https://developers.cloudflare.com/workers/ci-cd/builds/build-branches/)의 **설정 → 빌드 → 브랜치 제어**에서 `echo-ai-manual`은 `manual`, `echo-ai-catalog`는 `catalog`만 운영 브랜치로 선택합니다. 양쪽 모두 미리보기 빌드를 끕니다. 루트는 `/`, 빌드 명령은 공란, 배포 명령은 `npx wrangler deploy`입니다. 각 브랜치의 Wrangler 설정이 빌드와 게시 범위를 지정합니다.
 
-[echoai.cftm.net](https://echoai.cftm.net/)은 `echo-ai-manual` Worker의 사용자 지정 도메인입니다. 도메인은 Cloudflare 대시보드에서 관리합니다. 직접 게시와 자동 게시 모두 같은 Wrangler 설정을 사용합니다.
+## 앱 동봉본 검증
 
-| 항목 | 설정 |
-| --- | --- |
-| Git 저장소 | `kiritype/echo.ai` |
-| Worker 이름 | `echo-ai-manual` |
-| 프로덕션 브랜치 | `main` |
-| 빌드 루트 | 저장소 루트 |
-| Node.js | 24 (`.nvmrc`) |
-| Build command | 비워 둡니다. Wrangler가 `npm run manual:build`를 실행합니다. |
-| Deploy command | `npx wrangler deploy` |
-| Preview builds | 꺼짐 |
+앱의 [내장 기본값](../model-catalog.json)은 원격 조회 실패 시에도 사용합니다. [검증 규칙](../server/models/referenceSchema.ts)과 512 KiB 제한을 지키세요. 기존 형식의 단계와 단가 변경은 카탈로그만 게시하면 됩니다. 제공사 인증과 요청 형식, 새로운 종류의 단계는 앱에서 지원해야 합니다.
 
-`main`에 푸시하면 Workers Builds가 배포 명령을 실행하고 Wrangler가 매뉴얼을 새로 빌드합니다. Cloudflare 대시보드의 **설정 → 빌드**에서 위 값을 확인할 수 있습니다. 배포 범위는 `manual/dist/`뿐입니다. 로컬 앱 서버와 데이터 폴더는 포함되지 않습니다.
+배포 후보를 만들 때 두 운영 브랜치의 확인한 커밋을 기록합니다. 다음 명령으로 해당 커밋과 동봉본의 차이를 검토하세요. 차기 버전 원고와 새 캡처를 보존하면서 필요한 변경만 반영하고 `npm run manual:check`를 실행합니다.
 
-GitHub Actions는 PR과 주요 브랜치에서 `npm run manual:check`로 검증합니다. 실제 게시를 담당하는 Workers Builds와 별도로 동작하므로 GitHub에 Cloudflare 토큰을 저장할 필요가 없습니다. 공개 후 첫 화면, `/chat`, 검색, 캡처 확대와 [변경 기록](https://echoai.cftm.net/changelog)을 확인하세요.
-
-[Workers Builds 설정](https://developers.cloudflare.com/workers/ci-cd/builds/configuration/) · [빌드 브랜치](https://developers.cloudflare.com/workers/ci-cd/builds/build-branches/) · [Workers 정적 파일](https://developers.cloudflare.com/workers/static-assets/)
+```sh
+git diff origin/manual -- manual/pages manual/images manual/manual.css manual/manual.js manual/redirects.mjs manual/community.mjs
+git diff origin/catalog -- model-catalog.json
+```
 
 ## 원고와 캡처
 
-웹과 Windows 동봉본은 같은 원고를 사용합니다. 앱의 실행 방법은 Windows ZIP과 트레이 기준으로 유지하세요. 릴리스 번호는 GitHub Releases에서 관리하고, 사용자가 확인할 변경은 [변경 기록](pages/changelog.md) 맨 위에 날짜와 해당 기능 링크를 추가하세요. 최신 본문은 판명이나 버전 비교 없이 현재 메뉴를 안내합니다.
+정식 공개 시 웹 설명서와 Windows 동봉본의 원고와 캡처를 맞춥니다. 앱의 실행 방법은 Windows ZIP과 트레이 기준으로 유지하세요. 릴리스 번호는 GitHub Releases에서 관리하고, 사용자가 확인할 변경은 [변경 기록](pages/changelog.md) 맨 위에 날짜와 해당 기능 링크를 추가하세요. 최신 본문은 판명이나 버전 비교 없이 현재 메뉴를 안내합니다.
 
 | 장 | 본문에 쓰는 캡처 파일명 (.jpg) |
 | --- | --- |

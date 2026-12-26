@@ -1,9 +1,10 @@
+import { t, locale } from '../../i18n/index.ts'
 import { useId } from 'react'
 import type { ModelInfo } from '../../../shared/types.ts'
 import { limits } from '../../../shared/models/modelCatalog.ts'
 import { useCostDisplay } from '../../shared/ui/CostDisplay.tsx'
 
-const number = (n: number) => n.toLocaleString('ko-KR')
+const number = (n: number) => n.toLocaleString(locale())
 export function InputBudget({
   info,
   input,
@@ -32,11 +33,15 @@ export function InputBudget({
     <div className="input-budget">
       <label className="sp-slider">
         <span>
-          입력 한도<output>{Number.isSafeInteger(input) ? number(input) : '—'} 토큰</output>
+          {t('context.budget.inputLimit')}
+          <output>
+            {Number.isSafeInteger(input) ? number(input) : '—'}
+            {t('context.budget.tokenUnit')}
+          </output>
         </span>
         <input
           type="range"
-          aria-label="입력 한도"
+          aria-label={t('context.budget.inputLimit')}
           min={1024}
           max={ceiling}
           step={1}
@@ -53,22 +58,22 @@ export function InputBudget({
         <span>1,024</span>
         <span>
           {maxInput === undefined
-            ? '모델 최대 미확인'
-            : (info.contextWindow ? '출력 예약 후 최대 ' : '최대 ') + number(maxInput)}
+            ? t('context.budget.unknownMax')
+            : (info.contextWindow ? t('context.budget.availableInput') : t('context.budget.maximum')) +
+              number(maxInput)}
         </span>
       </small>
       <small id={hint} className="input-advice">
-        {maxInput === undefined && '목록을 조회하거나 모델의 입력 한도를 확인해 직접 입력하세요. '}
-        {local
-          ? '긴 입력은 메모리 사용량과 응답 대기 시간을 늘릴 수 있습니다. 로드한 크기를 확인하세요.'
-          : '실제 전송량이 늘면 요금과 응답 대기 시간이 늘 수 있습니다.'}
+        {maxInput === undefined && t('context.budget.manualEntryHint')}
+        {local ? t('context.budget.localMemoryWarning') : t('context.budget.costWarning')}
         {!local && price !== undefined && Number.isSafeInteger(input) && input >= 1024 && (
           <>
-            {' '}
-            입력 한도까지 사용 시 약 <b>{money((input * price) / 1e6)}</b> (출력·캐시 할인·도구 요금 제외).
+            {t('context.budget.estimateAtLimit')}
+            <b>{money((input * price) / 1e6)}</b>
+            {t('context.budget.excludedCosts')}
           </>
-        )}{' '}
-        한도에 가까우면 토큰 추정 오차로 요청이 실패할 수 있습니다.
+        )}
+        {t('context.budget.estimationWarning')}
       </small>
     </div>
   )

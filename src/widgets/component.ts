@@ -1,3 +1,4 @@
+import { t } from '../i18n/index.ts'
 import { createElement, type ReactNode } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { statusFields } from '../../shared/widgets/statusFields.ts'
@@ -35,7 +36,7 @@ export function renderWidget(source: string, components: Component[], state: Wid
   } catch (error) {
     const { name, props } = widgetInputs(source)
     const component = components.find((item) => item.name === name)
-    requireSyntax(component, '등록되지 않은 컴포넌트입니다. ' + name)
+    requireSyntax(component, t('widgets.unknownComponentPrefix') + name)
     const fields = component.tuple ? statusFields(props, component.tuple) : undefined
     return {
       kind: 'summary' as const,
@@ -43,10 +44,10 @@ export function renderWidget(source: string, components: Component[], state: Wid
       props,
       fields,
       reason: component.tuple
-        ? '배열을 화면에 그리려면 검토한 React 컴포넌트를 준비하세요.'
+        ? t('widgets.arrayNeedsReact')
         : error instanceof Error
           ? error.message
-          : '이 JSX 문법은 지원하지 않습니다.',
+          : t('widgets.invalidJsx'),
     }
   }
 }
@@ -56,8 +57,8 @@ export function renderWidget(source: string, components: Component[], state: Wid
 export function renderComponent(source: string, components: Component[], state: WidgetState) {
   const { name, props } = invocation(source)
   const component = components.find((item) => item.name === name)
-  requireSyntax(component, '등록되지 않은 컴포넌트입니다. ' + name)
-  requireSyntax(!component.tuple, '튜플은 검토된 React 컴포넌트에서 사용할 수 있습니다.')
+  requireSyntax(component, t('widgets.unknownComponentPrefix') + name)
+  requireSyntax(!component.tuple, t('widgets.tupleNeedsReact'))
   const root = parse(component.code)
   const values = new Map<string, Scalar>()
   const setters = new Map<string, string>()
@@ -68,14 +69,14 @@ export function renderComponent(source: string, components: Component[], state: 
   function value(node: Syntax): Scalar {
     const result = evaluate(node)
     budget -= String(result).length + 1
-    requireSyntax(budget >= 0, '표현식이 너무 깁니다.')
+    requireSyntax(budget >= 0, t('widgets.expressionTooLong'))
     return result
   }
 
   function evaluate(node: Syntax): Scalar {
     switch (node.type) {
       case 'Identifier':
-        requireSyntax(values.has(node.name), '알 수 없는 변수입니다. ' + node.name)
+        requireSyntax(values.has(node.name), t('widgets.unknownVariablePrefix') + node.name)
         return values.get(node.name)!
       case 'MemberExpression':
         requireSyntax(!node.computed && node.object.type === 'Identifier' && node.object.name === propsName)
@@ -110,7 +111,7 @@ export function renderComponent(source: string, components: Component[], state: 
           case '!==':
             return a !== b
           default:
-            throw new Error('지원하지 않는 연산자입니다.')
+            throw new Error(t('widgets.unsupportedOperator'))
         }
       }
       default:
@@ -148,7 +149,7 @@ export function renderComponent(source: string, components: Component[], state: 
     if (node.type === 'JSXFragment') return node.children.map(render)
     if (node.type !== 'JSXElement') return value(node)
     const { name: tag, attributes: attrs } = node.openingElement
-    requireSyntax(tags.has(tag.name), '지원하지 않는 태그입니다. ' + tag.name)
+    requireSyntax(tags.has(tag.name), t('widgets.unsupportedTagPrefix') + tag.name)
     const output: Record<string, unknown> = {}
     for (const attr of attrs) {
       requireSyntax(attr.type === 'JSXAttribute' && attr.name.type === 'JSXIdentifier')
@@ -163,7 +164,7 @@ export function renderComponent(source: string, components: Component[], state: 
             call?.type === 'CallExpression' &&
             target &&
             call.arguments.length === 1,
-          '버튼에는 onClick={() => setValue(value + 1)} 형식만 지원합니다.',
+          t('widgets.buttonHandlerHint'),
         )
         output['data-action'] = actions.push([target, value(call.arguments[0])]) - 1
       } else if (key === 'style') {
@@ -177,7 +178,7 @@ export function renderComponent(source: string, components: Component[], state: 
         }
         output.style = style
       } else {
-        requireSyntax(attributes.has(key), '지원하지 않는 속성입니다. ' + key)
+        requireSyntax(attributes.has(key), t('widgets.unsupportedPropPrefix') + key)
         output[key] = attr.value ? value(expr ?? attr.value) : true
       }
     }
@@ -201,7 +202,7 @@ export function renderComponent(source: string, components: Component[], state: 
     if (tree.type === 'BlockStatement') {
       const statements = tree.body.slice()
       const last = statements.pop()
-      requireSyntax(last?.type === 'ReturnStatement' && last.argument, 'return으로 JSX를 반환하세요.')
+      requireSyntax(last?.type === 'ReturnStatement' && last.argument, t('widgets.returnJsxHint'))
       for (const statement of statements) {
         requireSyntax(statement.type === 'VariableDeclaration')
         statement.declarations.forEach(declare)

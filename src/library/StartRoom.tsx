@@ -1,3 +1,4 @@
+import { t } from '../i18n/index.ts'
 import { useState } from 'react'
 import type { Bot, Catalog as State, RoomSelection, VaultItem } from '../../shared/types.ts'
 import { useWork } from './useWork.tsx'
@@ -17,15 +18,15 @@ export function StartRoom({
   const [selected, choose] = useState(initial ?? library.bots[0]?.id)
   const card = library.bots.find((b) => b.id === selected)
   const { work, pending, refreshError, refreshing } = useWork(card, 'start')
-  if (!library.bots.length) return <div className="empty">먼저 대화 목록에서 작품을 만들거나 가져오세요.</div>
+  if (!library.bots.length) return <div className="empty">{t('library.createStoryFirst')}</div>
   return (
     <div className="stack start-room">
       <label className="field">
-        작품
+        {t('library.story')}
         <select value={card?.id ?? ''} onChange={(e) => choose(e.target.value)}>
           {!card && (
             <option value="" disabled>
-              선택한 작품이 없습니다. 다시 선택하세요.
+              {t('library.selectionMissing')}
             </option>
           )}
           {library.bots.map((b) => (

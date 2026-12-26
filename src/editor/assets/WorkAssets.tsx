@@ -1,3 +1,4 @@
+import { t } from '../../i18n/index.ts'
 import { useEffect, useMemo, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Images, Link2 } from 'lucide-react'
@@ -42,22 +43,14 @@ export function WorkAssets({ fieldId, text, assets, change }: Props) {
     const start = field.selectionStart
     const next = text.slice(0, start) + markdown + text.slice(field.selectionEnd)
     if (next.length > field.maxLength) {
-      fail('이미지 경로를 추가하면 입력 한도를 넘습니다. 내용을 줄여 주세요.')
+      fail(t('editor.image.pathTooLong'))
       return
     }
     const conflicts = bindings.filter(({ path, url }) => {
       const old = snapshots.get(galleryKey(path))
       return old && old.url !== url
     })
-    if (
-      conflicts.length &&
-      !confirm(
-        '이미 연결된 경로 ' +
-          conflicts.length +
-          '개의 그림을 교체할까요? 같은 경로를 쓰는 다른 문구에도 적용됩니다.',
-      )
-    )
-      return
+    if (conflicts.length && !confirm(t('editor.image.confirmReplacePaths', conflicts.length))) return
     apply(bindings, next)
     requestAnimationFrame(() => {
       field.focus()
@@ -70,14 +63,14 @@ export function WorkAssets({ fieldId, text, assets, change }: Props) {
         <button
           className="secondary"
           type="button"
-          title="선택한 이미지를 ![](/images/이슬/1/95.png) 형식으로 넣습니다."
+          title={t('editor.image.markdownHint')}
           onClick={() => {
             fail('')
             pick(true)
           }}
         >
           <Images size={15} />
-          이미지 삽입
+          {t('editor.image.insert')}
         </button>
         {!!(linked || missing) && (
           <button
@@ -89,8 +82,9 @@ export function WorkAssets({ fieldId, text, assets, change }: Props) {
             }}
           >
             <Link2 size={14} />
-            연결 {linked}장{!!missing && <b>미연결 {missing}개</b>}
-            <span>{missing ? '경로 확인 및 연결' : '경로 확인'}</span>
+            {t('editor.image.linkedCount', linked)}
+            {!!missing && <b>{t('editor.image.unlinkedCount', missing)}</b>}
+            <span>{missing ? t('editor.image.checkAndLink') : t('editor.image.checkPaths')}</span>
           </button>
         )}
       </div>
@@ -166,24 +160,22 @@ function AssetReview({
   }, [items, snapshots, text])
   const count = additions + (replace ? changed : 0)
   return (
-    <Modal title="이미지 경로 확인" close={close}>
+    <Modal title={t('editor.image.checkTitle')} close={close}>
       {!items ? (
-        <p className={error ? 'error' : 'hint'}>{error || '이미지 목록을 읽고 있습니다.'}</p>
+        <p className={error ? 'error' : 'hint'}>{error || t('editor.image.loadingList')}</p>
       ) : (
         <div className="stack">
-          <p className="hint">
-            이 입력란의 경로와 일치하는 그림을 확인하세요. 연결한 그림은 작품을 저장하면 Echo 작품 ZIP에
-            포함됩니다.
-          </p>
+          <p className="hint">{t('editor.image.linkHint')}</p>
           {!!missing.length && (
             <div className="error work-assets-missing">
-              이미지를 찾을 수 없는 경로 {missing.length}개<div>{missing.map(assetPath).join('\n')}</div>
+              {t('editor.image.missingPaths', missing.length)}
+              <div>{missing.map(assetPath).join('\n')}</div>
             </div>
           )}
           {!!changed && (
             <label className="row">
               <input type="checkbox" checked={replace} onChange={(e) => setReplace(e.target.checked)} />
-              같은 경로의 기존 그림 {changed}장을 현재 이미지로 교체
+              {t('editor.image.replaceMatching', changed)}
             </label>
           )}
           {!!rows.length && (
@@ -191,16 +183,22 @@ function AssetReview({
               {rows.slice(0, limit).map((row) => (
                 <div className="row" key={row.path}>
                   <img loading="lazy" src={row.url} alt="" />
-                  {row.changed && <img loading="lazy" src={row.replacement?.url} alt="교체 후보" />}
+                  {row.changed && (
+                    <img loading="lazy" src={row.replacement?.url} alt={t('editor.image.candidate')} />
+                  )}
                   <span>{assetPath(row.path)}</span>
                   <small>
-                    {row.added ? '추가 예정' : row.changed && replace ? '교체 예정' : '기존 유지'}
+                    {row.added
+                      ? t('editor.image.pendingAdd')
+                      : row.changed && replace
+                        ? t('editor.image.pendingReplace')
+                        : t('editor.image.keepExisting')}
                   </small>
                 </div>
               ))}
               {rows.length > limit && (
                 <button className="secondary" type="button" onClick={() => show(limit + 60)}>
-                  더 보기 · {limit}/{rows.length}
+                  {t('editor.image.showMore', limit, rows.length)}
                 </button>
               )}
             </div>
@@ -208,7 +206,7 @@ function AssetReview({
           <div className="row">
             <span className="spacer" />
             <button type="button" className="secondary" onClick={close}>
-              닫기
+              {t('common.close')}
             </button>
             <button
               type="button"
@@ -223,7 +221,7 @@ function AssetReview({
                 )
               }
             >
-              {count}장 연결
+              {t('editor.image.linkSelected', count)}
             </button>
           </div>
         </div>

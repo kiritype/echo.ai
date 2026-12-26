@@ -1,11 +1,40 @@
+import { t } from '../../i18n/index.ts'
 import { Cable, Cpu, Layers, Split, Triangle, Orbit, Sparkles, Asterisk } from 'lucide-react'
 import { providers, type Provider } from '../../../shared/types.ts'
 
+export function isProvider(id: string): id is Provider {
+  return Object.hasOwn(providers, id)
+}
+
 export const quickProviders = [
-  { id: 'lmstudio', name: 'LM Studio', hint: '로컬 · 1234' },
-  { id: 'strata', name: providers.strata, hint: '로컬 · 8080' },
-  { id: 'openrouter', name: providers.openrouter, hint: '브라우저 승인 · 키' },
-  { id: 'google', name: providers.google, hint: 'Gemini API 키' },
+  {
+    id: 'lmstudio',
+    name: 'LM Studio',
+    get hint() {
+      return t('connection.quick.lmStudioPort')
+    },
+  },
+  {
+    id: 'strata',
+    name: providers.strata,
+    get hint() {
+      return t('connection.quick.strataPort')
+    },
+  },
+  {
+    id: 'openrouter',
+    name: providers.openrouter,
+    get hint() {
+      return t('connection.quick.openRouterAuth')
+    },
+  },
+  {
+    id: 'google',
+    name: providers.google,
+    get hint() {
+      return t('setup.service.geminiKey')
+    },
+  },
   { id: 'vertex', name: providers.vertex, hint: 'Google Cloud' },
 ] as const
 export type QuickProvider = (typeof quickProviders)[number]['id']

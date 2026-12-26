@@ -359,7 +359,7 @@ test('an existing v2 work and conversation survive additive upgrade, room change
   const patch = { baseUpdated: before.updated, guestCharacters: [guest], guestImages: staged.images }
   await api(path + '/guests', { ...patch, guestCharacters: [{ ...guest, name: before.prefs.userName }] }, 400)
   let room: Room = await api(path + '/guests', patch)
-  await api(path + '/guests', patch, 400)
+  await api(path + '/guests', patch, 409)
   await api('bots', staged, 400)
   await api(
     path + '/prefs',

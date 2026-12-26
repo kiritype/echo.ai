@@ -16,7 +16,6 @@ import type {
   RoomInfo,
   Settings,
   Turn,
-  TurnChunk,
   TurnRecallMode,
 } from '../../shared/types.ts'
 import { loreCounts, type TokenReceipt } from '../../shared/chat/tokenReceipt.ts'
@@ -41,6 +40,14 @@ import { labValues, mergeLabs, roomOverrides, type LegacyLabSettings } from '../
 import { changeVault, readVault, roomCopies, syncProfile } from '../works/vault.ts'
 import type { VaultCommand } from '../../shared/vault.ts'
 import { checkRoomCast, preserveExpressions } from '../works/actors.ts'
+import {
+  excludedNames,
+  keepGuestEdits,
+  keepManualLinks,
+  registerDiscoveries,
+  retainDiscoveries,
+} from '../works/discoveredPeople.ts'
+import type { RecordingChunk } from '../memory/extraction.ts'
 import {
   checkAssetConflicts,
   displayAssets,
@@ -180,9 +187,14 @@ const defaults: Settings = {
 // Apply the old shipped defaults in memory only. A later explicit choice of
 // six turns must survive restarts, even if the user also selects 4,096 again.
 const legacyInterval = 6
-type StoredSettings = Partial<Settings> & LegacyLabSettings & { explicitInterval?: boolean }
+type StoredSettings = Partial<Settings> &
+  LegacyLabSettings & {
+    explicitInterval?: boolean
+    illustration?: unknown
+  }
 
-function restoredSettings({ explicitInterval, distinguishNamesakes, ...stored }: StoredSettings): Settings {
+function restoredSettings(raw: StoredSettings): Settings {
+  const { explicitInterval, distinguishNamesakes, illustration: _retired, ...stored } = raw
   const settings = { ...defaults, ...stored, labs: labValues({ labs: stored.labs, distinguishNamesakes }) }
   // Upgrade only the unmodified cumulative default, without rewriting a user's existing profile.
   if (settings.memoryPrompt === cumulativePrompt) settings.memoryPrompt = defaultPrompts.memoryPrompt
@@ -229,7 +241,14 @@ function initialSettings(library: Bot[]): Settings {
 
 function readPrefs(raw: string): Pick<Room, 'prefs' | 'openingNames'> {
   // Room-only metadata must not travel in preferences that users can copy or export.
-  const { model: _legacyModel, openingNames, formerPersonas: _formerPersonas, ...saved } = JSON.parse(raw)
+  const {
+    model: _legacyModel,
+    openingNames,
+    formerPersonas: _formerPersonas,
+    excludedAutoNames: _excludedAutoNames,
+    illustrations: _retired,
+    ...saved
+  } = JSON.parse(raw)
   if (saved.labs) {
     const labs = roomOverrides(saved.labs)
     if (labs) saved.labs = labs
@@ -310,9 +329,8 @@ function renamePersona(
   const before = characterNameKey(previous)
   const after = characterNameKey(next)
   if (before === after) return
+  former.add(before)
   const conflict = new Error('이 방의 미등록 인물과 페르소나의 이름이 겹칩니다. 다른 이름을 사용하세요.')
-  if (db.prepare('SELECT 1 FROM scene_appearances WHERE room_id=? AND subject=?').get(roomId, 'npc:' + after))
-    throw conflict
   const speakers = db.prepare(`SELECT speaker.value AS name FROM turns t
     JOIN turn_chunks c ON t.id=c.answer_id, json_each(c.body,'$.unregistered') speaker
     WHERE t.room_id=?`)
@@ -326,7 +344,6 @@ function renamePersona(
   function check(name: unknown) {
     const key = characterNameKey(String(name))
     if (key === after && !former.has(after)) throw conflict
-    if (key === before) former.add(before)
   }
   for (const row of edges.iterate(roomId, 'room:' + roomId)) {
     if (!row.from_id) check(row.from_name)
@@ -356,7 +373,6 @@ export class Store {
   db: DatabaseSync
   settings: Settings
   onCommit?: () => void
-  afterCommit?: () => void
   onSettings?: (value: Settings) => void
   constructor(filename: string | DatabaseSync) {
     this.db = typeof filename === 'string' ? new DatabaseSync(filename) : filename
@@ -398,7 +414,6 @@ export class Store {
       const result = operation()
       this.db.exec('COMMIT')
       this.onCommit?.()
-      this.afterCommit?.()
       return result
     } catch (error) {
       this.settings = previous
@@ -413,7 +428,6 @@ export class Store {
     const labs = mergeLabs({ labs: s.labs, distinguishNamesakes }, this.settings)
     // A tab opened before cost preferences were added may omit them on save.
     if (!s.costDisplay && this.settings.costDisplay) s.costDisplay = this.settings.costDisplay
-    if (!s.illustration && this.settings.illustration) s.illustration = this.settings.illustration
     const settings = resolveSettings({ ...s, labs }, this.settings)
     this.write(() => {
       if (s.connections) {
@@ -677,6 +691,9 @@ export class Store {
     )
     return new Set(names.all(id).map((row) => String(row.value)))
   }
+  recordingExclusions(id: string) {
+    return new Set([...this.formerPersonaNames(id), ...excludedNames(this.db, id)])
+  }
   roomSettings(id: string) {
     const row = this.db.prepare('SELECT bot_id,title,updated,prefs FROM rooms WHERE id=?').get(id)
     if (!row) throw new Error('채팅방을 찾을 수 없습니다.')
@@ -794,9 +811,7 @@ export class Store {
     if (source && (source.botId !== bot.id || count < 0 || count > source.count))
       throw new Error('분기할 작품이나 대화 위치를 확인하세요.')
     const id = randomUUID()
-    const prefs = source
-      ? { ...source.prefs, illustrations: undefined }
-      : initialPrefs(this.settings, this.db, selection, bot.roomDefaults)
+    const prefs = source?.prefs ?? initialPrefs(this.settings, this.db, selection, bot.roomDefaults)
     checkRoomCast(bot, prefs)
     const title = source ? source.title.slice(0, 95) + ' (분기)' : bot.title
     const ranges: NameRange[] = []
@@ -829,19 +844,13 @@ export class Store {
           ...prefs,
           openingNames,
           formerPersonas: source ? [...this.formerPersonaNames(source.id)] : undefined,
+          excludedAutoNames: source ? [...excludedNames(this.db, source.id)] : undefined,
         }),
       )
     this.replaceAfter(id, 0, turns, source ? { copied: source.turnAssets ?? {} } : undefined)
     writeMemory(this.db, id, memory)
     if (source) {
       copyChunks(this.db, id, source, original.memory, memory.memory)
-      // Share only completed files. The new room starts hidden and has its own
-      // turn IDs, so an edit or a future redraw never changes the source.
-      this.db.prepare(`INSERT INTO scene_illustrations(turn_id,image,width,height,prompt)
-        SELECT dst.id,i.image,i.width,i.height,i.prompt FROM turns src
-        JOIN scene_illustrations i ON src.id=i.turn_id
-        JOIN turns dst ON dst.room_id=? AND dst.position=src.position
-        WHERE src.room_id=? AND i.image IS NOT NULL`).run(id,source.id)
       // Branches have fresh IDs. Only copied answers inherit a rule, independently of the parent.
       this.db
         .prepare(
@@ -859,6 +868,7 @@ export class Store {
         const snapshot = remap(JSON.parse(String(v.value)))
         put.run('room:' + id, v.date, v.note, stringify(snapshot), v.pos)
       }
+      retainDiscoveries(this.db, { ...source, id }, completedTurns(source.messages, count))
     } else this.version('room:' + id, '첫 장면', memory)
     return this.room(id)
   }
@@ -898,6 +908,7 @@ export class Store {
           '대화 삭제 전 기억으로 복원',
           'restore',
         )
+      retainDiscoveries(this.db, room, completedTurns(room.messages, pos))
       return this.room(id)
     })
   }
@@ -950,6 +961,10 @@ export class Store {
       const room = this.room(id)
       this.saveMemory(room, this.at(room, pos - turns.length), '메시지 변경 전 기억으로 복원', 'restore')
     }
+    if (pos - turns.length < Number(row.count) && JSON.parse(String(row.prefs)).guestCharacters?.length) {
+      const room = this.room(id)
+      retainDiscoveries(this.db, room, completedTurns(room.messages, pos - turns.length), true)
+    }
   }
   savePrefs(
     room: Pick<Room, 'id' | 'botId' | 'updated' | 'prefs' | 'openingNames'>,
@@ -962,8 +977,11 @@ export class Store {
       const former = this.formerPersonaNames(room.id)
       if (room.prefs.userName !== prefs.userName)
         renamePersona(this.db, room.id, room.prefs.userName, prefs.userName, former)
+      const excluded = excludedNames(this.db, room.id)
       const saved = {
         ...prefs,
+        guestCharacters: keepGuestEdits(room.prefs, prefs, excluded),
+        excludedAutoNames: excluded.size ? [...excluded] : undefined,
         openingNames: room.openingNames,
         formerPersonas: former.size ? [...former] : undefined,
       }
@@ -978,7 +996,7 @@ export class Store {
     snapshot: MemorySnapshot,
     note: string,
     source: 'manual' | 'model' | 'restore' = 'manual',
-    chunks: TurnChunk[] = [],
+    chunks: RecordingChunk[] = [],
   ) {
     if (snapshot.processed > room.count) throw new Error('현재 대화 범위를 벗어난 기억입니다.')
     if (source === 'manual') {
@@ -1001,9 +1019,13 @@ export class Store {
     }
     return this.write(() => {
       writeMemory(this.db, room.id, snapshot)
-      recordChunks(this.db, room, chunks)
+      recordChunks(this.db, room, chunks.map(({ discoveries: _, ...chunk }) => chunk))
       this.db.prepare('UPDATE rooms SET updated=max(updated+1,?) WHERE id=?').run(Date.now(), room.id)
-      return this.version(owner, note, snapshot, position)
+      const revision = this.version(owner, note, snapshot, position)
+      if (source === 'manual') keepManualLinks(this.db, room, snapshot.memory)
+      if (source === 'model' && chunks.some((c) => c.discoveries?.length))
+        registerDiscoveries(this.db, room, this.bot(room.botId), this.formerPersonaNames(room.id), chunks)
+      return revision
     })
   }
 }

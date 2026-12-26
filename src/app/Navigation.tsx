@@ -1,3 +1,4 @@
+import { t } from '../i18n/index.ts'
 import {
   ChevronDown,
   FolderOpen,
@@ -10,10 +11,10 @@ import {
 import { isSettingsTab } from '../settings/SettingsNavigation.tsx'
 
 const resources = {
-  actors: ['캐릭터', UsersRound],
-  gallery: ['이미지', Images],
-  personas: ['페르소나', UserRound],
-  notes: ['유저노트', NotebookPen],
+  actors: ['common.character', UsersRound],
+  gallery: ['common.image', Images],
+  personas: ['common.persona', UserRound],
+  notes: ['common.userNotes', NotebookPen],
 } as const
 
 export function isResource(page: string): page is keyof typeof resources {
@@ -40,14 +41,14 @@ type Props = {
 export function Navigation({ page, navigate, conversation, returning }: Props) {
   const active = isResource(page)
   return (
-    <nav className="resource-nav" aria-label="주요 메뉴">
+    <nav className="resource-nav" aria-label={t('navigation.mainNavigation')}>
       <button
         aria-current={!active ? 'page' : undefined}
         onClick={conversation}
-        title={returning ? '채팅으로 돌아가기' : '대화 목록'}
+        title={returning ? t('navigation.backToChat') : t('navigation.chatList')}
       >
         <MessagesSquare size={16} />
-        대화
+        {t('common.chat')}
       </button>
       {Object.entries(resources).map(([route, [name, Icon]]) => (
         <button
@@ -57,24 +58,24 @@ export function Navigation({ page, navigate, conversation, returning }: Props) {
           onClick={() => navigate(route)}
         >
           <Icon size={16} />
-          {name}
+          {t(name)}
         </button>
       ))}
       <label className={'resource-picker' + (active ? ' current' : '')}>
         <FolderOpen size={16} />
-        {active ? resources[page][0] : '보관함'}
+        {active ? t(resources[page][0]) : t('navigation.vault')}
         <ChevronDown size={14} />
         <select
-          aria-label="보관함"
+          aria-label={t('navigation.vault')}
           value={active ? page : ''}
           onChange={(event) => navigate(event.currentTarget.value)}
         >
           <option disabled value="">
-            보관함
+            {t('navigation.vault')}
           </option>
           {Object.entries(resources).map(([route, [name]]) => (
             <option key={route} value={route}>
-              {name}
+              {t(name)}
             </option>
           ))}
         </select>

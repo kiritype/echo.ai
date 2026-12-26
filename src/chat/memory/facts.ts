@@ -1,3 +1,4 @@
+import { t } from '../../i18n/index.ts'
 import { currentFact, factKey, type Memory } from '../../../shared/types.ts'
 
 export type Fact = Memory['facts'][number]
@@ -5,13 +6,20 @@ export type Fact = Memory['facts'][number]
 export function factPeriod(fact: Fact) {
   const start =
     fact.validFrom === undefined
-      ? '시점 미상'
+      ? t('memory.unknownPeriod')
       : fact.validFrom === 0
-        ? '첫 장면부터'
-        : fact.validFrom + '턴부터'
-  if (fact.pending) return fact.validFrom === undefined ? '확인 대기' : fact.validFrom + '턴 제안'
+        ? t('memory.sinceOpening')
+        : t('memory.sinceTurn', fact.validFrom)
+  if (fact.pending)
+    return fact.validFrom === undefined
+      ? t('memory.pendingReview')
+      : t('memory.suggestedAtTurn', fact.validFrom)
   if (fact.validUntil === undefined) return start
-  return start + ' · ' + (fact.validUntil === 0 ? '첫 장면' : fact.validUntil + '턴') + '에 종료'
+  return t(
+    'memory.periodEnded',
+    start,
+    fact.validUntil === 0 ? t('common.openingScene') : t('chat.turn', fact.validUntil),
+  )
 }
 
 export function replacedFacts(facts: Fact[], candidate: Fact) {

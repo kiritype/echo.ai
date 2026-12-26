@@ -3,6 +3,7 @@ import test from 'node:test'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { characterLabels, relationPair, sameEndpoint } from '../shared/characters/characterNames.ts'
+import { workTitleParticipant } from '../shared/characters/people.ts'
 import {
   cleanRelation,
   nextRelation,
@@ -23,6 +24,20 @@ const edge = {
   label: '친구',
   detail: '',
 }
+
+test('room title suggestions follow the room choice and never replace a named character ID', () => {
+  const guest = { ...twins[0], portable: true }
+  const suggestions = (title: string, people: typeof twins, useWorkTitle?: boolean) =>
+    relationPeople(people, '나', [], workTitleParticipant(title, { useWorkTitle }, people))
+  assert.deepEqual(suggestions('별빛 시뮬레이터', [guest]).suggestions, ['서하'])
+  assert.deepEqual(suggestions('하늘', [guest]).suggestions, ['서하', '하늘'])
+  assert.deepEqual(suggestions('하늘', [guest], false).suggestions, ['서하'])
+  assert.deepEqual(suggestions('하늘', [twins[0]]).suggestions, ['서하'])
+  assert.deepEqual(suggestions('하늘', [twins[0]], true).suggestions, ['서하', '하늘'])
+  const named = suggestions('서하', [guest], true)
+  assert.deepEqual(named.suggestions, ['서하'])
+  assert.equal(named.select('to', '서하').toId, guest.id)
+})
 
 test('relation suggestions keep duplicate names distinct, including direction changes', () => {
   const people = relationPeople(twins, '나', [])

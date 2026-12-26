@@ -1,3 +1,4 @@
+import { t, locale, localizeMessage } from '../../i18n/index.ts'
 import { useEffect, useState } from 'react'
 import { Check, History } from 'lucide-react'
 import type { Bot, Revision } from '../../../shared/types.ts'
@@ -9,20 +10,21 @@ export function VersionChanges({ draft, saved }: { draft: Bot; saved: Bot }) {
   return (
     <details>
       <summary>
-        현재 초안과 비교 · {changed.length ? '다른 항목 ' + changed.length + '개' : '모두 동일'}
+        {t('editor.history.compareDraft') + ' '}
+        {changed.length ? t('editor.history.differenceCount', changed.length) : t('editor.history.allEqual')}
       </summary>
       <ul className="editor-diff">
         {sections
           .filter((section) => section !== '이력')
           .map((section) => (
             <li key={section} className="row">
-              <b>{sectionLabels[section]}</b>
+              <b>{t(sectionLabels[section])}</b>
               {changed.includes(section) ? (
-                <strong>변경됨</strong>
+                <strong>{t('editor.history.changed')}</strong>
               ) : (
                 <span className="row">
                   <Check size={14} />
-                  동일
+                  {t('editor.history.unchanged')}
                 </span>
               )}
             </li>
@@ -56,13 +58,13 @@ export function VersionHistory({
         if (response.status === 404) return setHistory([])
         const data = await response.json()
         if (!response.ok || !Array.isArray(data))
-          throw new Error(data.error || '저장 이력을 불러오지 못했습니다.')
+          throw new Error(data.error || t('editor.history.loadFailed'))
         if (controller.signal.aborted) return
         setHistory(data)
         compare(data.find((item) => item.id === compared?.id) ?? data[0])
       } catch (err) {
         if (!controller.signal.aborted)
-          setError(err instanceof Error ? err.message : '저장 이력을 불러오지 못했습니다.')
+          setError(err instanceof Error ? err.message : t('editor.history.loadFailed'))
       }
     }
     void load()
@@ -72,29 +74,26 @@ export function VersionHistory({
   if (error)
     return (
       <div role="alert" className="error">
-        {error}
+        {localizeMessage(error)}
       </div>
     )
   if (!history)
     return (
       <div role="status" className="hint">
-        이력을 불러오는 중…
+        {t('history.loading')}
       </div>
     )
-  if (!history.length)
-    return <div className="hint">변경 사항을 저장하면 이곳에서 이전 버전을 불러올 수 있습니다.</div>
+  if (!history.length) return <div className="hint">{t('editor.history.emptyHint')}</div>
   return (
     <>
-      <div className="hint">
-        이전 버전을 불러오면 편집 중인 내용을 덮어씁니다. 저장을 눌러야 변경 사항이 적용됩니다.
-      </div>
+      <div className="hint">{t('editor.history.restoreHint')}</div>
       {history.map((revision) => {
         const { id, date, note, value } = revision
         return (
           <div className="panel editor-version" key={id}>
             <button type="button" aria-pressed={id === compared?.id} onClick={() => compare(revision)}>
               <History size={16} />
-              {new Date(date).toLocaleString('ko-KR')} · {note || value.title}
+              {new Date(date).toLocaleString(locale())} · {note || value.title}
             </button>
             {id === compared?.id && (
               <div className="stack">
@@ -103,8 +102,13 @@ export function VersionHistory({
                   <div>
                     <strong>{value.title}</strong>
                     <div className="hint">
-                      등장인물 {value.characters.length} · 로어북 {value.lore.length} · 이미지{' '}
-                      {value.images.filter((image) => !image.retired).length} · JSX {value.components.length}
+                      {t(
+                        'editor.history.contents',
+                        value.characters.length,
+                        value.lore.length,
+                        value.images.filter((image) => !image.retired).length,
+                        value.components.length,
+                      )}
                     </div>
                   </div>
                 </div>
@@ -112,7 +116,8 @@ export function VersionHistory({
                 {value.prompt && <div className="editor-history-text">{value.prompt}</div>}
                 <VersionChanges draft={draft} saved={value} />
                 <button type="button" className="secondary" onClick={() => restore(value)}>
-                  <History size={16} />이 버전 불러오기
+                  <History size={16} />
+                  {t('history.loadVersion')}
                 </button>
               </div>
             )}

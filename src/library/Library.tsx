@@ -1,3 +1,4 @@
+import { t, locale } from '../i18n/index.ts'
 import { useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { labEnabled } from '../../labs/registry.ts'
 import { Portrait } from '../shared/ui/Portrait.tsx'
@@ -33,7 +34,7 @@ export function Recent({ room, bot, select }: { room: RoomInfo; bot: CardSummary
       <Portrait bot={bot} />
       <span>
         <b>{room.title}</b>
-        <small>{room.last || '새로운 대화'}</small>
+        <small>{room.last || t('library.newConversation')}</small>
       </span>
     </button>
   )
@@ -72,11 +73,11 @@ function shortDescription(text: string) {
 function when(time: number) {
   const date = new Date(time)
   if (date.toDateString() === new Date().toDateString())
-    return date.toLocaleTimeString('ko-KR', {
+    return date.toLocaleTimeString(locale(), {
       hour: '2-digit',
       minute: '2-digit',
     })
-  return date.toLocaleDateString('ko-KR', {
+  return date.toLocaleDateString(locale(), {
     month: 'long',
     day: 'numeric',
     ...(date.getFullYear() !== new Date().getFullYear() ? { year: 'numeric' } : {}),
@@ -89,7 +90,7 @@ function SessionRow({
   chat,
   remove,
 }: Pick<Props, 'chat' | 'remove'> & { room: RoomInfo; bot: CardSummary; job?: Job }) {
-  const last = room.last || '새로운 대화'
+  const last = room.last || t('library.newConversation')
   return (
     <div className="conversation">
       <button className="open-room" onClick={() => chat(room.id)} title={room.title + ' · ' + bot.title}>
@@ -104,18 +105,18 @@ function SessionRow({
           {room.parentPosition != null && (
             <span className="branch-mark">
               <GitBranch size={12} />
-              분기 당시 {room.parentPosition}번째 메시지
+              {t('library.branchMessageNumber', room.parentPosition)}
             </span>
           )}
           {job && (running(job) || job.issue || Date.now() - (job.ended ?? 0) < 60000) && (
-            <span className="job-state">{jobLabel(job)}</span>
+            <span className="job-state">{t(jobLabel(job))}</span>
           )}
         </span>
       </button>
       <button
         className="icon"
-        title="채팅방 삭제"
-        aria-label={room.title + ' 채팅방 삭제'}
+        title={t('library.deleteRoom')}
+        aria-label={room.title + t('library.deleteNamedRoomSuffix')}
         disabled={running(job)}
         onClick={() => remove('rooms', room.id)}
       >
@@ -144,8 +145,8 @@ function WorkCard({
     <article className="work-card" aria-label={bot.title}>
       <button
         className="work-cover"
-        title={bot.title + ' · 세션 보기'}
-        aria-label={bot.title + ' 세션 보기'}
+        title={bot.title + t('library.viewSessionsSuffix')}
+        aria-label={bot.title + t('library.viewSessionsLabelSuffix')}
         aria-pressed={selected}
         onClick={choose}
       >
@@ -154,14 +155,14 @@ function WorkCard({
           <b>{bot.title}</b>
           <small>
             {!!bot.tags.length && <span>{bot.tags.join(' · ')}</span>}
-            세션 {count}개
+            {t('library.sessionCount', count)}
           </small>
         </span>
       </button>
       <button
         className="icon work-bookmark"
-        title="즐겨찾기"
-        aria-label={bot.title + ' 즐겨찾기'}
+        title={t('common.favorite')}
+        aria-label={bot.title + t('library.favoriteSuffix')}
         aria-pressed={bot.favorite}
         onClick={() => favorite(bot)}
       >
@@ -169,19 +170,20 @@ function WorkCard({
       </button>
       <button
         className="icon work-info"
-        title="작품 정보"
-        aria-label={bot.title + ' 작품 정보'}
+        title={t('library.storyInfo')}
+        aria-label={bot.title + t('library.storyInfoSuffix')}
         onClick={() => show(bot)}
       >
         <Info size={16} />
       </button>
       <div className="work-buttons">
         <button onClick={() => start(bot)}>
-          <MessageCirclePlus size={16} />새 채팅
+          <MessageCirclePlus size={16} />
+          {t('chat.newChat')}
         </button>
-        <button onClick={() => edit(bot)} title="작품 편집">
+        <button onClick={() => edit(bot)} title={t('library.editStory')}>
           <Pencil size={15} />
-          편집
+          {t('common.edit')}
         </button>
       </div>
     </article>
@@ -236,22 +238,22 @@ export function Library({
     <div className="desk" data-tab={tab}>
       <div className="desk-heading row">
         <h2>
-          내 작품 <small>{works.length}</small>
+          {t('library.myStories')} <small>{works.length}</small>
         </h2>
-        <div className="library-tabs" role="group" aria-label="작품과 세션">
+        <div className="library-tabs" role="group" aria-label={t('library.storiesAndSessions')}>
           <button aria-pressed={tab === 'works'} onClick={() => switchTab('works')}>
-            작품 <span>{works.length}</span>
+            {t('library.story')} <span>{works.length}</span>
           </button>
           <button aria-pressed={tab === 'rooms'} onClick={() => switchTab('rooms')}>
-            세션 <span>{sessions.length}</span>
+            {t('library.session')} <span>{sessions.length}</span>
           </button>
         </div>
         <div className="spacer" />
         {refresh && (
           <button
             className="icon"
-            title="대화 목록 새로고침"
-            aria-label="대화 목록 새로고침"
+            title={t('library.refreshChatList')}
+            aria-label={t('library.refreshChatList')}
             onClick={refresh}
           >
             <RefreshCw size={16} />
@@ -259,33 +261,40 @@ export function Library({
         )}
         <button
           className="secondary favorite-switch"
-          title="즐겨찾기"
-          aria-label="즐겨찾기"
+          title={t('common.favorite')}
+          aria-label={t('common.favorite')}
           aria-pressed={stars}
           onClick={toggleStars}
         >
           <Bookmark size={16} fill={stars ? 'currentColor' : 'none'} />
-          <span>즐겨찾기</span>
+          <span>{t('common.favorite')}</span>
         </button>
-        <button className="secondary" title="작품 가져오기" aria-label="작품 가져오기" onClick={importWork}>
+        <button
+          className="secondary"
+          title={t('library.importStory')}
+          aria-label={t('library.importStory')}
+          onClick={importWork}
+        >
           <Upload size={16} />
-          <span>작품 가져오기</span>
+          <span>{t('library.importStory')}</span>
         </button>
         <button
           className="primary"
-          title="작품 만들기"
-          aria-label="작품 만들기"
+          title={t('library.createStory')}
+          aria-label={t('library.createStory')}
           onClick={() => edit(blank())}
         >
           <Plus size={18} />
-          <span>작품 만들기</span>
+          <span>{t('library.createStory')}</span>
         </button>
       </div>
-      <section className="session-shelf" aria-label="세션 목록">
+      <section className="session-shelf" aria-label={t('library.sessions')}>
         <div className="session-heading row">
-          <h2 title={selected?.title}>{selected?.title || (needle ? '검색한 세션' : '최근 세션')}</h2>
+          <h2 title={selected?.title}>
+            {selected?.title || (needle ? t('library.matchingSessions') : t('library.recentSessions'))}
+          </h2>
           <small>{sessions.length}</small>
-          {selected && <button onClick={() => select('')}>전체 보기</button>}
+          {selected && <button onClick={() => select('')}>{t('common.viewAll')}</button>}
         </div>
         <div
           className="conversation-list"
@@ -307,14 +316,15 @@ export function Library({
           {!sessions.length && (
             <div className="session-empty stack">
               <MessagesSquare size={24} />
-              <span>{needle ? '일치하는 세션이 없습니다.' : '아직 세션이 없습니다.'}</span>
+              <span>{needle ? t('library.noMatchingSessions') : t('library.noSessions')}</span>
               {selected ? (
                 <button className="secondary" onClick={() => start(selected)}>
-                  <MessageCirclePlus size={16} />새 채팅
+                  <MessageCirclePlus size={16} />
+                  {t('chat.newChat')}
                 </button>
               ) : (
                 <button className="secondary return-works" onClick={() => switchTab('works')}>
-                  작품 보기
+                  {t('library.viewStory')}
                 </button>
               )}
             </div>
@@ -323,7 +333,7 @@ export function Library({
       </section>
       <section
         className="work-browser"
-        aria-label="작품 목록"
+        aria-label={t('library.storyList')}
         ref={gallery}
         onScroll={(e) => {
           position.current.works = e.currentTarget.scrollTop
@@ -356,25 +366,25 @@ export function Library({
             {needle ? <Search size={30} /> : <BookOpen size={30} />}
             <h3>
               {needle
-                ? '일치하는 대화나 작품이 없습니다.'
+                ? t('library.noMatchingStories')
                 : stars
-                  ? '즐겨찾기한 작품이 없습니다.'
-                  : '첫 작품을 준비하세요'}
+                  ? t('library.noFavorites')
+                  : t('library.firstStoryHint')}
             </h3>
             {!bots.length && !needle && !stars && (
               <>
                 <div className="row">
                   <button className="primary" onClick={() => edit(blank())}>
                     <Plus size={16} />
-                    작품 만들기
+                    {t('library.createStory')}
                   </button>
                   <button className="secondary" onClick={importWork}>
                     <Upload size={16} />
-                    작품 가져오기
+                    {t('library.importStory')}
                   </button>
                 </div>
                 <button className="example-work" onClick={example}>
-                  예시 작품 ‘자정의 주파수’ 추가
+                  {t('library.addSampleStory')}
                 </button>
               </>
             )}
@@ -411,15 +421,16 @@ export function Details({
       <div className="stack detail-body">
         <div className="row">
           <button className="primary" onClick={() => start(bot)}>
-            <MessageCirclePlus size={17} />새 채팅
+            <MessageCirclePlus size={17} />
+            {t('chat.newChat')}
           </button>
           <button className="secondary" onClick={() => edit(bot)}>
             <Pencil size={16} />
-            편집
+            {t('common.edit')}
           </button>
           <button
             className="secondary"
-            title="즐겨찾기"
+            title={t('common.favorite')}
             aria-pressed={bot.favorite}
             onClick={() => favorite(bot)}
           >
@@ -430,14 +441,14 @@ export function Details({
           <div className="detail-intro">
             {intro !== bot.description.trim() && (
               <div className="row">
-                <b>작품 소개</b>
+                <b>{t('library.description')}</b>
                 <span className="spacer" />
                 <button
                   className="detail-toggle"
                   aria-expanded={showIntro}
                   onClick={() => setShowIntro(!showIntro)}
                 >
-                  {showIntro ? '접기' : '소개 더 보기'}
+                  {showIntro ? t('common.collapse') : t('library.expandDescription')}
                   {showIntro ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
                 </button>
               </div>
@@ -456,19 +467,19 @@ export function Details({
       <div className="detail-management row">
         <button className="secondary" onClick={exportWork}>
           <Download size={16} />
-          작품 내보내기
+          {t('library.exportStory')}
         </button>
         <button className="secondary" disabled={!!rooms.length} onClick={() => remove('bots', bot.id)}>
           <Trash2 size={16} />
-          작품 삭제
+          {t('library.deleteStory')}
         </button>
-        {!!rooms.length && <small>세션이 남아 있는 작품은 삭제할 수 없습니다.</small>}
+        {!!rooms.length && <small>{t('library.cannotDeleteWithSessions')}</small>}
       </div>
       {cast.length > 0 && (
-        <section className="detail-cast" aria-label="등장인물">
+        <section className="detail-cast" aria-label={t('library.cast')}>
           <div className="row">
-            <b>등장인물</b>
-            <small>{cast.length}명</small>
+            <b>{t('library.cast')}</b>
+            <small>{t('common.peopleCount', cast.length)}</small>
             <span className="spacer" />
             {cast.length > previewCount && (
               <button
@@ -476,7 +487,7 @@ export function Details({
                 aria-expanded={showCast}
                 onClick={() => setShowCast(!showCast)}
               >
-                {showCast ? '접기' : '전체 보기'}
+                {showCast ? t('common.collapse') : t('common.viewAll')}
                 {showCast ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
               </button>
             )}
@@ -499,7 +510,7 @@ export function Details({
       )}
       {rooms.length > 0 && (
         <>
-          <b>이어서 대화하기</b>
+          <b>{t('library.continueChat')}</b>
           {rooms.map((room) => (
             <Recent bot={bot} key={room.id} room={room} select={() => chat(room.id)} />
           ))}

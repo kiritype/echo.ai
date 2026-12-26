@@ -1,3 +1,4 @@
+import { t } from '../i18n/index.ts'
 import type { Ref } from 'react'
 import { History, BookOpen, Users, ListStart, IdCard, ScrollText, CodeXml, Images } from 'lucide-react'
 import { sectionGroups, sectionLabels, type Section } from './editorState.ts'
@@ -26,10 +27,10 @@ export function EditorNavigation({
   switchTab,
 }: Props & { activeTab: Ref<HTMLButtonElement> }) {
   return (
-    <nav className="editor-nav" aria-label="편집 항목">
+    <nav className="editor-nav" aria-label={t('editor.navigation.editSection')}>
       {sectionGroups.map(({ title, items }) => (
-        <div key={title} className="editor-nav-group" role="group" aria-label={title}>
-          <h3>{title}</h3>
+        <div key={title} className="editor-nav-group" role="group" aria-label={t(title)}>
+          <h3>{t(title)}</h3>
           {items.map((section) => {
             const Icon = icons[section]
             return (
@@ -41,7 +42,7 @@ export function EditorNavigation({
                 onClick={() => switchTab(section)}
               >
                 <Icon size={16} />
-                {sectionLabels[section]}
+                {t(sectionLabels[section])}
                 {counts[section] !== undefined && <span>{counts[section]}</span>}
               </button>
             )
@@ -55,12 +56,16 @@ export function EditorNavigation({
 export function EditorSelector({ tab, counts, switchTab }: Props) {
   return (
     <div className="editor-selector">
-      <select aria-label="편집 항목" value={tab} onChange={(e) => switchTab(e.target.value as Section)}>
+      <select
+        aria-label={t('editor.navigation.editSection')}
+        value={tab}
+        onChange={(e) => switchTab(e.target.value as Section)}
+      >
         {sectionGroups.map(({ title, items }) => (
-          <optgroup key={title} label={title}>
+          <optgroup key={title} label={t(title)}>
             {items.map((section) => (
               <option key={section} value={section}>
-                {sectionLabels[section]}
+                {t(sectionLabels[section])}
                 {counts[section] === undefined ? '' : ' · ' + counts[section]}
               </option>
             ))}

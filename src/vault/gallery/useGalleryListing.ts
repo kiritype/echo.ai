@@ -1,13 +1,15 @@
+import { locale } from '../../i18n/index.ts'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { galleryKey, type Gallery } from '../../../shared/works/gallery.ts'
 import { folderTemplates, under } from './galleryPaths.ts'
 
-const collator = new Intl.Collator('ko', { numeric: true })
 export const pageSize = 60
 
 export type GalleryListing = ReturnType<typeof useGalleryListing>
 
 export function useGalleryListing(gallery: Gallery | undefined, folder: string) {
+  const language = locale()
+  const collator = useMemo(() => new Intl.Collator(language, { numeric: true }), [language])
   const [query, search] = useState('')
   const [selection, select] = useState(new Set<string>())
   const [page, jump] = useState(0)
@@ -15,9 +17,9 @@ export function useGalleryListing(gallery: Gallery | undefined, folder: string) 
   const scroller = useRef<HTMLDivElement>(null)
   const sorted = useMemo(
     () => gallery?.items.slice().sort((a, b) => collator.compare(a.path, b.path)) ?? [],
-    [gallery],
+    [gallery, collator],
   )
-  const folders = useMemo(() => gallery?.folders.slice().sort(collator.compare) ?? [], [gallery])
+  const folders = useMemo(() => gallery?.folders.slice().sort(collator.compare) ?? [], [gallery, collator])
   const term = galleryKey(query.trim())
   const imagesHere = useMemo(() => sorted.filter((i) => under(i.path, folder)), [sorted, folder])
   const templates = useMemo(() => folderTemplates(folder, imagesHere), [folder, imagesHere])

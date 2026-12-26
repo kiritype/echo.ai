@@ -1,3 +1,5 @@
+import { defaultMessage } from '../../../shared/i18n.ts'
+import { localizeMessage } from '../../i18n/index.ts'
 import type { Room } from '../../../shared/types.ts'
 
 // Preview and generation share the same target. A blank instruction still
@@ -23,11 +25,18 @@ export async function localFetch(url: string, options?: RequestInit) {
   return response
 }
 
-export class PinShortfallError extends Error {}
-export class ConflictError extends Error {}
-export class RequestRejectedError extends Error {}
+class ApiError extends Error {
+  original: string
+  constructor(source: string) {
+    super(localizeMessage(source))
+    this.original = source
+  }
+}
+export class PinShortfallError extends ApiError {}
+export class ConflictError extends ApiError {}
+export class RequestRejectedError extends ApiError {}
 
-export class HistoryShortfallError extends Error {
+export class HistoryShortfallError extends ApiError {
   historyShortfall: number
   constructor(message: string, tokens: number) {
     super(message)
@@ -48,17 +57,33 @@ export async function request<T>(path: string, body?: unknown, signal?: AbortSig
         },
   )
   if (!response.headers.get('content-type')?.includes('application/json'))
-    throw Error('로컬 서버의 응답을 확인해 주세요.')
+    throw new ApiError(defaultMessage('common.invalidServerResponse'))
   const data = await response.json()
+  if (response.ok) return data
+  const message = typeof data?.error === 'string' ? data.error : ''
+  if (data?.validation && typeof data.validation.field === 'string') {
+    const detail = data.validation.detail || defaultMessage('error.response.invalidInput')
+    throw new RequestRejectedError([data.validation.field, detail].filter(Boolean).join(' '))
+  }
   if (response.status === 409 && Number.isSafeInteger(data.pinShortfall) && data.pinShortfall > 0)
-    throw new PinShortfallError(data.error || '고정한 원문을 모두 담을 수 없습니다.')
+    throw new PinShortfallError(message || defaultMessage('chat.pinsExceedLimit'))
   if (response.status === 409 && Number.isSafeInteger(data.historyShortfall) && data.historyShortfall > 0)
-    throw new HistoryShortfallError(data.error || '직전 대화를 포함할 수 없습니다.', data.historyShortfall)
-  if (response.status === 409) throw new ConflictError(data.error || '다른 창에서 내용이 변경되었습니다.')
-  if (response.status === 400) throw new RequestRejectedError(data.error || '처리할 수 없습니다.')
-  if (!response.ok) throw Error(data.error || '처리할 수 없습니다.')
-  return data
+    throw new HistoryShortfallError(
+      message || defaultMessage('chat.previousExchangeUnavailable'),
+      data.historyShortfall,
+    )
+  if (response.status === 409) throw new ConflictError(message || defaultMessage('common.concurrentChange'))
+  if (response.status === 400)
+    throw new RequestRejectedError(message || defaultMessage('common.requestFailed'))
+  throw new ApiError(message || defaultMessage('common.requestFailed'))
+}
+export function errorSource(e: unknown) {
+  return e instanceof ApiError
+    ? e.original
+    : e instanceof Error
+      ? e.message
+      : defaultMessage('common.tryAgainHint')
 }
 export function errorText(e: unknown) {
-  return e instanceof Error ? e.message : '다시 시도해 주세요.'
+  return localizeMessage(errorSource(e))
 }

@@ -313,6 +313,29 @@ test('Google and Vertex send the chosen thinking level only to supported Gemini 
   }
 })
 
+test('AI Studio sends all five Helium levels, preserves provider defaults and filters stale levels', async (t) => {
+  const reply = () => Response.json({ candidates: [{ content: { parts: [{ text: 'answer' }] } }] })
+  for (const model of ['gemini-helium', 'gemini-4-helium', 'models/gemini-4-helium']) {
+    const google = { ...config, provider: 'google' as const, model }
+    const initial = await run(t, reply(), google)
+    assert.equal(initial.body.generationConfig.thinkingConfig, undefined)
+    for (const reasoningEffort of ['minimal', 'low', 'medium', 'high', 'xhigh']) {
+      const saved = modelSchema.parse({ ...google, reasoningEffort })
+      const { body } = await run(t, reply(), saved)
+      assert.deepEqual(body.generationConfig.thinkingConfig, { thinkingLevel: reasoningEffort.toUpperCase() })
+      assert.equal(body.generationConfig.maxOutputTokens, google.maxTokens)
+    }
+  }
+  for (const model of ['gemini-4-carbon', 'gemini-helium-preview', 'gemini-4-helium-custom']) {
+    const { body } = await run(t, reply(), { provider: 'google', model, reasoningEffort: 'minimal' })
+    assert.equal(body.generationConfig.thinkingConfig, undefined)
+  }
+  const openai = await run(t, Response.json({ choices: [{ message: { content: 'answer' } }] }), {
+    reasoningEffort: 'xhigh',
+  })
+  assert.equal(openai.body.reasoning_effort, undefined)
+})
+
 test('OpenAI applies effort without inflating the completion budget or sending it to unrelated models', async (t) => {
   const reply = () => Response.json({ choices: [{ message: { content: 'answer' } }] })
   const { body } = await run(t, reply(), { reasoningEffort: 'high' })

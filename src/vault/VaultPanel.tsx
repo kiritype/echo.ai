@@ -1,3 +1,4 @@
+import { t, locale, useLocale } from '../i18n/index.ts'
 import { useLayoutEffect, useState } from 'react'
 import { ArrowUpRight, Check, Copy, NotebookPen, Star, Trash2, UserRound, X } from 'lucide-react'
 import type { Vault, VaultItem, VaultKind } from '../../shared/types.ts'
@@ -18,6 +19,7 @@ type Draft = Omit<VaultItem, 'id' | 'version'>
 type Command<T> = T extends unknown ? Omit<T, 'revision'> : never
 
 function Avatar({ item }: { item: Draft }) {
+  useLocale()
   return item.avatar ? (
     <img className="vault-photo" alt="" src={item.avatar} />
   ) : (
@@ -32,6 +34,7 @@ function Avatar({ item }: { item: Draft }) {
 }
 
 export function VaultPanel({ kind, onChange, onDirty, onStart }: Props) {
+  useLocale()
   const { vault, setVault, error, warn } = useVault()
   const index = useVaultIndex()
   const {
@@ -54,10 +57,10 @@ export function VaultPanel({ kind, onChange, onDirty, onStart }: Props) {
   useLayoutEffect(() => {
     onDirty(dirty)
   }, [dirty, onDirty])
-  if (!vault) return <p className={error ? 'error' : 'hint'}>{error || '보관함을 여는 중…'}</p>
+  if (!vault) return <p className={error ? 'error' : 'hint'}>{error || t('vault.copy.loading')}</p>
 
   const persona = kind === 'persona'
-  const label = persona ? '페르소나' : '유저노트'
+  const label = persona ? t('common.persona') : t('common.userNotes')
   const items = vault.items.filter((item) => item.kind === kind)
   const folders = vault.folders.filter((f) => f.kind === kind)
   const filter = folders.find((f) => f.id === folder)
@@ -84,7 +87,7 @@ export function VaultPanel({ kind, onChange, onDirty, onStart }: Props) {
     setReplacement(undefined)
   }
   function leave() {
-    if (busy || (dirty && !confirm('저장하지 않은 변경 사항을 버릴까요?'))) return false
+    if (busy || (dirty && !confirm(t('vault.action.confirmDiscard')))) return false
     reset()
     return true
   }
@@ -108,7 +111,7 @@ export function VaultPanel({ kind, onChange, onDirty, onStart }: Props) {
     setDraft({ ...form, ...patch })
   }
   async function image(file: File) {
-    wait('사진을 올리는 중…')
+    wait(t('vault.action.uploadingPhoto'))
     try {
       edit({ avatar: await upload(file) })
     } catch (e) {
@@ -120,7 +123,7 @@ export function VaultPanel({ kind, onChange, onDirty, onStart }: Props) {
   async function save(command: Command<VaultCommand>) {
     warn('')
     notify('')
-    wait('저장 중…')
+    wait(t('common.saving'))
     try {
       const result = await request<{ vault: Vault; id: string }>('vault', { ...command, revision })
       const { id, vault: next } = result
@@ -130,19 +133,17 @@ export function VaultPanel({ kind, onChange, onDirty, onStart }: Props) {
       if (command.op === 'folder' || command.op === 'dropFolder') {
         setFolder(command.op === 'folder' ? id : '')
         select(undefined)
-        notify(
-          command.op === 'folder' ? '폴더를 저장했습니다.' : '폴더를 삭제하고 항목을 미분류로 옮겼습니다.',
-        )
+        notify(command.op === 'folder' ? t('vault.folder.saved') : t('vault.folder.deleted'))
       } else {
         select(command.op === 'remove' ? undefined : id)
         const entry = next.items.find((item) => item.id === id)
         if (folder !== '*' && entry) setFolder(entry.folderId ?? '')
         notify(
           command.op === 'primary'
-            ? '새 채팅의 대표 페르소나를 변경했습니다.'
+            ? t('persona.primaryChanged')
             : command.op === 'remove'
-              ? '삭제했습니다. 기존 방의 사본은 유지됩니다.'
-              : '저장했습니다. 기존 방의 사본은 유지됩니다.',
+              ? t('vault.item.deleted')
+              : t('vault.item.saved'),
         )
         if (next.primaryId !== vault?.primaryId || id === next.primaryId) await onChange()
       }
@@ -158,7 +159,7 @@ export function VaultPanel({ kind, onChange, onDirty, onStart }: Props) {
         <VaultIndex
           {...{ index, label, folders, items, add, leave, reset, error }}
           dirty={dirty || replacement !== undefined}
-          placeholder={persona ? '이름, 역할, 내용 검색' : '제목, 내용 검색'}
+          placeholder={persona ? t('persona.searchPlaceholder') : t('note.searchPlaceholder')}
           saveFolder={(draft) => save({ op: 'folder', kind, ...draft })}
           dropFolder={(id) => save({ op: 'dropFolder', id })}
         >
@@ -173,36 +174,53 @@ export function VaultPanel({ kind, onChange, onDirty, onStart }: Props) {
               <Avatar item={item} />
               <span>
                 <strong>{persona ? item.userName : item.title}</strong>
-                <small>{persona ? item.title : item.content || '내용 없음'}</small>
+                <small>{persona ? item.title : item.content || t('editor.lore.emptyContent')}</small>
               </span>
-              {item.id === vault.primaryId && <Star size={15} fill="currentColor" aria-label="대표" />}
+              {item.id === vault.primaryId && (
+                <Star size={15} fill="currentColor" aria-label={t('persona.primaryBadge')} />
+              )}
             </button>
           ))}
           {!shown.length && (
-            <small>{items.length ? '일치하는 항목이 없습니다.' : '첫 ' + label + '를 추가해 보세요.'}</small>
+            <small>
+              {items.length
+                ? t('vault.list.noMatches')
+                : persona
+                  ? t('persona.addFirst')
+                  : t('note.addFirst')}
+            </small>
           )}
         </VaultIndex>
         <fieldset className="stack vault-form" disabled={!!folderDraft}>
           {!form ? (
             <>
-              <div className="hint">목록에서 {label}를 선택하거나 추가하세요.</div>
+              <div className="hint">{persona ? t('persona.selectOrAdd') : t('note.selectOrAdd')}</div>
               <button type="button" className="secondary" onClick={() => onStart()}>
-                새 채팅 <ArrowUpRight size={14} />
+                {t('chat.newChat') + ' '}
+                <ArrowUpRight size={14} />
               </button>
             </>
           ) : (
             <>
               <div className="row">
-                <h3>{active ? label + ' 편집' : '새 ' + label}</h3>
-                {draft && <small>수정 중</small>}
+                <h3>
+                  {persona
+                    ? active
+                      ? t('chat.editPersona')
+                      : t('persona.create')
+                    : active
+                      ? t('note.edit')
+                      : t('note.create')}
+                </h3>
+                {draft && <small>{t('common.editing')}</small>}
                 <span className="spacer" />
                 {active && replacement === undefined && (
                   <>
                     <button
                       type="button"
                       className="icon"
-                      title="사본 만들기"
-                      aria-label="사본 만들기"
+                      title={t('vault.item.duplicate')}
+                      aria-label={t('vault.item.duplicate')}
                       onClick={() => add(active)}
                     >
                       <Copy size={16} />
@@ -210,8 +228,8 @@ export function VaultPanel({ kind, onChange, onDirty, onStart }: Props) {
                     <button
                       type="button"
                       className="icon"
-                      title="삭제"
-                      aria-label={label + ' 삭제'}
+                      title={t('common.delete')}
+                      aria-label={t('common.deleteNamed', label)}
                       onClick={() => {
                         if (leave()) {
                           select(active.id)
@@ -226,16 +244,16 @@ export function VaultPanel({ kind, onChange, onDirty, onStart }: Props) {
               </div>
               {active && replacement !== undefined ? (
                 <div className="stack panel">
-                  <strong>‘{active.title}’ 삭제</strong>
+                  <strong>{t('vault.item.deleteNamed', active.title)}</strong>
                   {isPrimary && !others.length ? (
-                    <p>마지막 페르소나입니다. 다른 페르소나를 먼저 추가하세요.</p>
+                    <p>{t('persona.lastRemaining')}</p>
                   ) : (
                     <>
                       {isPrimary && (
                         <label className="field">
-                          다음 대표 페르소나
+                          {t('persona.nextPrimary')}
                           <select value={replacement} onChange={(e) => setReplacement(e.target.value)}>
-                            <option value="">새 대표 선택</option>
+                            <option value="">{t('persona.choosePrimary')}</option>
                             {others.map((p) => (
                               <option key={p.id} value={p.id}>
                                 {p.userName} · {p.title}
@@ -244,12 +262,12 @@ export function VaultPanel({ kind, onChange, onDirty, onStart }: Props) {
                           </select>
                         </label>
                       )}
-                      <p>이미 대화에 복사한 내용은 유지됩니다.</p>
+                      <p>{t('vault.item.keepCopies')}</p>
                     </>
                   )}
                   <div className="row">
                     <button type="button" className="secondary" onClick={reset}>
-                      취소
+                      {t('common.cancel')}
                     </button>
                     {(!isPrimary || others.length > 0) && (
                       <button
@@ -260,7 +278,7 @@ export function VaultPanel({ kind, onChange, onDirty, onStart }: Props) {
                           save({ op: 'remove', id: active.id, replacement: replacement || undefined })
                         }
                       >
-                        삭제 확정
+                        {t('vault.item.confirmDelete')}
                       </button>
                     )}
                   </div>
@@ -277,7 +295,7 @@ export function VaultPanel({ kind, onChange, onDirty, onStart }: Props) {
                               {isPrimary ? (
                                 <strong className="vault-badge">
                                   <Star size={14} fill="currentColor" />
-                                  대표 페르소나
+                                  {t('persona.primary')}
                                 </strong>
                               ) : (
                                 <button
@@ -287,19 +305,19 @@ export function VaultPanel({ kind, onChange, onDirty, onStart }: Props) {
                                   onClick={() => active && save({ op: 'primary', id: active.id })}
                                 >
                                   <Star size={14} />
-                                  대표로 설정
+                                  {t('persona.setPrimary')}
                                 </button>
                               )}
-                              <small>새 방 기본값</small>
+                              <small>{t('persona.newChatDefault')}</small>
                             </div>
                             <div className="row">
-                              <Picker label="사진 선택" pick={image} />
+                              <Picker label={t('persona.choosePhoto')} pick={image} />
                               {form.avatar && (
                                 <button
                                   type="button"
                                   className="icon"
-                                  title="이미지 지우기"
-                                  aria-label="이미지 지우기"
+                                  title={t('persona.clearImage')}
+                                  aria-label={t('persona.clearImage')}
                                   onClick={() => edit({ avatar: '' })}
                                 >
                                   <X size={16} />
@@ -312,9 +330,9 @@ export function VaultPanel({ kind, onChange, onDirty, onStart }: Props) {
                       <div className={persona ? 'fields' : 'stack'}>
                         {persona && (
                           <label className="field">
-                            극중 이름
+                            {t('persona.roleName')}
                             <input
-                              placeholder="예시 · 서하"
+                              placeholder={t('persona.roleNameExample')}
                               maxLength={100}
                               value={form.userName}
                               onChange={(e) => edit({ userName: e.target.value })}
@@ -322,22 +340,22 @@ export function VaultPanel({ kind, onChange, onDirty, onStart }: Props) {
                           </label>
                         )}
                         <label className="field">
-                          {persona ? '보관용 이름' : '노트 제목'}
+                          {persona ? t('persona.displayName') : t('common.noteTitle')}
                           <input
                             maxLength={100}
                             value={form.title}
-                            placeholder={persona ? '예시 · 심야 방송 작가' : '노트 제목'}
+                            placeholder={persona ? t('persona.displayNameExample') : t('common.noteTitle')}
                             onChange={(e) => edit({ title: e.target.value })}
                           />
                         </label>
                       </div>
                       <label className="field">
-                        폴더
+                        {t('vault.folder.label')}
                         <select
                           value={form.folderId ?? ''}
                           onChange={(e) => edit({ folderId: e.target.value || null })}
                         >
-                          <option value="">미분류</option>
+                          <option value="">{t('common.uncategorized')}</option>
                           {folders.map((f) => (
                             <option key={f.id} value={f.id}>
                               {f.name}
@@ -348,33 +366,38 @@ export function VaultPanel({ kind, onChange, onDirty, onStart }: Props) {
                     </div>
                     <label className="field">
                       <span className="row">
-                        {persona ? '인물 설명' : '노트 내용'}
+                        {persona ? t('persona.description') : t('note.content')}
                         <span className="spacer" />
-                        <small>{form.content.length.toLocaleString()}자</small>
+                        <small>
+                          {t('common.characterCount', form.content.length.toLocaleString(locale()))}
+                        </small>
                       </span>
                       <textarea
                         value={form.content}
                         rows={persona ? 5 : 8}
                         maxLength={10000}
-                        placeholder="모델에 전달할 내용"
+                        placeholder={t('vault.item.modelContent')}
                         onChange={(e) => edit({ content: e.target.value })}
                       />
                     </label>
                   </div>
-                  <small>
-                    {persona
-                      ? '대화 모델에는 극중 이름과 설명만 전달합니다. 사진과 보관용 이름은 화면에만 표시됩니다.'
-                      : '선택한 유저노트의 제목과 내용만 방에 복사합니다. 채팅방 전용 노트는 따로 유지됩니다.'}
-                  </small>
+                  <small>{persona ? t('persona.privacyHint') : t('note.copyHint')}</small>
                   <div className="row vault-buttons">
                     <button
                       type="button"
                       className="vault-preview-link"
                       disabled={dirty || !active}
-                      title={dirty ? '먼저 변경 사항을 저장하세요' : '이 ' + label + '를 선택한 새 채팅 열기'}
+                      title={
+                        dirty
+                          ? t('vault.item.saveFirst')
+                          : persona
+                            ? t('persona.startChat')
+                            : t('note.startChat')
+                      }
                       onClick={() => active && onStart({ kind, id: active.id })}
                     >
-                      새 채팅 <ArrowUpRight size={14} />
+                      {t('chat.newChat') + ' '}
+                      <ArrowUpRight size={14} />
                     </button>
                     <span className="spacer" />
                     <button
@@ -386,7 +409,7 @@ export function VaultPanel({ kind, onChange, onDirty, onStart }: Props) {
                         if (!active) select(undefined)
                       }}
                     >
-                      취소
+                      {t('common.cancel')}
                     </button>
                     <button
                       type="button"
@@ -395,7 +418,7 @@ export function VaultPanel({ kind, onChange, onDirty, onStart }: Props) {
                       onClick={() => save({ ...form, op: 'save', id: active?.id })}
                     >
                       <Check size={16} />
-                      저장
+                      {t('common.save')}
                     </button>
                   </div>
                 </>

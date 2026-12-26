@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from 'react'
+import { t } from '../../i18n/index.ts'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
   withPage,
   type MessageRange,
@@ -9,7 +10,11 @@ import type { Room } from '../../../shared/types.ts'
 import { errorText, request } from '../../shared/api/api.ts'
 
 // Keep loaded pages local. App owns the authoritative room after each write.
-export function useTranscriptData(source: ReadingRoom) {
+export function useTranscriptData(source: ReadingRoom, change: (room: Room) => void) {
+  const update = useRef(change)
+  useLayoutEffect(() => {
+    update.current = change
+  }, [change])
   const [cache, setCache] = useState<{ source: Room; room: ReadingRoom }>()
   const room = cache?.source === source ? cache.room : source
   const loadPage = useCallback(
@@ -27,9 +32,9 @@ export function useTranscriptData(source: ReadingRoom) {
     async (signal: AbortSignal) => {
       const full = await request<Room>('rooms/' + source.id, undefined, signal)
       if (signal.aborted) return
-      if (full.id !== source.id || full.updated !== source.updated)
-        throw Error('대화가 변경되었습니다. 채팅방을 다시 열어 주세요.')
-      setCache({ source, room: full })
+      if (full.id !== source.id || full.updated < source.updated) throw Error(t('chat.conversationChanged'))
+      if (full.updated > source.updated) update.current(full)
+      else setCache({ source, room: full })
     },
     [source],
   )

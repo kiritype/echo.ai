@@ -1,3 +1,4 @@
+import { t } from '../../i18n/index.ts'
 import { History, Pin, Trash2 } from 'lucide-react'
 import { currentFact } from '../../../shared/types.ts'
 import {
@@ -36,10 +37,10 @@ export function MemoryFacts({
     const replaced = replacedFacts(facts, fact)
     if (replaced.length) {
       const message = [
-        '다음 기억의 사용을 끝내고 선택한 내용으로 바꿀까요?',
-        ...replaced.map((f) => (f.pinned ? '• 고정 · ' : '• ') + f.content),
+        t('memory.confirmReplaceFact'),
+        ...replaced.map((f) => (f.pinned ? t('memory.pinnedBullet') : '• ') + f.content),
       ]
-      if (replaced.some((f) => f.pinned)) message.push('새 기억에도 고정을 유지합니다.')
+      if (replaced.some((f) => f.pinned)) message.push(t('memory.keepPin'))
       if (!confirm(message.join('\n'))) return
     }
     edit(applyFact(facts, fact, turn))
@@ -49,42 +50,43 @@ export function MemoryFacts({
       {!!pending.length && (
         <section className="stack fact-suggestions">
           <div>
-            <strong>확인이 필요한 변경 {pending.length}개</strong>
-            <p className="hint">변경을 적용하고 기억을 저장할 때까지 기존 기억을 사용합니다.</p>
+            <strong>{t('memory.pendingChangesCount', pending.length)}</strong>
+            <p className="hint">{t('memory.pendingChangesHint')}</p>
           </div>
           {pending.map((fact) => {
             const replaced = replacedFacts(facts, fact)
             return (
               <article className="panel stack" key={fact.id}>
                 <div className="row memory-between">
-                  <strong>{factLabel(fact) || '기억 변경'}</strong>
+                  <strong>{factLabel(fact) || t('memory.factChange')}</strong>
                   <small>{factPeriod(fact)}</small>
                 </div>
                 {replaced.map((current) => (
                   <div key={current.id}>
                     <small>
-                      현재 기억{current.pinned && ' · 고정'}
-                      {current.manual && ' · 직접 작성'}
+                      {t('memory.currentFact')}
+                      {current.pinned && t('memory.pinnedSuffix')}
+                      {current.manual && t('memory.manualSuffix')}
                     </small>
                     <p>{current.content}</p>
                   </div>
                 ))}
-                {!replaced.length && <small>바꿀 기억이 없어 새 기억으로 추가할 수 있습니다.</small>}
+                {!replaced.length && <small>{t('memory.addAsNewHint')}</small>}
                 <div>
-                  <small className="fact-highlight">변경 제안</small>
+                  <small className="fact-highlight">{t('memory.suggestion')}</small>
                   <p>{fact.content}</p>
                   {!!fact.keywords.length && <small>{fact.keywords.join(' · ')}</small>}
                 </div>
                 <div className="row fact-actions">
                   <button className="secondary" disabled={busy} onClick={() => remove(fact.id)}>
-                    제안 거절
+                    {t('memory.rejectSuggestion')}
                   </button>
                   <button
                     className="secondary fact-highlight"
                     disabled={busy || replaced.some(incompleteFact)}
                     onClick={() => activate(fact)}
                   >
-                    {replaced.length ? '변경 적용' : '새 기억으로 추가'}
+                    {replaced.length ? t('common.applyChanges') : t('memory.addSuggestion')}
                   </button>
                 </div>
               </article>
@@ -92,16 +94,16 @@ export function MemoryFacts({
           })}
         </section>
       )}
-      <strong>사용 중인 기억 {active.length}개</strong>
+      <strong>{t('memory.activeCount', active.length)}</strong>
       {active.map((fact, index) => (
         <article className="panel stack" key={fact.id}>
           <div className="row memory-between">
             <div>
-              <strong>기억 {index + 1}</strong>
+              <strong>{t('memory.factNumber', index + 1)}</strong>
               <small>
                 {' '}
                 · {factPeriod(fact)}
-                {fact.manual && ' · 직접 작성'}
+                {fact.manual && t('memory.manualSuffix')}
               </small>
             </div>
             <div className="row fact-actions">
@@ -112,18 +114,18 @@ export function MemoryFacts({
                 onClick={() => change(fact, { pinned: !fact.pinned })}
               >
                 <Pin size={15} fill={fact.pinned ? 'currentColor' : 'none'} />
-                {fact.pinned ? '고정됨' : '고정'}
+                {fact.pinned ? t('memory.pinned') : t('common.pin')}
               </button>
               <button
                 className="secondary"
                 disabled={busy || incompleteFact(fact)}
                 onClick={() => change(fact, { validUntil: turn })}
               >
-                사용 종료
+                {t('memory.retireFact')}
               </button>
               <button
                 className="icon"
-                aria-label={`기억 ${index + 1} 삭제`}
+                aria-label={t('memory.deleteFactNumber', index + 1)}
                 disabled={busy}
                 onClick={() => remove(fact.id)}
               >
@@ -135,64 +137,59 @@ export function MemoryFacts({
             rows={2}
             maxLength={3000}
             disabled={busy}
-            aria-label={`기억 ${index + 1} 내용`}
+            aria-label={t('memory.factContent', index + 1)}
             value={fact.content}
-            placeholder="예전부터 진한 커피보다 홍차를 좋아한다."
+            placeholder={t('memory.factExample')}
             onChange={(e) => change(fact, { content: e.target.value, manual: true })}
           />
           <label className="field">
-            키워드
+            {t('common.keywords')}
             <input
               value={fact.keywords.join(',')}
               disabled={busy}
-              placeholder="커피, 홍차, 카페"
+              placeholder={t('memory.keywordExample')}
               onChange={(e) => change(fact, { keywords: e.target.value.split(','), manual: true })}
             />
           </label>
           <details className="fact-keys">
             <summary>
-              {incompleteKey(fact)
-                ? '대상과 속성을 모두 입력하세요'
-                : factLabel(fact) || '대상과 속성 지정 (선택)'}
+              {incompleteKey(fact) ? t('memory.incompleteKey') : factLabel(fact) || t('memory.optionalKey')}
             </summary>
             <div className="fields">
               <label className="field">
-                대상
+                {t('memory.subject')}
                 <input
                   value={fact.subject ?? ''}
-                  placeholder="황동 열쇠"
+                  placeholder={t('memory.subjectExample')}
                   maxLength={80}
                   disabled={busy}
                   onChange={(e) => change(fact, { subject: e.target.value, manual: true })}
                 />
               </label>
               <label className="field">
-                속성
+                {t('memory.attribute')}
                 <input
                   value={fact.attribute ?? ''}
-                  placeholder="보관 장소"
+                  placeholder={t('memory.attributeExample')}
                   maxLength={80}
                   disabled={busy}
                   onChange={(e) => change(fact, { attribute: e.target.value, manual: true })}
                 />
               </label>
             </div>
-            <small>
-              현재 값이 하나인 정보에 사용하세요. 대상과 속성이 같으면 하나의 기억만 사용합니다. 직접 쓴
-              기억과 고정한 기억은 변경 전에 확인합니다.
-            </small>
+            <small>{t('memory.uniqueFactHint')}</small>
           </details>
         </article>
       ))}
       {!!ended.length && (
         <details className="memory-version">
-          <summary>사용을 끝낸 기억 {ended.length}개</summary>
+          <summary>{t('memory.retiredCount', ended.length)}</summary>
           <div className="stack">
-            <small>현재 기억에서 제외됩니다. 다시 사용하면 이번 턴부터 새 기억으로 추가됩니다.</small>
+            <small>{t('memory.retiredHint')}</small>
             {ended.map((fact) => (
               <article className="panel stack" key={fact.id}>
                 <div className="row memory-between">
-                  <strong>{factLabel(fact) || '이전 기억'}</strong>
+                  <strong>{factLabel(fact) || t('memory.priorFact')}</strong>
                   <small>{factPeriod(fact)}</small>
                 </div>
                 <p>{fact.content}</p>
@@ -202,11 +199,12 @@ export function MemoryFacts({
                     disabled={busy || (incomplete.length > 0 && replacedFacts(incomplete, fact).length > 0)}
                     onClick={() => activate(fact)}
                   >
-                    <History size={15} /> 다시 사용
+                    <History size={15} />
+                    {t('memory.reactivateFact')}
                   </button>
                   <button
                     className="icon"
-                    aria-label="종료한 기억 삭제"
+                    aria-label={t('memory.deleteRetiredFact')}
                     disabled={busy}
                     onClick={() => remove(fact.id)}
                   >

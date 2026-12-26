@@ -1,3 +1,4 @@
+import { t } from '../../i18n/index.ts'
 import { useState } from 'react'
 import { createPortal } from 'react-dom'
 import { FolderPlus, Pencil, Search } from 'lucide-react'
@@ -38,9 +39,9 @@ function GroupDialog({
   const duplicate = nextKey !== key && characters.some((c) => groupKey(c) === nextKey)
   const invalid =
     nextKey === '미분류'
-      ? '미분류는 그룹이 없는 인물에게 표시되는 이름입니다.'
+      ? t('character.group.reservedName')
       : nextKey && duplicate
-        ? '같은 이름의 그룹이 있습니다.'
+        ? t('character.group.duplicateName')
         : ''
   const moving = characters.filter((c) => selected.has(c.id) && c.group && groupKey(c) !== key).length
   function mark(people: Character[], checked: boolean) {
@@ -52,22 +53,26 @@ function GroupDialog({
     select(next)
   }
   function dissolve() {
-    if (confirm('‘' + previous + '’ 그룹을 해제할까요? 인물은 모두 미분류로 옮겨집니다.')) {
+    if (confirm(t('character.group.confirmDisband', previous))) {
       change(editGroup(characters, key, '', new Set()))
       close()
     }
   }
   return createPortal(
-    <Modal title={previous ? '그룹 편집' : '그룹 만들기'} close={close} width={500}>
+    <Modal
+      title={previous ? t('character.group.edit') : t('character.group.create')}
+      close={close}
+      width={500}
+    >
       <div className="stack group-editor">
         <label className="field">
-          그룹 이름
+          {t('character.group.name')}
           <input
             autoFocus
             type="text"
             maxLength={40}
             value={name}
-            placeholder="예) 방송국, 도서부"
+            placeholder={t('character.group.example')}
             onChange={(e) => rename(e.target.value)}
           />
         </label>
@@ -78,11 +83,18 @@ function GroupDialog({
         )}
         <div className="row group-selection">
           <strong>
-            구성원 <span>{selected.size}명</span>
+            {t('character.group.members') + ' '}
+            <span>{t('common.peopleCount', selected.size)}</span>
           </strong>
           <span className="spacer" />
           <button type="button" disabled={!visible.length} onClick={() => mark(visible, !all)}>
-            {term ? '검색 결과' : '전체'} {all ? '선택 해제' : '선택'}
+            {term
+              ? all
+                ? t('character.group.deselectMatches')
+                : t('character.group.selectMatches')
+              : all
+                ? t('character.group.deselectAll')
+                : t('common.selectAll')}
           </button>
         </div>
         <label className="cast-search">
@@ -91,8 +103,8 @@ function GroupDialog({
             type="search"
             value={query}
             onChange={(e) => search(e.target.value)}
-            placeholder="이름, 기존 그룹 검색"
-            aria-label="구성원 검색"
+            placeholder={t('character.group.searchPlaceholder')}
+            aria-label={t('character.group.searchMembers')}
           />
         </label>
         <div className="group-members">
@@ -100,7 +112,7 @@ function GroupDialog({
             <label key={c.id}>
               <input
                 type="checkbox"
-                aria-label={c.name.trim() ? labels.get(c.id) : '이름 없음'}
+                aria-label={c.name.trim() ? labels.get(c.id) : t('common.unnamed')}
                 checked={selected.has(c.id)}
                 onChange={(e) => mark([c], e.target.checked)}
               />
@@ -109,30 +121,28 @@ function GroupDialog({
               ) : (
                 <span aria-hidden="true">{Array.from(c.name)[0] || '?'}</span>
               )}
-              <b>{c.name.trim() ? labels.get(c.id) : '이름 없음'}</b>
+              <b>{c.name.trim() ? labels.get(c.id) : t('common.unnamed')}</b>
               <small>
-                {c.group || '미분류'}
-                {c.enabled === false ? ' · 사용 안 함' : ''}
+                {c.group || t('common.uncategorized')}
+                {c.enabled === false ? ' ' + t('character.group.memberDisabled') : ''}
               </small>
             </label>
           ))}
-          {!visible.length && <small>검색 결과가 없습니다.</small>}
+          {!visible.length && <small>{t('common.noSearchResults')}</small>}
         </div>
         <small>
-          {moving
-            ? '다른 그룹에서 ' + moving + '명이 이 그룹으로 이동합니다. '
-            : '한 인물은 한 그룹에만 속합니다. '}
-          작품을 저장하면 모든 채팅방에 그룹이 표시됩니다.
+          {moving ? t('character.group.transferCount', moving) : t('character.group.exclusiveHint') + ' '}
+          {t('character.group.applyOnSave')}
         </small>
         <div className="actions">
           {previous && (
             <button type="button" className="group-dissolve" onClick={dissolve}>
-              그룹 해제
+              {t('character.group.disband')}
             </button>
           )}
           <span className="spacer" />
           <button type="button" className="secondary" onClick={close}>
-            취소
+            {t('common.cancel')}
           </button>
           <button
             type="button"
@@ -143,7 +153,7 @@ function GroupDialog({
               close()
             }}
           >
-            그룹 적용
+            {t('character.group.apply')}
           </button>
         </div>
       </div>
@@ -158,7 +168,7 @@ export function CharacterGroups({ characters, labels, person, change }: Props) {
   const current = groups.find((g) => g.key === groupKey(person))
   return (
     <div className="field">
-      <label htmlFor="cast-group">소속 그룹</label>
+      <label htmlFor="cast-group">{t('character.group.membership')}</label>
       <div className="row cast-group-controls">
         <select
           id="cast-group"
@@ -168,24 +178,25 @@ export function CharacterGroups({ characters, labels, person, change }: Props) {
             change(characters.map((c) => (c === person ? { ...c, group: target?.name } : c)))
           }}
         >
-          <option value="">미분류</option>
+          <option value="">{t('common.uncategorized')}</option>
           {groups.map((g) => (
             <option value={g.key} key={g.key}>
-              {g.name} · {g.members.length}명
+              {t('character.group.memberCount', g.name, g.members.length)}
             </option>
           ))}
         </select>
         {current && (
           <button type="button" className="secondary" onClick={() => setEditing(current.name)}>
             <Pencil size={14} />
-            그룹 편집
+            {t('character.group.edit')}
           </button>
         )}
         <button type="button" className="secondary" onClick={() => setEditing('')}>
-          <FolderPlus size={15} />새 그룹
+          <FolderPlus size={15} />
+          {t('character.group.newGroup')}
         </button>
       </div>
-      {!groups.length && <small>인물을 묶어 두면 채팅방마다 그룹을 한 번에 켜거나 끌 수 있어요.</small>}
+      {!groups.length && <small>{t('character.group.toggleHint')}</small>}
       {editing !== undefined && (
         <GroupDialog
           characters={characters}

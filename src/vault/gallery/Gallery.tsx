@@ -1,3 +1,4 @@
+import { t, useLocale } from '../../i18n/index.ts'
 import { useEffect, useRef, useState, type DragEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { Check, ImagePlus } from 'lucide-react'
@@ -27,11 +28,12 @@ export function GalleryPage({ onDirty }: { onDirty: (value: boolean) => void }) 
 }
 
 export function GalleryPicker({ onPick, close }: { onPick: PickImage; close: () => void }) {
+  useLocale()
   const [busy, setBusy] = useState(false)
   return createPortal(
     <Modal
       width={870}
-      title="이미지 삽입"
+      title={t('editor.image.insert')}
       close={() => {
         if (!busy) close()
       }}
@@ -49,6 +51,7 @@ export function GalleryPicker({ onPick, close }: { onPick: PickImage; close: () 
 }
 
 function GalleryBrowser({ onDirty, pick }: { onDirty: (v: boolean) => void; pick?: PickImage }) {
+  useLocale()
   const [gallery, store] = useState<Gallery>()
   const [failure, report] = useState('')
   const [loading, reload] = useState(0)
@@ -56,6 +59,7 @@ function GalleryBrowser({ onDirty, pick }: { onDirty: (v: boolean) => void; pick
   const [overlay, show] = useState<Overlay>()
   const [notice, say] = useState('')
   const [busy, wait] = useState('')
+  const [uploading, setUploading] = useState(false)
   const [skipped, reject] = useState<string[]>([])
   const [drop, highlight] = useState(false)
   const cancelled = useRef(false)
@@ -96,11 +100,11 @@ function GalleryBrowser({ onDirty, pick }: { onDirty: (v: boolean) => void; pick
           <>
             <p className="error">{failure}</p>
             <button type="button" className="secondary" onClick={refresh}>
-              다시 읽기
+              {t('vault.actorPicker.reload')}
             </button>
           </>
         ) : (
-          '이미지를 불러오는 중…'
+          t('asset.gallery.loading')
         )}
       </div>
     )
@@ -123,24 +127,24 @@ function GalleryBrowser({ onDirty, pick }: { onDirty: (v: boolean) => void; pick
   async function copy(value: string) {
     try {
       await navigator.clipboard.writeText(value)
-      say(value.startsWith('![') ? '마크다운을 복사했습니다.' : 'URL을 복사했습니다.')
+      say(value.startsWith('![') ? t('asset.gallery.markdownCopied') : t('asset.gallery.urlCopied'))
       report('')
     } catch {
-      window.prompt('아래 내용을 복사하세요.', value)
+      window.prompt(t('asset.gallery.copyManually'), value)
     }
   }
   function output(markup: string) {
     if (!pick) return void copy(markup)
     const bindings = resolveAssets(markup, data.items).assets
     if (!bindings.length) {
-      report('이 경로와 연결된 이미지를 찾을 수 없습니다. 목록을 다시 읽어 주세요.')
+      report(t('asset.gallery.missingPath'))
       return
     }
     pick(markup, bindings)
   }
   async function save(items: GalleryItem[], nextFolders: string[], destination: string, message: string) {
     validate(nextFolders, items)
-    wait('저장 중…')
+    wait(t('common.saving'))
     const next = await request<Gallery>('gallery', { revision: data.revision, items, folders: nextFolders })
     store(next)
     go(destination)
@@ -153,19 +157,21 @@ function GalleryBrowser({ onDirty, pick }: { onDirty: (v: boolean) => void; pick
     say('')
     reject([])
     cancelled.current = false
-    wait('이미지 확인 중…')
+    wait(t('asset.upload.checking'))
     try {
       const { accepted, skipped } = planFiles(data, folder, await entries)
       const added: GalleryItem[] = []
+      setUploading(true)
       for (const [index, { path, file }] of accepted.entries()) {
         if (cancelled.current) break
-        wait('업로드 중 ' + (index + 1) + ' / ' + accepted.length)
+        wait(t('asset.upload.progress', index + 1, accepted.length))
         try {
           added.push({ id: crypto.randomUUID(), path, url: await upload(file) })
         } catch (e) {
           skipped.push(path + ' · ' + errorText(e))
         }
       }
+      setUploading(false)
       if (added.length) {
         const parents = withParents(
           folders,
@@ -175,13 +181,14 @@ function GalleryBrowser({ onDirty, pick }: { onDirty: (v: boolean) => void; pick
           [...data.items, ...added],
           parents,
           folder,
-          (cancelled.current ? '중단했습니다. ' : '') + added.length + '장을 추가했습니다.',
+          t('asset.upload.added', cancelled.current ? t('asset.upload.stopped') + ' ' : '', added.length),
         )
-      } else if (!skipped.length) say('추가할 이미지가 없습니다.')
+      } else if (!skipped.length) say(t('asset.upload.nothingToAdd'))
       reject(skipped)
     } catch (e) {
       report(errorText(e))
     } finally {
+      setUploading(false)
       wait('')
     }
   }
@@ -232,7 +239,7 @@ function GalleryBrowser({ onDirty, pick }: { onDirty: (v: boolean) => void; pick
   return (
     <section
       className={'gal' + (pick ? ' gal-pick' : '')}
-      aria-label={pick ? '이미지 선택' : '전역 이미지'}
+      aria-label={pick ? t('asset.gallery.select') : t('asset.gallery.global')}
       onDragEnter={(e) => {
         if (e.dataTransfer.types.includes('Files')) {
           e.preventDefault()
@@ -258,7 +265,7 @@ function GalleryBrowser({ onDirty, pick }: { onDirty: (v: boolean) => void; pick
       {drop && (
         <div className="gal-drop">
           <ImagePlus size={36} />
-          <b>{folder || '최상위 폴더'}에 업로드</b>
+          <b>{t('asset.upload.destination', folder || t('asset.upload.root'))}</b>
         </div>
       )}
       {!pick && (
@@ -276,7 +283,7 @@ function GalleryBrowser({ onDirty, pick }: { onDirty: (v: boolean) => void; pick
         {!overlay && feedback}
         {!!skipped.length && (
           <details className="gal-skipped">
-            <summary>건너뛴 파일 {skipped.length}개 · 이유 확인</summary>
+            <summary>{t('asset.upload.skipped', skipped.length)}</summary>
             {skipped.map((line, index) => (
               <p key={index}>{line}</p>
             ))}
@@ -287,7 +294,7 @@ function GalleryBrowser({ onDirty, pick }: { onDirty: (v: boolean) => void; pick
       {busy && !overlay && (
         <div className="gal-progress" role="status">
           {busy}
-          {busy.startsWith('업로드') && (
+          {uploading && (
             <button
               type="button"
               className="secondary"
@@ -295,14 +302,14 @@ function GalleryBrowser({ onDirty, pick }: { onDirty: (v: boolean) => void; pick
                 cancelled.current = true
               }}
             >
-              여기까지 저장
+              {t('asset.upload.saveProgress')}
             </button>
           )}
         </div>
       )}
       {overlay &&
         createPortal(
-          <Modal title={titles[overlay]} close={modalClose} width={520}>
+          <Modal title={t(titles[overlay])} close={modalClose} width={520}>
             <div className="gal-modal stack">
               {overlay === 'template' ? (
                 <FolderTemplate {...{ data, listing, output }} pick={!!pick} />

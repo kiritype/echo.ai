@@ -1,6 +1,7 @@
+import { t, locale, localizeMessage } from '../../i18n/index.ts'
 import { Network } from 'lucide-react'
 import { useEffect, useState } from 'react'
-import type { AppearancePerson } from '../../../labs/illustrations/appearance.ts'
+import type { RoomPerson } from '../../../shared/characters/people.ts'
 import { relationPair } from '../../../shared/characters/characterNames.ts'
 import { characterNameKey as key, type RelationEvent, type Room } from '../../../shared/types.ts'
 import { useLab } from '../../settings/labs/LabContext.tsx'
@@ -9,8 +10,8 @@ import { relationPeople } from '../memory/relationPeople.ts'
 import './personRelations.css'
 
 type Props = {
-  person: AppearancePerson
-  people: AppearancePerson[]
+  person: RoomPerson
+  people: RoomPerson[]
   room: Room
   openGraph?: () => void
 }
@@ -35,7 +36,7 @@ function endpointMatcher({ person, people, room }: Props) {
 }
 
 export function PersonRelations(props: Props) {
-  return <RoomRelations key={props.room.id + ':' + props.room.updated} {...props} />
+  return <RoomRelations key={props.room.id} {...props} />
 }
 
 function RoomRelations(props: Props) {
@@ -45,6 +46,7 @@ function RoomRelations(props: Props) {
   const id = props.room.id
   useEffect(() => {
     const controller = new AbortController()
+    setError('')
     request<RelationEvent[]>('rooms/' + id + '/relations', undefined, controller.signal)
       .then((data) => {
         if (!controller.signal.aborted) setEvents(data)
@@ -53,7 +55,7 @@ function RoomRelations(props: Props) {
         if (!controller.signal.aborted) setError(errorText(e))
       })
     return () => controller.abort()
-  }, [id, attempt])
+  }, [id, props.room.updated, attempt])
   return (
     <PersonRelationList
       key={props.person.subject}
@@ -116,16 +118,18 @@ export function PersonRelationList(props: ListProps) {
     <div className="person-relations">
       <div className="row">
         <h3>
-          현재 관계 <small>{links.length}개</small>
+          {t('relationship.currentHeading')}
+          <small>{t('common.count', links.length)}</small>
         </h3>
         {openGraph && (
           <button type="button" className="secondary" onClick={openGraph}>
-            <Network size={15} aria-hidden="true" /> 전체 관계도
+            <Network size={15} aria-hidden="true" />
+            {t('relationship.openFullMap')}
           </button>
         )}
       </div>
       {!match ? (
-        <p className="hint">현재 방에서 이 인물을 구분할 수 없어 관계와 변화 이력을 표시할 수 없습니다.</p>
+        <p className="hint">{t('relationship.ambiguousPerson')}</p>
       ) : (
         <>
           {links.length ? (
@@ -140,31 +144,36 @@ export function PersonRelationList(props: ListProps) {
               ))}
             </ul>
           ) : (
-            <p className="hint">이 인물과 연결된 관계가 아직 없습니다.</p>
+            <p className="hint">{t('relationship.noPersonLinks')}</p>
           )}
-          <h3>변화 이력 {history && <small>{history.length}건</small>}</h3>
+          <h3>
+            {t('relationship.historyHeading')}
+            {history && <small>{t('common.itemCount', history.length)}</small>}
+          </h3>
           {error ? (
             <div className="row" role="alert">
               <span className="error">{error}</span>
               <button type="button" className="secondary" onClick={onRetry}>
-                다시 시도
+                {t('common.retry')}
               </button>
             </div>
           ) : !history ? (
             <p className="hint" role="status">
-              이력을 불러오는 중…
+              {t('history.loading')}
             </p>
           ) : !history.length ? (
-            <p className="hint">관계가 생기거나 바뀌면 이곳에 기록됩니다.</p>
+            <p className="hint">{t('relationship.emptyPersonHistory')}</p>
           ) : (
             <ol>
               {history.slice(0, limit).map(({ e, before, after, edge }) => (
                 <li key={e.id + ':' + edge.id}>
                   <div className="row">
-                    <b>{e.turn ? e.turn + '턴' : '첫 장면'}</b>
+                    <b>{e.turn ? t('chat.turn', e.turn) : t('common.openingScene')}</b>
                     <small>
-                      {e.note.startsWith('모델') ? '모델이 기록' : e.note} ·{' '}
-                      {new Date(e.date).toLocaleString('ko-KR')}
+                      {e.note.startsWith('모델')
+                        ? t('relationship.recordedByModel')
+                        : localizeMessage(e.note)}{' '}
+                      · {new Date(e.date).toLocaleString(locale())}
                     </small>
                   </div>
                   {before && after && relationPair(before) !== relationPair(after) && (
@@ -172,8 +181,13 @@ export function PersonRelationList(props: ListProps) {
                   )}
                   {pair(edge, labels.historical)}
                   <p>
-                    {before?.label ?? (e.previous ? '대상 변경' : '기록 없음')} →{' '}
-                    <b>{after?.label ?? (e.current ? '대상 변경' : '관계 삭제')}</b>
+                    {before?.label ??
+                      (e.previous ? t('relationship.endpointChanged') : t('relationship.noRecord'))}{' '}
+                    →{' '}
+                    <b>
+                      {after?.label ??
+                        (e.current ? t('relationship.endpointChanged') : t('relationship.delete'))}
+                    </b>
                   </p>
                   {before?.detail && before.detail !== after?.detail && <del>{before.detail}</del>}
                   {after?.detail && <p>{after.detail}</p>}
@@ -183,7 +197,7 @@ export function PersonRelationList(props: ListProps) {
           )}
           {history && history.length > limit && (
             <button className="secondary" type="button" onClick={() => setLimit(limit + 5)}>
-              이력 더 보기
+              {t('relationship.moreHistory')}
             </button>
           )}
         </>
