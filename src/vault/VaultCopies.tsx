@@ -1,3 +1,4 @@
+import { t, locale, useLocale } from '../i18n/index.ts'
 import { useState } from 'react'
 import { BookOpen, Check, Copy, MessageCirclePlus } from 'lucide-react'
 import {
@@ -41,6 +42,7 @@ export function CopySize({
   note?: string
   limit?: number
 }) {
+  useLocale()
   const tokens = estimate(
     [
       '[사용자] ' + profile.userName + ' ' + profile.persona,
@@ -52,9 +54,9 @@ export function CopySize({
   )
   return (
     <small className={limit && tokens > limit ? 'error' : ''}>
-      페르소나와 활성 노트 약 {tokens.toLocaleString()}토큰
-      {limit ? ' · 전체 입력 한도 ' + limit.toLocaleString() + '토큰' : ''}
-      {limit && tokens > limit && ' · 작품 설정과 대화가 들어갈 수 있도록 내용을 줄여 주세요.'}
+      {t('vault.copy.tokenEstimate', tokens.toLocaleString(locale()))}
+      {limit ? t('vault.copy.inputLimit', limit.toLocaleString(locale())) : ''}
+      {limit && tokens > limit && ' ' + t('vault.copy.shortenHint')}
     </small>
   )
 }
@@ -77,16 +79,17 @@ export function RoomSetup({
   create: (selection: RoomSelection) => Promise<void>
   contextSize?: number
 }) {
+  useLocale()
   const { vault, error, warn } = useVault()
   const [scene, select] = useState('')
   const [person, pick] = useState(source?.kind === 'persona' ? source.id : '')
   const [ids, check] = useState<string[]>(source?.kind === 'note' ? [source.id] : [])
   const [busy, wait] = useState(false)
-  if (!vault) return <p className={error ? 'error' : 'hint'}>{error || '보관함을 여는 중…'}</p>
+  if (!vault) return <p className={error ? 'error' : 'hint'}>{error || t('vault.copy.loading')}</p>
   if (source && !vault.items.some((item) => item.id === source.id && item.kind === source.kind))
     return (
       <p className="error" role="alert">
-        선택한 항목을 찾을 수 없습니다. 보관함을 새로고침해 주세요.
+        {t('vault.copy.selectionMissing')}
       </p>
     )
   const selected = vault.items.find((i) => i.id === (person || vault.primaryId))!
@@ -104,24 +107,24 @@ export function RoomSetup({
   return (
     <fieldset className="stack vault-setup" disabled={busy}>
       <section className="panel stack">
-        <strong>이번 방의 페르소나</strong>
+        <strong>{t('vault.newChat.persona')}</strong>
         <PersonaSelect vault={vault} item={selected} change={pick} />
         {selected.content && <p className="vault-copy">{selected.content}</p>}
         {conflict && (
           <p className="error" role="alert">
-            등장인물과 이름이 같아 관계와 대화 기록에서 구별하기 어려울 수 있습니다.
+            {t('vault.newChat.nameConflict')}
           </p>
         )}
       </section>
       <section className="stack">
         <div className="row">
-          <strong>유저노트 · {ids.length}개 선택</strong>
-          <small>선택 순서대로 복사합니다.</small>
+          <strong>{t('vault.newChat.noteCount', ids.length)}</strong>
+          <small>{t('vault.newChat.copyOrder')}</small>
         </div>
         <NoteSelect vault={vault} ids={ids} change={check} />
         {!!notes.length && (
           <details className="panel">
-            <summary>선택한 유저노트 확인</summary>
+            <summary>{t('vault.newChat.reviewNotes')}</summary>
             {notes.map((n, i) => (
               <div key={n.id} className="vault-preview">
                 <strong>
@@ -134,15 +137,15 @@ export function RoomSetup({
         )}
       </section>
       <section className="stack room-scene">
-        <strong>첫 장면</strong>
+        <strong>{t('common.openingScene')}</strong>
         {!!bot.openings?.length && (
           <select
-            aria-label="첫 장면"
-            title={opening?.title ?? '기본 장면'}
+            aria-label={t('common.openingScene')}
+            title={opening?.title ?? t('editor.opening.defaultScene')}
             value={scene}
             onChange={(e) => select(e.target.value)}
           >
-            <option value="">기본 장면</option>
+            <option value="">{t('editor.opening.defaultScene')}</option>
             {bot.openings.map((s) => (
               <option key={s.id} value={s.id}>
                 {s.title}
@@ -156,16 +159,13 @@ export function RoomSetup({
           ) : (
             <small>
               {bot.components.some((c) => c.name === 'Guidance')
-                ? '방을 열면 작품의 시작 안내가 나타납니다.'
-                : '내 메시지로 대화를 시작합니다.'}
+                ? t('vault.newChat.openingHint')
+                : t('vault.newChat.userStarts')}
             </small>
           )}
         </div>
       </section>
-      <small>
-        이름과 설명, 선택한 노트의 제목과 내용을 이 방에 복사합니다. 보관함 변경은 기존 방에 적용되지
-        않습니다.
-      </small>
+      <small>{t('vault.newChat.copyHint')}</small>
       {error && (
         <p className="error" role="alert">
           {error}
@@ -192,12 +192,12 @@ export function RoomSetup({
         >
           <MessageCirclePlus size={16} />
           {busy
-            ? '방을 여는 중…'
+            ? t('vault.newChat.opening')
             : refreshing
-              ? '작품 갱신 중…'
+              ? t('vault.newChat.refreshingWork')
               : scene && !opening
-                ? '첫 장면을 다시 선택하세요'
-                : '이 장면으로 시작'}
+                ? t('vault.newChat.reselectOpening')
+                : t('vault.newChat.startScene')}
         </button>
       </div>
     </fieldset>
@@ -206,33 +206,26 @@ export function RoomSetup({
 
 type CopyProps = { prefs: Prefs; edit: (patch: Partial<Prefs>) => void; persona?: boolean }
 export function VaultImport({ prefs, edit, persona }: CopyProps) {
+  useLocale()
   const { vault, error } = useVault()
   const [id, select] = useState('')
   const [ids, check] = useState<string[]>([])
   const [notice, notify] = useState('')
-  if (!vault) return <small role="status">{error || '보관함을 여는 중…'}</small>
+  if (!vault) return <small role="status">{error || t('vault.copy.loading')}</small>
   const person = vault.items.find((i) => i.id === (id || vault.primaryId))!
   const original = vault.items.find((i) => i.id === prefs.personaSource?.id)
   function apply(p: VaultItem) {
-    if (!confirm('이 방에서 편집한 이름, 사진과 설명을 선택한 페르소나로 바꿀까요?')) return
+    if (!confirm(t('vault.copy.confirmPersona'))) return
     select(p.id)
     edit(copyPersona(p))
-    notify('페르소나를 불러왔습니다. 저장해야 이 방에 적용됩니다.')
+    notify(t('vault.copy.personaLoaded'))
   }
   function add() {
     if (!vault) return
     const list = chosen(vault, ids)
     const notes = [...prefs.notes]
     const overlaps = list.filter((n) => notes.some((item) => item.source?.id === n.id))
-    if (
-      overlaps.length &&
-      !confirm(
-        '이미 복사한 ' +
-          overlaps.length +
-          '개 노트의 제목과 내용을 원본으로 바꿀까요? 이 방에서 수정한 내용은 사라지고 사용 여부와 순서는 유지됩니다.',
-      )
-    )
-      return
+    if (overlaps.length && !confirm(t('vault.copy.confirmNotes', overlaps.length))) return
     for (const item of list) {
       const index = notes.findIndex((note) => note.source?.id === item.id)
       const copy = copyNote(item)
@@ -241,12 +234,13 @@ export function VaultImport({ prefs, edit, persona }: CopyProps) {
     }
     edit({ notes })
     check([])
-    notify('유저노트를 불러왔습니다. 저장해야 이 방에 적용됩니다.')
+    notify(t('vault.copy.notesLoaded'))
   }
   return (
     <div className="sp-card sp-stack">
       <strong className="row">
-        <BookOpen size={15} />내 보관함
+        <BookOpen size={15} />
+        {t('vault.title')}
       </strong>
       {persona ? (
         <>
@@ -254,15 +248,18 @@ export function VaultImport({ prefs, edit, persona }: CopyProps) {
           {person.content && <p className="vault-copy">{person.content}</p>}
           {prefs.personaSource && (
             <small>
-              현재 사본 ·{' '}
+              {t('vault.copy.current') + ' '}
               {original
-                ? original.title + (original.version !== prefs.personaSource.version ? ' (새 버전 있음)' : '')
-                : '원본 삭제됨'}
+                ? original.title +
+                  (original.version !== prefs.personaSource.version
+                    ? ' ' + t('vault.copy.newerAvailable')
+                    : '')
+                : t('vault.copy.sourceDeleted')}
             </small>
           )}
           <button type="button" className="secondary" onClick={() => apply(person)}>
             <Copy size={14} />
-            {person.id === vault.primaryId ? '대표 페르소나 불러오기' : '선택한 페르소나 불러오기'}
+            {person.id === vault.primaryId ? t('vault.copy.loadPrimary') : t('vault.copy.loadPersona')}
           </button>
         </>
       ) : (
@@ -271,7 +268,7 @@ export function VaultImport({ prefs, edit, persona }: CopyProps) {
           {!!ids.length && (
             <button type="button" className="secondary" onClick={add}>
               <Copy size={14} />
-              선택한 노트 {ids.length}개 불러오기
+              {t('vault.copy.loadNotes', ids.length)}
             </button>
           )}
         </>

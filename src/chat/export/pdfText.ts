@@ -1,3 +1,4 @@
+import { t } from '../../i18n/index.ts'
 import {
   degrees,
   drawText,
@@ -22,7 +23,7 @@ function symbolPng(value: string) {
   const canvas = document.createElement('canvas')
   canvas.width = canvas.height = 104
   const ctx = canvas.getContext('2d')
-  if (!ctx) throw new Error('기기에서 PDF의 특수 문자를 그릴 수 없습니다.')
+  if (!ctx) throw new Error(t('chat.pdfSymbolError'))
   ctx.font = '82px "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif'
   ctx.fillStyle = '#27252e'
   ctx.textAlign = 'center'

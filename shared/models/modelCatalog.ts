@@ -1,5 +1,6 @@
+import { defaultMessage } from '../i18n.ts'
 import router from '../../openrouter-models.json' with { type: 'json' }
-import reference from '../../model-catalog.json' with { type: 'json' }
+import { bundledReference, currentPrices, referenceEntry, referenceProvider } from './reference.ts'
 import type {
   ModelBudget,
   ModelConfig,
@@ -12,61 +13,113 @@ import type {
   Prefs,
 } from '../types.ts'
 import type { TokenUsage } from '../chat/tokenReceipt.ts'
-import { vertexTarget } from './vertexTarget.ts'
 import { activeModel, type Role } from './modelRoutes.ts'
 import { routerOptions } from './openRouterReasoning.ts'
 import { validCap } from './catalogSource.ts'
-import { currentFlex, flashRates, flexProvider } from './serviceTier.ts'
+import { currentFlex, flexTarget, flexProvider } from './serviceTier.ts'
 
 type Route = Pick<ModelConfig, 'connectionId' | 'model' | 'provider' | 'baseUrl'>
-const same = (m: Route, x: { connectionId: string; model: string }) =>
-  x.connectionId === m.connectionId && x.model === m.model
+// Match the resource name returned by models.list. Distinct IDs can share a
+// published price and levels, but not the capabilities observed for one ID.
+export function catalogModelId({ provider, model }: Pick<Route, 'provider' | 'model'>) {
+  if (provider === 'vertex')
+    return model.trim().replace(/^(?:publishers\/google\/models\/|google\/|models\/)/, '')
+  return provider === 'google' ? model.trim().replace(/^models\//, '') : model
+}
+function matchesCatalogEntry(m: Pick<Route, 'connectionId' | 'provider' | 'model'>) {
+  const id = catalogModelId(m)
+  const resource = m.provider === 'google' ? 'models/' + id : m.model
+  return (entry: CatalogEntry) =>
+    entry.connectionId === m.connectionId && (entry.model === id || entry.model === resource)
+}
+export function cachedModelInfo(s: Pick<Settings, 'modelCatalog'>, m: Route) {
+  return s.modelCatalog?.find(matchesCatalogEntry(m))?.info
+}
 export const publicModels = (c: ModelConnection) => {
   if (c.provider === 'openrouter') return Object.keys(router.models)
-  if (c.provider === 'google' || c.provider === 'vertex') return Object.keys(reference[c.provider])
+  if (c.provider === 'google' || c.provider === 'vertex')
+    return Object.entries(bundledReference[c.provider])
+      .filter(([, row]) => row.rates || row.contextWindow || row.maxInput || row.maxOutput)
+      .map(([id]) => id)
   return []
 }
 function builtin(m: Route): ModelInfo {
-  const key =
-    m.provider === 'vertex' && vertexTarget(m.baseUrl)?.location !== 'global' ? 'vertexRegional' : m.provider
-  const entries: Record<string, ModelInfo> | undefined =
-    key === 'openrouter'
-      ? router.models
-      : key === 'google' || key === 'vertex' || key === 'vertexRegional'
-        ? reference[key]
-        : undefined
-  const id =
-    key === 'openrouter'
-      ? m.model
-      : m.model.replace(/^(?:publishers\/google\/models\/|google\/|models\/)/, '')
-  if (key === 'google' && id === 'gemini-3.8-flash') return { rates: flashRates(), checkedAt: '2026-12-19' }
-  return entries && Object.hasOwn(entries, id)
-    ? {
-        ...entries[id],
-        checkedAt: entries[id].checkedAt ?? (key === 'openrouter' ? router.asOf : reference.asOf),
-      }
-    : {}
+  if (m.provider === 'openrouter') {
+    if (!Object.hasOwn(router.models, m.model)) return {}
+    const rows: Record<string, ModelInfo> = router.models
+    const entry = rows[m.model]
+    return { ...entry, checkedAt: entry.checkedAt ?? router.asOf }
+  }
+  const provider = referenceProvider(m)
+  if (!provider) return {}
+  const entry = referenceEntry(bundledReference, provider, m.model)
+  if (!entry) return {}
+  const { rates } = currentPrices(entry)
+  const info: ModelInfo = {}
+  if (rates) {
+    info.rates = rates
+    info.checkedAt = entry.asOf ?? bundledReference.asOf
+  }
+  if (entry.contextWindow) info.contextWindow = entry.contextWindow
+  if (entry.maxInput) info.maxInput = entry.maxInput
+  if (entry.maxOutput) info.maxOutput = entry.maxOutput
+  return info
 }
-export function liveInfo(c: Pick<ModelConnection, 'provider'>, o: ModelOption): ModelInfo {
+// A partial lookup must not erase a previous answer (including false).
+export function retainCatalogInfo(c: Pick<ModelConnection, 'provider'>, info: ModelInfo, prior?: ModelInfo) {
+  if (prior?.reference && (!info.reference || prior.reference.revision > info.reference.revision))
+    info.reference = prior.reference
+  if (!info.flex && prior?.flex && prior.flex.provider === flexProvider(c)) info.flex = prior.flex
+  if (c.provider === 'google' && prior) {
+    for (const field of ['maxInput', 'maxOutput'] as const)
+      if (info[field] === undefined && prior[field] !== undefined) info[field] = prior[field]
+    if (info.thinking === undefined && prior.thinking !== undefined) info.thinking = prior.thinking
+  }
+  return info
+}
+export function liveInfo(c: Pick<ModelConnection, 'provider'>, o: ModelOption, prior?: ModelInfo): ModelInfo {
   const info: ModelInfo = { ...o.info }
   if (c.provider === 'openrouter') info.routerOptions = o.routerOptions ?? routerOptions(o.id)
   if (validCap(o.contextSize)) {
     if (c.provider === 'google') info.maxInput = o.contextSize
     else info.contextWindow = info.contextWindow ?? o.contextSize
   }
-  return info
+  return retainCatalogInfo(c, info, prior)
 }
 export function modelInfo(s: Pick<Settings, 'modelCatalog'>, m: Route, option?: ModelOption): ModelInfo {
   const fixed = builtin(m)
-  const cached = s.modelCatalog?.find((x) => same(m, x))?.info
-  const fresh = option && option.id === m.model ? liveInfo(m, option) : undefined
+  const cached = cachedModelInfo(s, m)
+  const fresh = option && option.id === catalogModelId(m) ? liveInfo(m, option, cached) : undefined
   const observed = fresh && Object.keys(fresh).length ? fresh : cached
   const info = { ...fixed, ...observed }
-  const flex = fresh?.flex ?? cached?.flex
+  // Fetching token limits alone does not change the date of the bundled price.
+  if (fixed.rates && !observed?.rates) info.checkedAt = fixed.checkedAt
+  const flex = info.flex
   if (flex && flex.provider === flexProvider(m)) {
     info.flex = currentFlex(flex)
-    if (info.flex.standard) info.rates = info.flex.standard
+    if (info.flex.standard) {
+      info.rates = info.flex.standard
+      info.checkedAt = info.flex.checkedAt
+    }
   } else delete info.flex
+  const row = info.reference
+  if (row && row.revision >= bundledReference.revision && referenceProvider(m)) {
+    const { rates, flexRates } = currentPrices(row)
+    // Prefer newer direct quotes. Older verified prices must not mask a catalog update.
+    if (rates && (!info.flex?.standard || info.flex.checkedAt <= row.asOf)) {
+      info.rates = rates
+      info.checkedAt = row.asOf
+    }
+    const target = flexTarget(m, info.flex)
+    if (target && flexRates && (!info.flex?.rates || info.flex.checkedAt <= row.asOf))
+      info.flex = {
+        provider: target.provider,
+        supported: true,
+        rates: flexRates,
+        standard: info.rates,
+        checkedAt: row.asOf,
+      }
+  }
   // A catalog can report the maximum across long-decode segments. Echo streams one segment.
   if ((m.provider === 'google' || m.provider === 'vertex') && fixed.maxOutput)
     info.maxOutput = Math.min(fixed.maxOutput, info.maxOutput ?? Infinity)
@@ -74,35 +127,28 @@ export function modelInfo(s: Pick<Settings, 'modelCatalog'>, m: Route, option?: 
 }
 export function cacheModels(s: Settings, catalogs: Record<string, { options: ModelOption[] }>) {
   const entries: CatalogEntry[] = []
-  const ids = new Set<string>()
-  function put(item: CatalogEntry) {
-    const key = JSON.stringify([item.connectionId, item.model])
-    if (ids.has(key) || !item.model || item.model.length > 200 || item.model !== item.model.trim()) return
-    ids.add(key)
-    entries.push(item)
-  }
+  const validId = (id: string) => id && id.length <= 200 && id === id.trim()
   const dated = new Date().toISOString().slice(0, 10)
   for (const c of s.connections ?? []) {
-    const previous = new Map(
-      (s.modelCatalog ?? []).filter((e) => e.connectionId === c.id).map((e) => [e.model, e.info.flex]),
-    )
-    for (const o of catalogs[c.id]?.options ?? []) {
-      const info = liveInfo(c, o)
-      // A partial lookup must not erase the last verified tier (including a negative result).
-      const prior = previous.get(o.id)
-      if (!info.flex && prior && prior.provider === flexProvider(c)) info.flex = prior
-      if (Object.keys(info).length)
-        put({ connectionId: c.id, model: o.id, info: { ...info, checkedAt: dated } })
+    const previous = new Map<string, CatalogEntry>()
+    for (const entry of s.modelCatalog ?? []) {
+      if (entry.connectionId !== c.id || !validId(entry.model)) continue
+      const id = catalogModelId({ provider: c.provider, model: entry.model })
+      if (!previous.has(id)) previous.set(id, entry)
     }
-    for (const old of s.modelCatalog ?? []) if (old.connectionId === c.id) put(old)
+    const seen = new Set<string>()
+    for (const o of catalogs[c.id]?.options ?? []) {
+      if (seen.has(o.id) || !validId(o.id)) continue
+      const info = liveInfo(c, o, previous.get(o.id)?.info)
+      if (!Object.keys(info).length) continue
+      entries.push({ connectionId: c.id, model: o.id, info: { ...info, checkedAt: dated } })
+      seen.add(o.id)
+      previous.delete(o.id)
+    }
+    for (const old of previous.values()) entries.push(old)
   }
-  const scene = s.illustration?.promptModel
-  const selected = (e: CatalogEntry) =>
-    Number(
-      same(s.chat, e) ||
-        same(s.memory, e) ||
-        (scene?.source === 'custom' && scene.connectionId === e.connectionId && scene.model === e.model),
-    )
+  const selectedRoutes = [matchesCatalogEntry(s.chat), matchesCatalogEntry(s.memory)]
+  const selected = (e: CatalogEntry) => Number(selectedRoutes.some((matches) => matches(e)))
   return entries.sort((a, b) => selected(b) - selected(a)).slice(0, 3000)
 }
 
@@ -164,20 +210,20 @@ export function rememberBudgets(s: Settings) {
   }
   return budgets.slice(0, 1000)
 }
-export function usd(value?: number) {
-  if (value === undefined || !Number.isFinite(value)) return '미확인'
-  if (value > 0 && value < 1e-8) return '$0.00000001 미만'
+export function usd(value?: number, translate = defaultMessage) {
+  if (value === undefined || !Number.isFinite(value)) return translate('common.unknown')
+  if (value > 0 && value < 1e-8) return translate('usage.belowMinimumUsd')
   return '$' + value.toLocaleString('en-US', { maximumFractionDigits: 8 })
 }
-export function priceLabel(r: Rates | undefined, format = usd) {
+export function priceLabel(r: Rates | undefined, format = usd, translate = defaultMessage) {
   return (
-    '입력 ' +
+    translate('usage.inputPricePrefix') +
     format(r?.input) +
-    ' · 출력 ' +
+    translate('usage.outputPriceSeparator') +
     format(r?.output) +
-    ' / 100만' +
-    (r?.request ? ' · 요청당 ' + format(r.request) : '') +
-    (r?.variable ? ' · 조건별 요율' : '')
+    translate('usage.perMillionSuffix') +
+    (r?.request ? translate('usage.perRequestSeparator') + format(r.request) : '') +
+    (r?.variable ? translate('usage.conditionalRatesSuffix') : '')
   )
 }
 export function costUsd(r: Rates | undefined, u: TokenUsage) {

@@ -1,3 +1,4 @@
+import { t } from '../i18n/index.ts'
 import { createContext, useContext, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { Bot } from '../../shared/types.ts'
 import { widgetKey } from '../../shared/widgets/widgetKey.ts'
@@ -142,10 +143,10 @@ export function ReactWidget({
         case 'send':
           if (typeof data.text !== 'string' || !data.text.trim() || data.text.length > 100000) return
           if (chat) chat.send(data.text)
-          else report('미리보기 · 채팅으로 보낼 내용\n' + data.text)
+          else report(t('widgets.chatPreviewPrefix') + data.text)
           break
         case 'error':
-          report('컴포넌트를 그리지 못했습니다. 호출에 필요한 값을 확인해 주세요.')
+          report(t('widgets.renderFailed'))
       }
     }
     window.addEventListener('message', receive)

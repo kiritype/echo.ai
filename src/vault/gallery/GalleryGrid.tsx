@@ -1,3 +1,4 @@
+import { t, locale } from '../../i18n/index.ts'
 import {
   ChevronRight,
   Clipboard,
@@ -55,38 +56,40 @@ export function GalleryGrid({ listing, folder, pick, go, copy, open, inspect }: 
             }
           >
             <SquareCheck size={16} />
-            {selected.length === listed.length ? '전체 해제' : '전체 선택'}
+            {selected.length === listed.length ? t('common.clearSelection') : t('common.selectAll')}
           </button>
         )}
         {selected.length ? (
           <>
             <button type="button" className="gal-count" onClick={() => select(new Set())}>
-              {selected.length}장 선택 <X size={14} />
+              {t('asset.gallery.selected', selected.length)}
+              <X size={14} />
             </button>
             <div className="gal-tools">
               <button type="button" onClick={() => open('move')}>
                 <FolderInput size={15} />
-                이동
+                {t('editor.reorder.move')}
               </button>
               <button type="button" onClick={() => open(selected.length === 1 ? 'rename' : 'batch')}>
                 <Pencil size={15} />
-                {selected.length === 1 ? '파일명 변경' : '일괄 변경'}
+                {selected.length === 1 ? t('asset.manage.renameFile') : t('asset.gallery.batchEdit')}
               </button>
               <button type="button" onClick={() => open('remove')}>
                 <Trash2 size={15} />
-                삭제
+                {t('common.delete')}
               </button>
             </div>
           </>
         ) : (
           <>
             <small>
-              {term ? '검색 결과' : '하위 폴더 포함'} {listed.length.toLocaleString()}장
+              {term ? t('common.searchResults') : t('asset.gallery.includeSubfolders')}
+              {t('asset.gallery.total', listed.length.toLocaleString(locale()))}
             </small>
             {!!template && folder && (
               <button type="button" onClick={() => open('template')}>
                 <Clipboard size={15} />
-                {pick ? '폴더 양식 삽입' : '폴더 양식 복사'}
+                {pick ? t('asset.gallery.insertFolderTemplate') : t('asset.gallery.copyFolderTemplate')}
               </button>
             )}
           </>
@@ -109,15 +112,11 @@ export function GalleryGrid({ listing, folder, pick, go, copy, open, inspect }: 
             <span>
               <Images size={34} />
             </span>
-            <h3>{term ? '검색 결과가 없습니다.' : '이미지나 폴더를 여기로 끌어 놓으세요.'}</h3>
-            <small>
-              {term
-                ? '다른 검색어나 상위 폴더에서 찾아보세요.'
-                : '파일명과 폴더 구조를 그대로 유지합니다. JPG, PNG, GIF, WebP, AVIF · 각 10MB 이하'}
-            </small>
+            <h3>{term ? t('common.noSearchResults') : t('asset.gallery.dropHint')}</h3>
+            <small>{term ? t('asset.gallery.noMatchesHint') : t('asset.gallery.uploadHint')}</small>
             {term && (
               <button type="button" className="secondary" onClick={() => search('')}>
-                검색 해제
+                {t('asset.gallery.clearSearch')}
               </button>
             )}
           </div>
@@ -129,12 +128,16 @@ export function GalleryGrid({ listing, folder, pick, go, copy, open, inspect }: 
                   type="button"
                   className="gal-file"
                   title={item.path}
-                  aria-label={item.path + (pick ? ' 삽입' : ' 정보')}
+                  aria-label={
+                    pick
+                      ? t('asset.gallery.insertNamed', item.path)
+                      : t('asset.gallery.inspectNamed', item.path)
+                  }
                   onClick={() => inspect(item)}
                 >
                   <img loading="lazy" alt="" src={item.url} draggable={false} />
                   <b>{fileName(item.path)}</b>
-                  <small>{parent(item.path) || '최상위'}</small>
+                  <small>{parent(item.path) || t('asset.manage.root')}</small>
                 </button>
                 {!pick && (
                   <>
@@ -142,13 +145,13 @@ export function GalleryGrid({ listing, folder, pick, go, copy, open, inspect }: 
                       type="checkbox"
                       checked={selection.has(item.id)}
                       onChange={() => toggle(item.id)}
-                      aria-label={item.path + ' 선택'}
+                      aria-label={t('asset.gallery.selectNamed', item.path)}
                     />
                     <button
                       type="button"
                       className="gal-copy"
-                      title="마크다운 복사"
-                      aria-label={item.path + ' 마크다운 복사'}
+                      title={t('asset.details.copyMarkdown')}
+                      aria-label={t('asset.gallery.copyNamedMarkdown', item.path)}
                       onClick={() => copy(imageMarkdown(item.path))}
                     >
                       <Copy size={15} />
@@ -161,15 +164,11 @@ export function GalleryGrid({ listing, folder, pick, go, copy, open, inspect }: 
         )}
       </div>
       <div className="gal-bar gal-foot">
-        <small>
-          {pick
-            ? '이미지를 선택하면 커서 위치에 마크다운이 들어갑니다.'
-            : '이미지를 눌러 경로와 사용처를 확인하세요.'}
-        </small>
+        <small>{pick ? t('asset.gallery.insertHint') : t('asset.gallery.inspectHint')}</small>
         {listed.length > pageSize && (
           <div className="gal-tools">
             <button type="button" disabled={!activePage} onClick={() => jump(activePage - 1)}>
-              이전
+              {t('editor.list.previous')}
             </button>
             <small>
               {activePage + 1} / {Math.ceil(listed.length / pageSize)}
@@ -179,7 +178,7 @@ export function GalleryGrid({ listing, folder, pick, go, copy, open, inspect }: 
               disabled={(activePage + 1) * pageSize >= listed.length}
               onClick={() => jump(activePage + 1)}
             >
-              다음
+              {t('editor.list.next')}
             </button>
           </div>
         )}

@@ -1,3 +1,4 @@
+import { t, locale, localizeMessage } from '../i18n/index.ts'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { ArrowRight, Cable, Check, Coins, RotateCcw } from 'lucide-react'
 import {
@@ -28,7 +29,6 @@ import type { QuickProvider } from './models/ProviderMark.tsx'
 import { errorText } from '../shared/api/api.ts'
 import { SecurityPanel } from './security/SecurityPanel.tsx'
 import { LabsPanel } from './labs/LabsPanel.tsx'
-import { resolveSceneModel, sceneConsentScope } from '../../labs/illustrations/model.ts'
 import { ProgramSettings } from '../app/Program.tsx'
 import { useSecurity } from './security/Security.tsx'
 import { SettingsNavigation, tabs, type SettingsTab } from './SettingsNavigation.tsx'
@@ -47,33 +47,40 @@ type Props = {
   pending?: boolean
 }
 
-const promptFields = [
-  {
-    key: 'platformPrompt',
-    label: '플랫폼 프롬프트',
-    hint: '모든 방에서 작품의 메인 프롬프트보다 먼저 전달됩니다. 기본 문체와 장면 분량을 정하세요.',
-  },
-  {
-    key: 'memoryPrompt',
-    label: '기억 작성·요약 프롬프트',
-    hint: '각 턴의 요약과 검색 키워드, 오래 기억할 사실의 기록 기준을 정합니다.',
-  },
-  {
-    key: 'relationPrompt',
-    label: '관계 프롬프트',
-    hint: '인물 사이의 관계와 변화를 어떤 근거로 기록할지 정합니다.',
-  },
-] as const
+const promptFields = () =>
+  [
+    {
+      key: 'platformPrompt',
+      label: t('settings.prompts.platformPrompt'),
+      hint: t('settings.prompts.platformHint'),
+    },
+    {
+      key: 'memoryPrompt',
+      label: t('session.instructions.memoryPrompt'),
+      hint: t('settings.prompts.memoryHint'),
+    },
+    {
+      key: 'relationPrompt',
+      label: t('session.instructions.relationshipPrompt'),
+      hint: t('settings.prompts.relationshipsHint'),
+    },
+  ] as const
 
 function PromptFields({ draft, edit }: { draft: Settings; edit: (patch: Partial<Settings>) => void }) {
   const [index, choose] = useState(0)
-  const { key, label, hint } = promptFields[index]
+  const { key, label, hint } = promptFields()[index]
   return (
     <>
       <div className="ai-presets">
-        {promptFields.map((entry, i) => (
+        {promptFields().map((entry, i) => (
           <button key={entry.key} type="button" aria-pressed={index === i} onClick={() => choose(i)}>
-            {['플랫폼', '기억 작성·요약', '관계 기록'][i]}
+            {
+              [
+                t('settings.prompts.platform'),
+                t('settings.prompts.memory'),
+                t('settings.prompts.relationships'),
+              ][i]
+            }
           </button>
         ))}
       </div>
@@ -88,11 +95,11 @@ function PromptFields({ draft, edit }: { draft: Settings; edit: (patch: Partial<
             onClick={() => edit({ [key]: defaultPrompts[key] })}
           >
             <RotateCcw size={14} />
-            기본값 복원
+            {t('settings.prompts.restoreDefaults')}
           </button>
         </div>
         <p className="hint">
-          {hint} {index !== 0 && '채팅방에서 대체하면 해당 지침만 사용합니다. 다음 기록부터 적용됩니다.'}
+          {hint} {index !== 0 && t('settings.prompts.roomOverrideHint')}
         </p>
         <textarea
           key={key}
@@ -104,15 +111,15 @@ function PromptFields({ draft, edit }: { draft: Settings; edit: (patch: Partial<
         />
         <div className="ai-line">
           <small>
-            {'{{user}} 방의 페르소나 이름 · {{char}} 작품 제목'}
-            {index !== 0 && ' · {{length}} 요약 글자 수'}
+            {t('settings.prompts.namePlaceholders')}
+            {index !== 0 && t('settings.prompts.lengthPlaceholder')}
           </small>
           <span className="spacer" />
-          <small>{draft[key].length.toLocaleString('ko-KR')} / 30,000자</small>
+          <small>{t('settings.prompts.characterCount', draft[key].length.toLocaleString(locale()))}</small>
         </div>
         <p className="hint">
-          빈 지침은 생략합니다.{' '}
-          {index !== 0 && '기억과 관계는 한 번의 JSON 요청으로 기록하며 추가 요약 지침은 별도로 덧붙입니다.'}
+          {t('settings.prompts.blankHint')}
+          {index !== 0 && t('settings.prompts.combinedRequestHint')}
         </p>
       </div>
     </>
@@ -144,11 +151,11 @@ export function SettingsPanel({
     if (!initialProvider || tab !== 'connections') return
     const item = saved.connections.find((item) => item.provider === initialProvider)
     if (item) return { id: item.id }
-    if (!canAdd(initialProvider)) return { id: '', error: '이 연결은 PC에서 먼저 등록하세요.' }
+    if (!canAdd(initialProvider)) return { id: '', error: t('connection.validation.registerOnPc') }
     if (saved.connections.length >= 100)
       return {
         id: '',
-        error: '기존 연결을 정리한 후 새 연결을 추가하세요. 최대 100개까지 등록할 수 있습니다.',
+        error: t('connection.validation.maxConnections'),
       }
     const extra = newConnection(initialProvider, saved.connections, library.defaults)
     return { id: extra.id, extra }
@@ -171,12 +178,16 @@ export function SettingsPanel({
     setEdits((previous) => previous ?? saved)
     report(undefined)
   })
-  const loadingPrices = draft.connections.some(
-    (c) => ['google', 'openrouter', 'openai'].includes(c.provider) && registry.catalogs[c.id]?.loading,
-  )
+  const { loadingPrices } = registry
   const partialPrices = Object.values(registry.catalogs).some((c) => c.partial)
+  const applyHint = Object.values(registry.catalogs).some((c) => c.reference)
+    ? t(
+        'settings.save.nextRequestHint',
+        tab === 'models' ? t('settings.save.applyLabel') : t('settings.save.saveLabel'),
+      )
+    : t('settings.save.appliesToAllChats')
   const costChanged = draft.costDisplay !== saved.costDisplay
-  const costIssue = costDisplayError(draft.costDisplay)
+  const costIssue = localizeMessage(costDisplayError(draft.costDisplay))
   const scope = consentScope(draft)
   const needsConsent = !!scope && scope !== draft.externalConsent
   const dirty = !!edits
@@ -207,10 +218,6 @@ export function SettingsPanel({
     report(undefined)
     const next = { ...draft, ...patch }
     if (consentScope(next) !== scope) delete next.externalConsent
-    const scene = next.illustration?.promptModel
-    if (!remote && next.illustration && scene?.consent && scene.consent !== sceneConsentScope(next)) {
-      next.illustration = { ...next.illustration, promptModel: { ...scene, consent: undefined } }
-    }
     setEdits(next)
   }
   function add(provider: Provider) {
@@ -242,8 +249,8 @@ export function SettingsPanel({
   }
   function remove(item: ModelConnection) {
     if (!canEdit(item.id)) return
-    const warning = remote ? '' : ' 저장하면 이 연결의 API 키도 지워집니다.'
-    if (!confirm('“' + item.name + '” 연결을 삭제할까요?' + warning)) return
+    const warning = remote ? '' : t('connection.removal.keyDeletionWarning')
+    if (!confirm(t('connection.removal.confirm', item.name, warning))) return
     registry.reset(item.id)
     const connections = draft.connections.filter((entry) => entry.id !== item.id)
     edit({
@@ -261,36 +268,41 @@ export function SettingsPanel({
     }
     const budgetIssue = routerBudgetIssue(draft)
     if (budgetIssue) {
-      go('models', { error: budgetIssue.message })
+      go('models', {
+        error: t(
+          'usage.invalidReasoningBudget',
+          budgetIssue.role === 'chat' ? t('common.chat') : t('common.memoryAndRelationships'),
+        ),
+      })
       return
     }
     const names = new Set<string>()
     for (const item of draft.connections) {
       const name = item.name.trim()
       if (!canInspect(item)) {
-        go('connections', { error: '인증이 필요한 연결은 PC에서 등록하세요.' })
+        go('connections', { error: t('connection.validation.authRequiresPc') })
         open(item.id)
         return
       }
       if (needsStudioReset(item)) {
         go('connections', {
-          error: 'Google AI Studio 연결을 공식 주소로 변경한 뒤 API 키를 다시 입력하세요.',
+          error: t('connection.validation.resetStudioUrl'),
         })
         open(item.id)
         return
       }
       if (item.provider === 'vertex' && !vertexTarget(item.baseUrl)) {
-        go('connections', { error: 'Vertex AI 프로젝트 ID와 위치를 확인하세요.' })
+        go('connections', { error: t('common.invalidVertexProject') })
         open(item.id)
         return
       }
       if (!name || names.has(name) || (item.provider === 'custom' && !item.baseUrl.trim())) {
         go('connections', {
           error: !name
-            ? '연결 이름을 입력하세요.'
+            ? t('connection.validation.missingName')
             : names.has(name)
-              ? '연결마다 다른 이름을 입력하세요.'
-              : '호환 API 주소를 입력하세요.',
+              ? t('connection.validation.duplicateName')
+              : t('common.missingCompatibleEndpoint'),
         })
         open(item.id)
         return
@@ -305,28 +317,16 @@ export function SettingsPanel({
         scope !== consentScope(saved))
     ) {
       go('connections', {
-        error: (remote ? 'PC에서 ' : '') + needsSetup.name + ' 연결의 인증 정보를 확인하세요.',
+        error: remote
+          ? t('connection.validation.checkCredentialsOnPc', needsSetup.name)
+          : t('connection.validation.checkCredentials', needsSetup.name),
       })
       open(needsSetup.id)
       return
     }
     if (needsConsent && (tab === 'models' || scope !== consentScope(saved))) {
-      go('models', { error: '외부로 보내는 내용과 요금 안내를 확인하고 전송에 동의해 주세요.' })
+      go('models', { error: t('settings.validation.consentRequired') })
       return
-    }
-    if (
-      !remote &&
-      draft.labs?.illustrations &&
-      (tab === 'labs' ||
-        draft.illustration !== saved.illustration ||
-        sceneConsentScope(draft) !== sceneConsentScope(saved))
-    ) {
-      try {
-        resolveSceneModel(draft)
-      } catch (e) {
-        go('labs', { error: errorText(e) })
-        return
-      }
     }
     report(undefined)
     setSaving(true)
@@ -338,10 +338,11 @@ export function SettingsPanel({
         const budget = requestBudget({ ...draft, modelCatalog }, role)
         if (budget.input < (role === 'chat' ? draft.contextSize : draft.memorySize))
           throw Error(
-            (role === 'chat' ? '대화' : '기억') +
-              ' 입력 한도를 ' +
-              budget.input.toLocaleString('ko-KR') +
-              '토큰 이하로 조정하세요.',
+            t(
+              'settings.validation.inputLimitExceeded',
+              role === 'chat' ? t('common.chat') : t('common.memory'),
+              budget.input.toLocaleString(locale()),
+            ),
           )
       }
       const { baseRevision, ...values } = draft
@@ -359,9 +360,7 @@ export function SettingsPanel({
       setEdits(undefined)
       report({
         tab,
-        message: costChanged
-          ? '설정을 저장했습니다. 이전 영수증에도 새 표시 기준을 적용했습니다.'
-          : '설정을 저장했습니다. 다음 요청부터 적용합니다.',
+        message: costChanged ? t('settings.save.displayUpdated') : t('settings.save.settingsSaved'),
       })
     } catch (e) {
       report({ tab, error: errorText(e) })
@@ -409,17 +408,17 @@ export function SettingsPanel({
                       }}
                     >
                       <Coins size={16} />
-                      비용 표시
+                      {t('settings.cost.title')}
                     </button>
                     <button type="button" className="secondary" onClick={() => go('connections')}>
                       <Cable size={16} />
-                      연결 관리
+                      {t('settings.navigation.connections')}
                     </button>
                   </>
                 )}
                 {tab === 'connections' && (
                   <button type="button" className="secondary" onClick={() => go('models')}>
-                    모델 배정
+                    {t('settings.navigation.models')}
                     <ArrowRight size={16} />
                   </button>
                 )}
@@ -436,12 +435,7 @@ export function SettingsPanel({
                   <ModelAssignments
                     {...{ saved, draft, edit, registry }}
                     connect={(id) => {
-                      go(
-                        'connections',
-                        id
-                          ? undefined
-                          : { message: '원하는 위치의 연결을 먼저 추가한 뒤 모델을 배정하세요.' },
-                      )
+                      go('connections', id ? undefined : { message: t('settings.save.connectionRequired') })
                       open(id ?? '')
                     }}
                   />
@@ -455,7 +449,7 @@ export function SettingsPanel({
                   {...{ open, add, update, remove, registry, canAdd, canEdit }}
                 />
               ) : tab === 'labs' ? (
-                <LabsPanel draft={draft} edit={edit} remote={remote} registry={registry} />
+                <LabsPanel draft={draft} edit={edit} />
               ) : (
                 <PromptFields draft={draft} edit={edit} />
               )}
@@ -463,9 +457,9 @@ export function SettingsPanel({
             <div className="ai-footer">
               {stale ? (
                 <p className="error" role="alert">
-                  다른 창에서 설정을 변경했습니다. 이 화면에 초안을 유지했습니다.{' '}
+                  {t('settings.save.draftRetained')}
                   <a href={'#settings/' + tab} target="_blank" rel="noopener noreferrer">
-                    새 탭에서 최신 설정 보기
+                    {t('settings.save.viewLatest')}
                   </a>
                 </p>
               ) : error ? (
@@ -482,7 +476,8 @@ export function SettingsPanel({
                     panel?.querySelector('input')?.focus({ preventScroll: true })
                   }}
                 >
-                  외부 전송 범위 확인 후 동의하기 <ArrowRight size={15} />
+                  {t('settings.save.reviewAndConsent')}
+                  <ArrowRight size={15} />
                 </button>
               ) : message ? (
                 <span className="hint" role="status">
@@ -491,14 +486,14 @@ export function SettingsPanel({
               ) : (
                 <small>
                   {loadingPrices
-                    ? '모델과 Flex 단가를 조회하고 있습니다.'
+                    ? t('settings.save.refreshingModels')
                     : partialPrices
-                      ? '일부 Flex 정보를 확인하지 못해 이전 조회값이나 내장 정보를 사용합니다.'
+                      ? t('settings.save.flexFallback')
                       : costChanged
-                        ? '저장하면 이전 영수증에도 새 표시 기준을 적용합니다.'
+                        ? t('settings.save.previousReceiptsHint')
                         : edits
-                          ? '모든 채팅방의 다음 요청부터 적용합니다.'
-                          : '진행 중인 작업은 원래 설정으로 마칩니다.'}
+                          ? applyHint
+                          : t('settings.save.activeJobsHint')}
                 </small>
               )}
               <span className="spacer" />
@@ -507,14 +502,14 @@ export function SettingsPanel({
                 type="button"
                 disabled={!edits || saving}
                 onClick={() => {
-                  if (stale && !confirm('이 화면의 초안을 버리고 최신 설정을 불러올까요?')) return
+                  if (stale && !confirm(t('settings.save.confirmReload'))) return
                   report(undefined)
                   for (const item of draft.connections) registry.reset(item.id)
                   setEdits(undefined)
                   open('')
                 }}
               >
-                {stale ? '최신 설정 불러오기' : '되돌리기'}
+                {stale ? t('settings.save.reloadLatest') : t('settings.save.revert')}
               </button>
               <button
                 className="primary"
@@ -522,7 +517,11 @@ export function SettingsPanel({
                 disabled={saving || stale || loadingPrices || !edits || (tab === 'models' && needsConsent)}
               >
                 <Check size={16} />
-                {saving ? '저장 중…' : tab === 'models' ? '설정 적용' : '저장'}
+                {saving
+                  ? t('common.saving')
+                  : tab === 'models'
+                    ? t('settings.save.applySettings')
+                    : t('common.save')}
               </button>
             </div>
           </form>

@@ -1,3 +1,4 @@
+import { t } from '../../i18n/index.ts'
 import { useRef } from 'react'
 import {
   ArrowLeft,
@@ -40,7 +41,7 @@ export function GalleryToolbar({ listing, folder, pick, go, copy, open, refresh,
         multiple
         accept={imageAccept}
         ref={files}
-        aria-label="이미지 파일 선택"
+        aria-label={t('asset.gallery.chooseFiles')}
         onChange={(e) => uploadInput(e.currentTarget)}
       />
       <input
@@ -49,7 +50,7 @@ export function GalleryToolbar({ listing, folder, pick, go, copy, open, refresh,
         multiple
         webkitdirectory=""
         ref={directories}
-        aria-label="이미지 폴더 선택"
+        aria-label={t('asset.gallery.chooseFolder')}
         onChange={(e) => uploadInput(e.currentTarget)}
       />
       <div className="gal-bar">
@@ -58,15 +59,15 @@ export function GalleryToolbar({ listing, folder, pick, go, copy, open, refresh,
             <button
               type="button"
               className="icon"
-              title="상위 폴더"
-              aria-label="상위 폴더"
+              title={t('asset.gallery.parentFolder')}
+              aria-label={t('asset.gallery.parentFolder')}
               onClick={() => go(parent(folder))}
             >
               <ArrowLeft size={17} />
             </button>
           )}
           <button type="button" onClick={() => go('')}>
-            전체 이미지
+            {t('asset.gallery.all')}
           </button>
           {parts.map((part, index) => (
             <span key={index}>
@@ -82,8 +83,8 @@ export function GalleryToolbar({ listing, folder, pick, go, copy, open, refresh,
             <button
               type="button"
               className="icon"
-              title="폴더 URL 복사"
-              aria-label="폴더 URL 복사"
+              title={t('asset.gallery.copyFolderUrl')}
+              aria-label={t('asset.gallery.copyFolderUrl')}
               onClick={() => copy(imageURL(folder) + '/')}
             >
               <Copy size={16} />
@@ -94,8 +95,8 @@ export function GalleryToolbar({ listing, folder, pick, go, copy, open, refresh,
               <button
                 type="button"
                 className="icon"
-                title={titles.folder}
-                aria-label={titles.folder}
+                title={t(titles.folder)}
+                aria-label={t(titles.folder)}
                 onClick={() => open('folder')}
               >
                 <Pencil size={16} />
@@ -103,15 +104,21 @@ export function GalleryToolbar({ listing, folder, pick, go, copy, open, refresh,
               <button
                 type="button"
                 className="icon"
-                title={titles.removeFolder}
-                aria-label={titles.removeFolder}
+                title={t(titles.removeFolder)}
+                aria-label={t(titles.removeFolder)}
                 onClick={() => open('removeFolder')}
               >
                 <Trash2 size={16} />
               </button>
             </>
           )}
-          <button type="button" className="icon" title="새로고침" aria-label="새로고침" onClick={refresh}>
+          <button
+            type="button"
+            className="icon"
+            title={t('common.refresh')}
+            aria-label={t('common.refresh')}
+            onClick={refresh}
+          >
             <RefreshCw size={16} />
           </button>
         </div>
@@ -121,8 +128,8 @@ export function GalleryToolbar({ listing, folder, pick, go, copy, open, refresh,
           <Search size={16} />
           <input
             type="search"
-            placeholder="파일명, 폴더 검색"
-            aria-label="이미지 검색"
+            placeholder={t('asset.gallery.searchPlaceholder')}
+            aria-label={t('asset.gallery.search')}
             value={query}
             onChange={(e) => {
               search(e.target.value)
@@ -133,15 +140,16 @@ export function GalleryToolbar({ listing, folder, pick, go, copy, open, refresh,
         </label>
         <div className="gal-tools">
           <button type="button" className="secondary gal-create" onClick={() => open('create')}>
-            <FolderPlus size={16} />새 폴더
+            <FolderPlus size={16} />
+            {t('asset.folder.create')}
           </button>
           <button type="button" className="secondary" onClick={() => directories.current?.click()}>
             <FolderUp size={16} />
-            폴더 업로드
+            {t('asset.gallery.uploadFolder')}
           </button>
           <button type="button" className="primary" onClick={() => files.current?.click()}>
             <ImagePlus size={16} />
-            파일 업로드
+            {t('asset.gallery.uploadFiles')}
           </button>
         </div>
       </div>

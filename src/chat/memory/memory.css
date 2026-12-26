@@ -185,9 +185,13 @@
 }
 .memory-panel .actions {
   position: sticky;
+  flex-wrap: wrap;
   bottom: -24px;
   background: var(--surface);
   padding: 14px 0;
+}
+.memory-panel .actions > .error {
+  flex-basis: 100%;
 }
 
 .memory-link {

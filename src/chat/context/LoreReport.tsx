@@ -1,3 +1,4 @@
+import { t, locale } from '../../i18n/index.ts'
 import { ChevronDown } from 'lucide-react'
 import {
   loreCounts,
@@ -6,33 +7,33 @@ import {
   type LoreTrigger,
 } from '../../../shared/chat/tokenReceipt.ts'
 
-const number = (n: number) => n.toLocaleString('ko-KR')
-const triggers: Record<LoreTrigger, [string, string]> = {
-  always: ['항상 포함', '키와 관계없이 항상 포함하도록 설정한 항목입니다.'],
-  input: ['이번 입력', '이번 사용자 입력에서 활성화 키를 찾았습니다.'],
-  history: ['이전 대화', '검색 범위에 들어온 이전 대화에서 활성화 키를 찾았습니다.'],
-  opening: ['첫 장면', '첫 장면에서 활성화 키를 찾았습니다.'],
-  state: ['상태창', '상태창에서 활성화 키를 찾았습니다.'],
-  inverse: ['키 불일치', '검색 범위에 일치하는 키가 없을 때 활성화되는 항목입니다.'],
-}
-const exclusions: Record<LoreExclusion, [string, string]> = {
-  loreBudget: ['로어북 한도', '남은 로어북 글자 수 한도를 초과합니다.'],
-  context: ['입력 한도', '남은 모델 입력 공간이 부족합니다.'],
-  group: ['그룹 우선순위', '같은 그룹에서 다른 항목이 먼저 선택됐습니다.'],
-  dependency: ['의존성 미충족', '필요한 로어북 항목이 모두 포함되지 않았습니다.'],
-  duplicate: ['중복 내용', '같은 인물에 이미 포함한 내용입니다.'],
-  empty: ['빈 내용', '모델에 전달할 내용이 비어 있습니다.'],
-  condition: ['조건식 확인', '조건부 로어의 문법이나 지원하지 않는 명령을 확인하세요. 원문은 보내지 않았습니다.'],
-  variable: ['조건 변수 확인', '입출력 설정의 변수 값과 상태창의 날짜 및 필드 연결을 확인하세요.'],
-  position: ['삽입 위치 확인', '조건부 로어는 기본 위치와 시스템 지침 끝(@@depth 0)을 지원합니다.'],
-  bothBudgets: ['로어북 및 입력 한도', '남은 로어북 글자 수와 모델 입력 토큰 한도를 모두 초과합니다.'],
-}
+const number = (n: number) => n.toLocaleString(locale())
+const triggers = (): Record<LoreTrigger, [string, string]> => ({
+  always: [t('library.alwaysInclude'), t('context.lore.alwaysIncluded')],
+  input: [t('usage.currentInput'), t('context.lore.inputMatch')],
+  history: [t('context.lore.previousChat'), t('context.lore.historyMatch')],
+  opening: [t('common.openingScene'), t('context.lore.openingMatch')],
+  state: [t('context.lore.statusPanel'), t('context.lore.statusMatch')],
+  inverse: [t('context.lore.noMatch'), t('context.lore.noMatchHint')],
+})
+const exclusions = (): Record<LoreExclusion, [string, string]> => ({
+  loreBudget: [t('context.lore.characterLimit'), t('context.lore.characterLimitExceeded')],
+  context: [t('context.budget.inputLimit'), t('context.lore.insufficientTokens')],
+  group: [t('context.lore.groupPriority'), t('context.lore.groupPriorityHint')],
+  dependency: [t('context.lore.missingDependency'), t('context.lore.dependencyHint')],
+  duplicate: [t('context.lore.duplicate'), t('context.lore.duplicateHint')],
+  empty: [t('context.lore.emptyContent'), t('context.lore.emptyHint')],
+  condition: [t('context.lore.checkCondition'), t('context.lore.invalidCondition')],
+  variable: [t('context.lore.checkVariables'), t('context.lore.variablesHint')],
+  position: [t('context.lore.checkPosition'), t('context.lore.supportedPositions')],
+  bothBudgets: [t('context.lore.combinedLimits'), t('context.lore.combinedLimitsExceeded')],
+})
 
 type Entry = LoreReport['included'][number] | LoreReport['excluded'][number]
 
 function ReportRow({ entry, order }: { entry: Entry; order?: number }) {
-  const [trigger, detail] = triggers[entry.trigger]
-  const excluded = 'reason' in entry ? exclusions[entry.reason] : undefined
+  const [trigger, detail] = triggers()[entry.trigger]
+  const excluded = 'reason' in entry ? exclusions()[entry.reason] : undefined
   return (
     <li>
       <details className="lore-report-entry">
@@ -43,11 +44,13 @@ function ReportRow({ entry, order }: { entry: Entry; order?: number }) {
             </span>
           )}
           <span className="lore-report-label">
-            <bdi>{entry.title || '이름 없음'}</bdi>
+            <bdi>{entry.title || t('common.unnamed')}</bdi>
             <span className="lore-report-meta">
-              {entry.linked && <span className="lore-report-linked">인물 연결</span>}
+              {entry.linked && (
+                <span className="lore-report-linked">{t('context.lore.linkedCharacter')}</span>
+              )}
               <span>{excluded ? excluded[0] : trigger}</span>
-              {'tokens' in entry && <span>약 {number(entry.tokens)}토큰</span>}
+              {'tokens' in entry && <span>{t('context.lore.approximateTokens', number(entry.tokens))}</span>}
             </span>
           </span>
           <ChevronDown size={15} aria-hidden="true" />
@@ -55,18 +58,21 @@ function ReportRow({ entry, order }: { entry: Entry; order?: number }) {
         <div className="lore-report-info">
           {excluded && (
             <p>
-              <b>제외 사유</b> · {excluded[1]}
+              <b>{t('context.lore.exclusionReason')}</b> · {excluded[1]}
             </p>
           )}
           <p>{detail}</p>
           <div className="lore-report-meta">
-            {entry.chars !== undefined && <span>본문 {number(entry.chars)}자</span>}
+            {entry.chars !== undefined && <span>{t('context.lore.bodyLength', number(entry.chars))}</span>}
             {entry.group && (
               <span>
-                그룹 · <bdi>{entry.group}</bdi>
+                {t('context.lore.groupPrefix')}
+                <bdi>{entry.group}</bdi>
               </span>
             )}
-            {entry.dependencies !== undefined && <span>의존 항목 {number(entry.dependencies)}개</span>}
+            {entry.dependencies !== undefined && (
+              <span>{t('context.lore.dependencyCount', number(entry.dependencies))}</span>
+            )}
           </div>
         </div>
       </details>
@@ -85,7 +91,7 @@ export function LoreReportPanel({
   expanded?: boolean
   failed?: boolean
 }) {
-  if (!report) return <p className="hint">로어북 목록 · 기록 없음</p>
+  if (!report) return <p className="hint">{t('context.lore.noRecord')}</p>
   const { count, linked, excluded } = loreCounts(report)
   const tokens = report.included.reduce((sum, item) => sum + item.tokens, 0)
   const chars = report.included.every((item) => item.chars !== undefined)
@@ -97,15 +103,17 @@ export function LoreReportPanel({
         <span className="lore-report-label">
           <strong>
             {preview
-              ? '포함 예정 로어북'
+              ? t('context.lore.plannedEntries')
               : failed
-                ? '실패한 요청에 포함된 로어북'
-                : '이번 답변에 포함된 로어북'}
+                ? t('context.lore.failedRequestEntries')
+                : t('context.lore.replyEntries')}
           </strong>
           <span className="lore-report-meta">
-            <span>일반 {number(count)}개</span>
-            {linked > 0 && <span className="lore-report-linked">인물 연결 {number(linked)}개</span>}
-            <span>약 {number(tokens)}토큰</span>
+            <span>{t('context.lore.regularCount', number(count))}</span>
+            {linked > 0 && (
+              <span className="lore-report-linked">{t('context.lore.linkedCount', number(linked))}</span>
+            )}
+            <span>{t('context.lore.approximateTokens', number(tokens))}</span>
           </span>
         </span>
         <ChevronDown size={17} aria-hidden="true" />
@@ -113,19 +121,21 @@ export function LoreReportPanel({
       <div className="lore-report-list">
         <div className="lore-report-caption">
           {report.included.length
-            ? '모델 입력 순서'
+            ? t('context.lore.inputOrder')
             : preview
-              ? '포함 예정인 항목이 없습니다.'
-              : '포함된 항목이 없습니다.'}
+              ? t('context.lore.nonePlanned')
+              : t('context.lore.noneIncluded')}
           {report.budget !== undefined && (
             <span>
-              {chars !== undefined ? '본문 ' + number(chars) + ' / ' : '한도 '}
-              {number(report.budget)}자
+              {chars !== undefined
+                ? t('context.lore.bodyUsage', number(chars))
+                : t('context.lore.limitPrefix')}
+              {t('common.characterCount', number(report.budget))}
             </span>
           )}
         </div>
         {!!report.included.length && (
-          <ol aria-label="로어북 삽입 순서">
+          <ol aria-label={t('context.lore.insertionOrder')}>
             {report.included.map((entry, i) => (
               <ReportRow key={entry.id} entry={entry} order={i + 1} />
             ))}
@@ -135,7 +145,8 @@ export function LoreReportPanel({
           <details className="lore-report-excluded">
             <summary>
               <span>
-                {preview ? '제외 예정 항목' : '제외된 항목'} {number(excluded)}개
+                {preview ? t('context.lore.plannedExclusions') : t('context.lore.excludedEntries')}
+                {t('context.lore.entryCount', number(excluded))}
               </span>
               <ChevronDown size={15} aria-hidden="true" />
             </summary>

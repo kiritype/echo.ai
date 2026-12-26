@@ -1,4 +1,6 @@
 import type { ModelConfig, ModelInfo, ModelRef, Rates } from '../types.ts'
+import { bundledReference, currentPrices } from './reference.ts'
+import { googleModelId } from './google.ts'
 
 export type RequestedTier = 'standard' | 'flex'
 export type ServiceTier = RequestedTier | 'priority' | 'other'
@@ -18,19 +20,11 @@ type Route = Pick<ModelConfig, 'provider' | 'connectionId' | 'model'> & { baseUr
 // Offline fallback for existing rooms and connections without a lookup.
 // A verified negative from the provider takes precedence over this list.
 // https://aistudio.google.com/docs/flex-inference#supported-models
-const geminiFlex = new Set([
-  'gemini-4-carbon',
-  'gemini-4-neon',
-  'gemini-4-hydrogen',
-  'gemini-helium',
-  'gemini-3.8-flash',
-  'gemini-3.6-flash',
-  'gemini-3.5-flash-lite',
-  'gemini-3.1-flash-lite',
-  'gemini-3.1-pro-preview',
-  'gemini-3-flash-preview',
-  'gemini-2.5-flash-lite',
-])
+const geminiFlex = new Set(
+  Object.entries(bundledReference.google)
+    .filter(([, row]) => row.flexRates)
+    .map(([id]) => id),
+)
 const routerFlex = new Set(['google/gemini-4-carbon', 'google/gemini-3.8-flash'])
 
 export function flexProvider(route: Pick<Route, 'provider' | 'baseUrl'>) {
@@ -50,7 +44,7 @@ export function flexTarget(route: Route, info?: FlexInfo): FlexTarget | undefine
   if (info?.provider === provider)
     return info.supported ? { provider, model, connectionId: connectionId ?? 'legacy-chat' } : undefined
   if (
-    (provider === 'google' && geminiFlex.has(model.replace(/^models\//, ''))) ||
+    (provider === 'google' && geminiFlex.has(googleModelId(model))) ||
     (provider === 'openrouter' && routerFlex.has(model))
   )
     return { provider, model, connectionId: connectionId ?? 'legacy-chat' }
@@ -86,12 +80,14 @@ export function flexQuote(route: Route, info: ModelInfo) {
   }
 }
 
-// Standard Gemini 3.8 Flash rates in USD per million tokens, with the
+// Standard Gemini 3.6 and 3.8 Flash rates in USD per million tokens, with the
 // introductory rate through December 31. Receipts store their own snapshot.
 // https://aistudio.google.com/docs/pricing#gemini-3.8-flash
-export function flashRates(at = Date.now()): Rates {
-  const scale = at < Date.UTC(2027, 0, 1) ? 1 : 2
-  return { input: 0.75 * scale, output: 3.75 * scale, cacheRead: 0.075 * scale }
+export function flashRates(
+  at = Date.now(),
+  model: 'gemini-3.8-flash' | 'gemini-3.6-flash' = 'gemini-3.8-flash',
+): Rates {
+  return currentPrices(bundledReference.google[model], at).rates!
 }
 
 export function tierRates(
@@ -127,7 +123,24 @@ export function tierRates(
           : undefined
     return price && { ...price, cacheWrite: price.cacheRead, reasoning: price.output }
   }
-  if (!standard || standard.variable) return
+  if (!standard) return
+  // Some published cache reads do not receive the 50% generation discount.
+  if (route.provider === 'google') {
+    const row = bundledReference.google[googleModelId(route.model)]
+    const matches = (rates?: Rates) =>
+      rates &&
+      rates.input === standard.input &&
+      rates.output === standard.output &&
+      rates.cacheRead === standard.cacheRead &&
+      rates.variable === standard.variable
+    const price = matches(row?.nextRates)
+      ? row.nextFlexRates
+      : matches(row?.rates)
+        ? row.flexRates
+        : undefined
+    if (price && standard.cacheWrite === undefined) return price
+  }
+  if (standard.variable) return
   const rates = { ...standard }
   for (const key of ['input', 'output', 'cacheRead', 'cacheWrite', 'reasoning'] as const) {
     const rate = standard[key]

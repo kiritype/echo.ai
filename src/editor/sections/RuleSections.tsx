@@ -1,3 +1,4 @@
+import { t } from '../../i18n/index.ts'
 import type { Ref } from 'react'
 import type { Settings } from '../../../shared/types.ts'
 import { roomDefaults, type DraftProps, type SettingError } from '../editorDraft.ts'
@@ -22,33 +23,32 @@ export function PromptSection({
   const defaults = roomDefaults(draft)
   return (
     <>
-      <div className="hint">
-        {'{{user}}는 이 방의 페르소나 이름, {{char}}는 작품 제목으로 바뀝니다.'}
-      </div>
+      <div className="hint">{t('editor.prompt.substitutionHint')}</div>
       <details className="panel">
-        <summary>먼저 적용되는 플랫폼 프롬프트 · 전체 설정</summary>
-        <pre className="editor-history-text">{settings.platformPrompt || '지침 없음'}</pre>
+        <summary>{t('editor.prompt.platformFirst')}</summary>
+        <pre className="editor-history-text">
+          {settings.platformPrompt || t('editor.prompt.noInstructions')}
+        </pre>
       </details>
-      {textEditor('메인 프롬프트', draft.prompt, (prompt) => edit({ prompt }), 15)}
+      {textEditor('editor.field.mainPrompt', draft.prompt, (prompt) => edit({ prompt }), 15)}
       <label className="row">
         <input
           type="checkbox"
           checked={draft.autoImageKeys !== false}
           onChange={(e) => edit({ autoImageKeys: e.target.checked })}
         />
-        공용 이미지 키 자동 안내
+        {t('editor.prompt.autoImageKeys')}
       </label>
       <div className="hint">
-        작품에 별도 출력 규칙과 코드표가 있다면 여기에 모두 적고 자동 안내를 끄세요.
-        개별 사용 지침과 인물 표정은 유지됩니다.
-        {draft.imagePack && ' 연결된 이미지 묶음은 필요한 키만 불러옵니다. 예시 · <img="A.default">'}
+        {t('editor.prompt.customImageRules')}
+        {draft.imagePack && ' ' + t('editor.prompt.linkedImageHint')}
       </div>
       <details className="panel editor-settings">
-        <summary>새 채팅 기본값</summary>
+        <summary>{t('editor.chatDefaults.title')}</summary>
         <div className="stack">
-          <p className="hint">한도와 추가 지침은 새 방에만 복사합니다. 분기는 원래 방의 값을 유지합니다.</p>
+          <p className="hint">{t('editor.chatDefaults.scopeHint')}</p>
           <label className="field">
-            로어북 한도 (자)
+            {t('editor.chatDefaults.loreLimit')}
             <input
               ref={invalidControl}
               aria-invalid={settingError?.field === 'loreBudget'}
@@ -72,7 +72,7 @@ export function PromptSection({
             )}
           </label>
           <label className="field">
-            추가 요약 지침
+            {t('memory.extraInstructions')}
             <textarea
               rows={4}
               maxLength={2000}
@@ -89,7 +89,7 @@ export function PromptSection({
           </label>
           {draft.roomDefaults && (
             <button type="button" className="secondary" onClick={() => edit({ roomDefaults: undefined })}>
-              한도와 추가 지침 초기화
+              {t('editor.chatDefaults.reset')}
             </button>
           )}
         </div>
@@ -122,7 +122,7 @@ export function LoreSection({
   return (
     <>
       <details className="panel editor-settings">
-        <summary>검색 규칙과 상태창 연동</summary>
+        <summary>{t('editor.search.rules')}</summary>
         <div className="stack">
           <label className="row">
             <input
@@ -134,7 +134,7 @@ export function LoreSection({
                 })
               }
             />
-            첫 장면에서도 로어북 키워드 검색
+            {t('editor.search.scanOpening')}
           </label>
           <label className="row">
             <input
@@ -142,11 +142,11 @@ export function LoreSection({
               checked={draft.preferLongerNames ?? false}
               onChange={(e) => edit({ preferLongerNames: e.target.checked || undefined })}
             />
-            인물 이름이나 키워드가 겹치면 더 긴 표현 우선
+            {t('editor.search.preferLonger')}
           </label>
           {components.length > 0 && (
             <label className="field">
-              상태창으로 사용할 JSX
+              {t('editor.search.statusComponent')}
               <select
                 value={stateWidget?.name ?? ''}
                 onChange={(e) =>
@@ -155,29 +155,24 @@ export function LoreSection({
                   })
                 }
               >
-                <option value="">로어북에서 상태창 자동 인식</option>
+                <option value="">{t('editor.search.detectStatus')}</option>
                 {components.map((c) => (
                   <option key={c.id} value={c.name}>
                     {c.name}
                   </option>
                 ))}
               </select>
-              {!stateWidget && (
-                <span className="hint">
-                  Status, StatusBoard 등으로 등록된 최근 상태창의 문자열에서 키워드를 찾습니다. 이름이 다르면
-                  위에서 선택하세요.
-                </span>
-              )}
+              {!stateWidget && <span className="hint">{t('editor.search.statusHint')}</span>}
             </label>
           )}
           {stateWidget && (
             <label className="field">
-              로어북 키워드를 읽을 속성
+              {t('editor.search.keywordAttributes')}
               <input
                 ref={invalidControl}
                 aria-invalid={settingError?.field === 'keywordProps'}
                 value={stateWidget.keywordProps.join(',')}
-                placeholder="예) chapter, notice"
+                placeholder={t('editor.search.attributesExample')}
                 onChange={(e) =>
                   edit({
                     stateWidget: {
@@ -192,10 +187,7 @@ export function LoreSection({
                   {settingError.message}
                 </span>
               )}
-              <span className="hint">
-                비우면 모든 문자열을 검색합니다. 특정 속성만 검색하려면 이름을 쉼표로 구분하세요. 지정한
-                속성의 @코드는 검색 범위를 지나도 최신 상태창에서 찾습니다.
-              </span>
+              <span className="hint">{t('editor.search.attributesHint')}</span>
             </label>
           )}
         </div>

@@ -1,3 +1,4 @@
+import { t } from '../../i18n/index.ts'
 import { useLayoutEffect, useRef, type ReactNode } from 'react'
 import { Ban, CirclePlus, Copy, GitBranch, Pencil, Pin, PinOff, Trash2 } from 'lucide-react'
 import { maxOnceTurns, type Room, type TurnRecallMode } from '../../../shared/types.ts'
@@ -88,7 +89,7 @@ export function TurnMenu({
     <dialog
       ref={ref}
       className="turn-menu"
-      aria-label="메시지 메뉴"
+      aria-label={t('chat.messageMenu')}
       onCancel={(e) => {
         e.preventDefault()
         close()
@@ -121,47 +122,43 @@ export function TurnMenu({
         <>
           {action(
             pinned ? <PinOff /> : <Pin />,
-            pinned ? '기억 고정 해제' : '기억 고정',
+            pinned ? t('chat.unpinMemory') : t('chat.pinMemory'),
             () => changeRule(id, pinned ? 'auto' : 'pin'),
             false,
             pinned
-              ? '이 대화의 원문 고정 해제'
+              ? t('chat.unpinFullText')
               : external
-                ? '매번 입력과 답변 원문을 외부로 전송'
-                : '매번 입력과 답변 원문을 함께 전송',
+                ? t('chat.alwaysSendExternal')
+                : t('chat.alwaysSendFullText'),
           )}
           {action(
             <CirclePlus />,
-            once ? '이번 응답 선택 해제' : '이번 응답만 포함',
+            once ? t('chat.removeOnce') : t('chat.includeOnce'),
             () => changeOnce(once ? onceIds.filter((item) => item !== id) : [...onceIds, id]),
             !!pinned || limit || off,
             pinned
-              ? '이미 원문이 고정됨'
+              ? t('chat.alreadyPinned')
               : off
-                ? '최근 원문을 1턴 이상으로 설정하세요'
+                ? t('chat.onceNeedsRecent')
                 : limit
-                  ? '최대 ' + maxOnceTurns + '턴까지 선택 가능'
+                  ? t('chat.onceTurnLimit', maxOnceTurns)
                   : once
                     ? undefined
-                    : '최근 원문 밖에서는 요약 기록 사용',
+                    : t('chat.useSummaryOutsideHistory'),
           )}
           {action(
             <Ban />,
-            excluded ? '검색 제외 해제' : '검색 제외',
+            excluded ? t('chat.restoreToSearch') : t('chat.excludeFromSearch'),
             () => changeRule(id, excluded ? 'auto' : 'exclude'),
             false,
-            pinned
-              ? '고정을 해제하고 기억 검색에서 제외'
-              : excluded
-                ? undefined
-                : '기억 검색에서만 제외 · 최근 원문 유지',
+            pinned ? t('chat.unpinAndExclude') : excluded ? undefined : t('chat.excludeRecallOnly'),
           )}
           <hr />
         </>
       )}
-      {action(<Pencil />, '메시지 수정', edit)}
-      {room.messages[index].role === 'assistant' && action(<GitBranch />, '여기서 분기', branch)}
-      {action(<Copy />, '원문 복사', copy)}
+      {action(<Pencil />, t('chat.editMessage'), edit)}
+      {room.messages[index].role === 'assistant' && action(<GitBranch />, t('chat.branchHere'), branch)}
+      {action(<Copy />, t('chat.copySource'), copy)}
       {lastPair(room, index) && (
         <>
           <hr />
@@ -174,7 +171,7 @@ export function TurnMenu({
             }}
           >
             <Trash2 />
-            마지막 입력과 답변 삭제
+            {t('chat.deleteLatestPair')}
           </button>
         </>
       )}

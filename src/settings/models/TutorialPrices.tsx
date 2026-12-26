@@ -1,3 +1,4 @@
+import { t, locale } from '../../i18n/index.ts'
 import { useMemo, useState } from 'react'
 import { Check } from 'lucide-react'
 import type { ModelOption, Settings } from '../../../shared/types.ts'
@@ -5,7 +6,7 @@ import type { Role } from '../../../shared/models/modelRoutes.ts'
 import { exampleTokens, tutorialPrices, tutorialQuote } from './tutorial.ts'
 
 const roles = ['chat', 'memory'] as const
-const names = { chat: '대화', memory: '기억·관계' }
+const names = () => ({ chat: t('common.chat'), memory: t('common.memoryAndRelationships') })
 const match = (value: string) => value.toLowerCase().replace(/[\s./_-]/g, '')
 
 export function TutorialPrices({
@@ -28,25 +29,25 @@ export function TutorialPrices({
   const total = chat === undefined || memory === undefined ? undefined : chat + memory
   const filtered = rows.filter((row) => match(row.label + ' ' + row.id).includes(match(query)))
   function card(role: Role) {
-    const label = names[role]
+    const label = names()[role]
     const row = selected(role)
     const { input, output } = exampleTokens[role]
     return (
       <div key={role} className="tutorial-role" data-role={role}>
         <div className="tutorial-line">
-          <b>{label} 모델</b>
+          <b>{t('setup.pricing.roleModel', label)}</b>
           <strong>{format(row?.[role])}</strong>
         </div>
         <small>
-          입력 {input.toLocaleString('ko-KR')} · 출력 {output.toLocaleString('ko-KR')} 토큰
+          {t('setup.pricing.exampleTokens', input.toLocaleString(locale()), output.toLocaleString(locale()))}
         </small>
         <select
-          aria-label={label + ' 모델 선택'}
+          aria-label={t('setup.pricing.selectModel', label)}
           value={row?.id ?? ''}
           onChange={(event) => change(role, event.target.value)}
         >
           <option value="" disabled>
-            모델 선택
+            {t('common.chooseModel')}
           </option>
           {rows.map((o) => (
             <option key={o.id} value={o.id}>
@@ -57,35 +58,37 @@ export function TutorialPrices({
         <small>{row?.id}</small>
         <div className="tutorial-line tutorial-rate">
           <span>
-            입력 <b>{format(row?.rates?.input, true)}</b>
+            {t('usage.inputPricePrefix')}
+            <b>{format(row?.rates?.input, true)}</b>
           </span>
           <span>
-            출력 <b>{format(row?.rates?.output, true)}</b>
+            {t('setup.pricing.outputPrefix')}
+            <b>{format(row?.rates?.output, true)}</b>
           </span>
         </div>
         {row?.rates && (
           <small>
-            {row.source === '조회' ? '조회 단가' : row.source && '단가 기준 ' + row.source}
-            {row.rates.variable && ' · 조건별 요율'}
-            {!!row.rates.request && ' · 요청당 ' + format(row.rates.request) + ' 포함'}
+            {row.fetched
+              ? t('setup.pricing.fetchedRates')
+              : row.checkedAt && t('setup.pricing.ratesAsOf', row.checkedAt)}
+            {row.rates.variable && t('usage.conditionalRatesSuffix')}
+            {!!row.rates.request && t('setup.pricing.includesRequestFee', format(row.rates.request))}
           </small>
         )}
         {role === 'memory' && row?.structured === false && (
-          <small className="ai-caution">
-            구조화 출력 지원이 확인되지 않아 기억 갱신에 실패할 수 있습니다.
-          </small>
+          <small className="ai-caution">{t('model.status.structuredOutputUnconfirmed')}</small>
         )}
       </div>
     )
   }
   const service = draft.chat.provider === 'google'
   return (
-    <section className="tutorial-prices stack" aria-label="모델별 비용">
+    <section className="tutorial-prices stack" aria-label={t('setup.pricing.costPerModel')}>
       <div className="panel tutorial-estimate" aria-live="polite">
         <div className="tutorial-line">
-          <b>대화 1회 + 기억·관계 갱신 1회</b>
+          <b>{t('setup.pricing.combinedExample')}</b>
           <strong>
-            {total !== undefined && '약 '}
+            {total !== undefined && t('context.cache.approximate')}
             {format(total)}
           </strong>
         </div>
@@ -95,23 +98,21 @@ export function TutorialPrices({
           </div>
         )}
         <div className="tutorial-line">
-          <span>
-            대화만 {format(chat)} · 기억·관계 {format(memory)}
-          </span>
+          <span>{t('setup.pricing.roleBreakdown', format(chat), format(memory))}</span>
           <small>{basis}</small>
         </div>
       </div>
       <div className="tutorial-line">
-        <div className="ai-presets" role="group" aria-label="단가 표시 단위">
+        <div className="ai-presets" role="group" aria-label={t('setup.pricing.units')}>
           <button aria-pressed={!dollars} onClick={() => currency(false)}>
-            1토큰 · 원
+            {t('setup.pricing.krwPerToken')}
           </button>
           <button aria-pressed={dollars} onClick={() => currency(true)}>
-            100만 토큰 · $
+            {t('setup.pricing.usdPerMillion')}
           </button>
         </div>
         <button className="tutorial-link" aria-expanded={compare} onClick={() => toggle(!compare)}>
-          {compare ? '비교 접기' : '모델별 요금 비교'}
+          {compare ? t('setup.pricing.collapseComparison') : t('setup.pricing.compareModels')}
         </button>
       </div>
       <div className="tutorial-pair">{roles.map(card)}</div>
@@ -120,19 +121,19 @@ export function TutorialPrices({
           <input
             type="search"
             value={query}
-            aria-label="모델 검색"
-            placeholder="모델 이름이나 ID 검색"
+            aria-label={t('model.picker.search')}
+            placeholder={t('setup.pricing.searchPlaceholder')}
             onChange={(event) => search(event.target.value)}
           />
           <div className="tutorial-scroll">
-            <table aria-label="모델별 단가와 역할별 예상 요금">
+            <table aria-label={t('setup.pricing.comparisonTable')}>
               <thead>
                 <tr>
-                  <th>모델</th>
-                  <th>입력</th>
-                  <th>출력</th>
-                  <th>대화 1회</th>
-                  <th>기억 1회</th>
+                  <th>{t('setup.step.model')}</th>
+                  <th>{t('common.input')}</th>
+                  <th>{t('setup.pricing.output')}</th>
+                  <th>{t('setup.pricing.oneChat')}</th>
+                  <th>{t('setup.pricing.oneMemoryUpdate')}</th>
                 </tr>
               </thead>
               <tbody>
@@ -143,23 +144,28 @@ export function TutorialPrices({
                       <small>{row.id}</small>
                     </th>
                     <td>
-                      <span>입력 </span>
+                      <span>{t('usage.inputPricePrefix')}</span>
                       {format(row.rates?.input, true)}
                     </td>
                     <td>
-                      <span>출력 </span>
+                      <span>{t('setup.pricing.outputPrefix')}</span>
                       {format(row.rates?.output, true)}
                     </td>
                     {roles.map((role) => (
                       <td key={role}>
                         <button
-                          aria-label={row.label + ' ' + names[role] + ' 모델 선택, ' + format(row[role])}
+                          aria-label={t(
+                            'setup.pricing.selectForRole',
+                            row.label,
+                            names()[role],
+                            format(row[role]),
+                          )}
                           aria-pressed={draft[role].model === row.id}
                           data-role={role}
                           onClick={() => change(role, row.id)}
                         >
                           {draft[role].model === row.id && <Check size={13} />}
-                          <span>{names[role]}</span>
+                          <span>{names()[role]}</span>
                           {format(row[role])}
                         </button>
                       </td>
@@ -168,31 +174,30 @@ export function TutorialPrices({
                 ))}
               </tbody>
             </table>
-            {!filtered.length && <p className="hint">일치하는 모델이 없습니다.</p>}
+            {!filtered.length && <p className="hint">{t('model.picker.noMatches')}</p>}
           </div>
         </div>
       )}
       <small>
         {service ? (
           <>
-            Google은{' '}
+            {t('setup.pricing.googlePrefix')}
             <a href="https://aistudio.google.com/docs/changelog#10-08-2026" target="_blank" rel="noreferrer">
-              Gemini 3.7 Flash 요청을 3.8 Flash로 자동 연결
+              {t('setup.pricing.flashRedirect')}
             </a>
-            합니다.{' '}
+            {t('setup.pricing.redirectSuffix')}
           </>
         ) : (
-          'OpenRouter는 제공사와 경로에 따라 비용이 달라질 수 있습니다. '
+          t('setup.pricing.openRouterDisclaimer')
         )}
         <a
           href={service ? 'https://aistudio.google.com/docs/pricing' : 'https://openrouter.ai/models'}
           target="_blank"
           rel="noreferrer"
         >
-          일반 요금
+          {t('setup.pricing.standardRates')}
         </a>
-        에 예시 분량을 적용한 예상액입니다. 출력에 추론을 포함하며 무료 한도, 캐시, Flex, 검색료는 반영하지
-        않습니다. 실제 사용 권한과 청구액은 계정에서 확인하세요.
+        {t('setup.pricing.estimateScope')}
       </small>
     </section>
   )

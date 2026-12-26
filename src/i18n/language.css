@@ -1,0 +1,47 @@
+.language-picker,
+.language-picker > span {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.language-picker {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  font-weight: 600;
+}
+.language-picker select {
+  width: auto;
+  max-width: 100%;
+  min-height: 36px;
+  font-weight: 450;
+}
+.secure-box .language-picker {
+  font-size: 0.92rem;
+  color: var(--muted);
+}
+:root:lang(ja) {
+  font-family: 'Yu Gothic UI', 'Hiragino Sans', 'Noto Sans JP', Meiryo, sans-serif;
+  letter-spacing: normal;
+}
+:root:not(:lang(ko)) :is(.panel, .ai-page, .secure-box, .sp-body, .modal) {
+  overflow-wrap: anywhere;
+}
+:root:not(:lang(ko)) :is(.panel, .ai-page, .secure-box, .sp-body, .modal) button:not(.icon) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.35;
+  min-width: 0;
+}
+@media (max-width: 520px) {
+  .language-picker select {
+    width: 100%;
+  }
+  :root:not(:lang(ko)) .gal-controls .gal-tools button {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    min-height: 42px;
+    height: auto;
+    line-height: 1.35;
+    padding-block: 5px;
+  }
+}

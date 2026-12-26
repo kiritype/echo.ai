@@ -1,3 +1,4 @@
+import { t, locale, localizeMessage } from '../i18n/index.ts'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { ArrowUpRight, Square, Activity, Cpu } from 'lucide-react'
 import type { Library, Room } from '../../shared/types.ts'
@@ -73,7 +74,10 @@ export function useJobResult(
     if (!pending || !loadId) return
     let live = true
     readChatRoom(pending.roomId, keepHistory?.current)
-      .then((value) => {
+      .then(async (value) => {
+        // The user can open memory or scroll up during the recent-page fetch.
+        // Do not replace a mounted editor with a partial transcript.
+        if (live && value.partial && keepHistory?.current) value = await readChatRoom(pending.roomId, true)
         if (!live) return
         change(value)
         setLoaded(loadId)
@@ -83,7 +87,7 @@ export function useJobResult(
         if (live)
           fail({
             snapshot: pending,
-            message: errorText(e) || '연결을 확인하세요.',
+            message: errorText(e) || t('common.checkConnection'),
           })
       })
     return () => {
@@ -512,18 +516,15 @@ export function JobList({
     <section className="stack job-list">
       <div className="row">
         <Activity size={20} />
-        <strong role="status">{connected ? '실시간 연결됨' : '다시 연결 중…'}</strong>
+        <strong role="status">{connected ? t('app.liveConnected') : t('app.reconnecting')}</strong>
       </div>
-      <p className="hint">
-        채팅방별 최근 작업입니다. 다른 화면으로 이동해도 로컬 서버가 실행 중이면 작업을 계속합니다. 모델
-        변경은 다음 요청부터 적용됩니다.
-      </p>
+      <p className="hint">{t('app.activityHint')}</p>
       {error && (
         <div className="error" role="alert">
           {error}
         </div>
       )}
-      {!jobs.length && <div className="panel hint">아직 요청한 작업이 없습니다.</div>}
+      {!jobs.length && <div className="panel hint">{t('app.noTasks')}</div>}
       {jobs
         .slice()
         .sort((a, b) => Number(running(b)) - Number(running(a)))
@@ -531,28 +532,32 @@ export function JobList({
           <div className="job-item" key={job.id}>
             <div className="row">
               <button onClick={() => chat(job.roomId)} className="job-link">
-                {rooms.get(job.roomId)?.title || '채팅방 열기'}
+                {rooms.get(job.roomId)?.title || t('chat.open')}
                 <ArrowUpRight size={15} />
               </button>
               <span className="spacer" />
-              <span className="job-state">{jobLabel(job)}</span>
+              <span className="job-state">{t(jobLabel(job))}</span>
               {running(job) && (
                 <button className="secondary" onClick={() => stopJob(job).catch((e) => warn(errorText(e)))}>
                   <Square size={13} />
-                  중지
+                  {t('common.stop')}
                 </button>
               )}
             </div>
             <small>
-              {new Date(job.started).toLocaleString('ko-KR')} ·{' '}
-              {job.kind === 'retry' ? '다시 생성' : job.kind === 'summary' ? '수동 기록' : '메시지 전송'}
-              {job.saved ? ' · 대화 저장됨' : ''}
+              {new Date(job.started).toLocaleString(locale())} ·{' '}
+              {job.kind === 'retry'
+                ? t('chat.regenerate')
+                : job.kind === 'summary'
+                  ? t('memory.manualEntry')
+                  : t('chat.sendMessage')}
+              {job.saved ? t('app.conversationSavedSuffix') : ''}
             </small>
             <small className="row">
               <Cpu size={14} />
-              {jobModels(job)}
+              {jobModels(job, t)}
             </small>
-            {job.issue && <p className="error">{job.issue}</p>}
+            {job.issue && <p className="error">{localizeMessage(job.issue)}</p>}
           </div>
         ))}
     </section>

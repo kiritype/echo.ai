@@ -1,3 +1,4 @@
+import { t } from '../../i18n/index.ts'
 import { modelInfo } from '../../../shared/models/modelCatalog.ts'
 import { activeModel, runsLocally } from '../../../shared/models/modelRoutes.ts'
 import {
@@ -17,7 +18,7 @@ export function RoomTier({ prefs, settings, edit }: Pick<RoomSettingsEditor, 'pr
     const preference = prefs.flex?.[role]
     return {
       role,
-      label: role === 'chat' ? '대화' : '기억·관계',
+      label: role === 'chat' ? t('common.chat') : t('common.memoryAndRelationships'),
       route,
       target: flexTarget(route, info.flex),
       quote: flexQuote(route, info),
@@ -32,13 +33,13 @@ export function RoomTier({ prefs, settings, edit }: Pick<RoomSettingsEditor, 'pr
 
   return (
     <>
-      <div className="sp-label">처리 등급</div>
+      <div className="sp-label">{t('session.tier.title')}</div>
       <div
         className="sp-card sp-tier"
         data-option="tier"
         tabIndex={-1}
         role="group"
-        aria-label="처리 등급 설정"
+        aria-label={t('session.tier.settings')}
       >
         {choices.map(({ role, label, route, target, selected, quote, checkedAt, unavailable }) => {
           function select(useFlex: boolean) {
@@ -52,11 +53,11 @@ export function RoomTier({ prefs, settings, edit }: Pick<RoomSettingsEditor, 'pr
             <div className="sp-tier-row" key={role}>
               <div>
                 <strong>{label}</strong>
-                <small>{route.model || '모델 미설정'}</small>
+                <small>{route.model || t('common.modelNotSet')}</small>
               </div>
-              <div className="sp-options" role="group" aria-label={label + ' 처리 등급'}>
+              <div className="sp-options" role="group" aria-label={t('session.tier.roleLabel', label)}>
                 <button type="button" aria-pressed={!selected && !unavailable} onClick={() => select(false)}>
-                  일반
+                  {t('common.standard')}
                 </button>
                 <button type="button" disabled={!target} aria-pressed={selected} onClick={() => select(true)}>
                   Flex
@@ -64,13 +65,13 @@ export function RoomTier({ prefs, settings, edit }: Pick<RoomSettingsEditor, 'pr
               </div>
               {(settings.separate || role === 'memory') &&
                 (!quote && !checkedAt && flexProvider(route) ? (
-                  <small>Flex 지원 미확인 · 모델 배정에서 목록을 새로고침하세요.</small>
+                  <small>{t('session.tier.unknownFlexSupport')}</small>
                 ) : (
                   <FlexRate quote={quote} checkedAt={checkedAt} />
                 ))}
               {unavailable && (
                 <small className="error" role="alert">
-                  현재 {label} 모델은 Flex를 지원하지 않습니다. 일반을 선택하고 저장하세요.
+                  {t('session.tier.unsupportedFlex', label)}
                 </small>
               )}
             </div>
@@ -79,13 +80,13 @@ export function RoomTier({ prefs, settings, edit }: Pick<RoomSettingsEditor, 'pr
         {available.length > 0 && (
           <small>
             {available.every(({ route }) => route.provider === 'google')
-              ? 'Flex의 목표 처리 시간은 1~15분입니다.'
-              : 'Flex는 대기 시간이 길어질 수 있습니다.'}{' '}
-            혼잡으로 실패해도 일반 등급으로 자동 재시도하지 않습니다.
+              ? t('session.tier.flexTargetTime')
+              : t('session.tier.flexDelay')}
+            {t('session.tier.noAutomaticRetry')}
           </small>
         )}
         {choices.some(({ role, selected }) => role === 'memory' && selected) && (
-          <small role="status">기억 갱신이 끝나야 이 방에서 다음 메시지를 보낼 수 있습니다.</small>
+          <small role="status">{t('session.tier.memoryWait')}</small>
         )}
       </div>
     </>

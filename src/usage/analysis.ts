@@ -1,27 +1,61 @@
+import { t } from '../i18n/index.ts'
 import { emptyUsage, type UsageGroup, type UsageReport, type UsageTotals } from '../../shared/chat/usage.ts'
 
 export const purposes = {
-  chat: '새 대화',
-  retry: '재생성',
-  memory: '기억·관계',
-  scene: '장면 설명',
-  image: '그림 생성',
+  get chat() {
+    return t('usage.newChat')
+  },
+  get retry() {
+    return t('usage.regeneration')
+  },
+  get memory() {
+    return t('common.memoryAndRelationships')
+  },
 }
 export const breakdowns = {
-  bot: '작품별',
-  room: '세션별',
-  model: '모델별',
-  kind: '용도별',
-  route: '연결·등급별',
+  get bot() {
+    return t('usage.byStory')
+  },
+  get room() {
+    return t('usage.bySession')
+  },
+  get model() {
+    return t('usage.byModel')
+  },
+  get kind() {
+    return t('usage.byPurpose')
+  },
+  get route() {
+    return t('usage.byConnectionTier')
+  },
 }
-export const languageMetrics = { cost: '비용', tokens: '토큰', requests: '요청' }
-export const metrics = { ...languageMetrics, images: '그림' }
+export const metrics = {
+  get cost() {
+    return t('usage.cost')
+  },
+  get tokens() {
+    return t('common.tokens')
+  },
+  get requests() {
+    return t('common.requests')
+  },
+}
 export const periods = {
-  all: '전체 기간',
-  month: '이번 달',
-  week: '최근 7일',
-  recent: '최근 30일',
-  custom: '직접 지정',
+  get all() {
+    return t('usage.allTime')
+  },
+  get month() {
+    return t('usage.thisMonth')
+  },
+  get week() {
+    return t('usage.lastWeek')
+  },
+  get recent() {
+    return t('usage.lastThirtyDays')
+  },
+  get custom() {
+    return t('usage.customRange')
+  },
 }
 export type Breakdown = keyof typeof breakdowns
 export type Metric = keyof typeof metrics
@@ -46,7 +80,6 @@ export function cost(t: UsageTotals) {
 }
 
 export function metricValue(t: UsageTotals, metric: Metric) {
-  if (metric === 'images') return t.images
   if (metric === 'cost') return cost(t)
   if (metric === 'tokens') return t.inputs + t.outputs ? t.input + t.output : undefined
   return t.requests
@@ -110,10 +143,7 @@ export function analyzeUsage(report: UsageReport, filter: UsageFilter, by: Break
     models,
     days: Array.from(days).sort(([a], [b]) => a.localeCompare(b)),
     rows: Array.from(rows.values()).sort(
-      (a, b) =>
-        (cost(b.totals) ?? -1) - (cost(a.totals) ?? -1) ||
-        b.totals.requests - a.totals.requests ||
-        b.totals.images - a.totals.images,
+      (a, b) => (cost(b.totals) ?? -1) - (cost(a.totals) ?? -1) || b.totals.requests - a.totals.requests,
     ),
   }
 }

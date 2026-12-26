@@ -1,3 +1,4 @@
+import { locale } from '../../i18n/index.ts'
 import type { ReactNode } from 'react'
 import { ChevronDown } from 'lucide-react'
 
@@ -27,7 +28,7 @@ export function Slider({
   change: (value: number) => void
 }) {
   const percent = Math.min(100, (100 * (value - min)) / Math.max(1, max - min))
-  const reading = display ?? value.toLocaleString('ko-KR') + (unit && ' ' + unit)
+  const reading = display ?? value.toLocaleString(locale()) + (unit && ' ' + unit)
   return (
     <label className="sp-slider">
       <span>
@@ -114,7 +115,7 @@ export function TextBox({
         onChange={(e) => change(e.target.value)}
       />
       <small>
-        {value.length.toLocaleString('ko-KR')} / {max.toLocaleString('ko-KR')}
+        {value.length.toLocaleString(locale())} / {max.toLocaleString(locale())}
       </small>
     </label>
   )

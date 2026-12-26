@@ -17,7 +17,6 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
-  WRANGLER_SEND_METRICS: 'false'
   # CPU bindings ship with npm. Do not fetch the optional Linux CUDA runtime.
   ONNXRUNTIME_NODE_INSTALL: 'skip'
 
@@ -73,7 +72,7 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run build
-      - name: Build the manual and validate the Worker without deploying
+      - name: Validate the bundled model catalog and build the offline manual
         run: npm run manual:check
 
   windows:

@@ -1,3 +1,4 @@
+import { t } from '../../i18n/index.ts'
 import { useState } from 'react'
 import { ChevronDown, Plus, Trash2 } from 'lucide-react'
 import type { Prefs } from '../../../shared/types.ts'
@@ -18,7 +19,7 @@ function Notes({ notes, change }: { notes: Prefs['notes']; change: (notes: Prefs
               <input
                 type="checkbox"
                 checked={note.enabled}
-                aria-label={note.title + ' 사용'}
+                aria-label={t('session.notes.enableNamed', note.title)}
                 onChange={(e) => update({ enabled: e.target.checked })}
               />
               <button
@@ -27,7 +28,7 @@ function Notes({ notes, change }: { notes: Prefs['notes']; change: (notes: Prefs
                 aria-expanded={editing === note.id}
                 onClick={() => setEditing(editing === note.id ? '' : note.id)}
               >
-                <strong>{note.title || '제목 없음'}</strong>
+                <strong>{note.title || t('common.untitled')}</strong>
                 <small>{note.content}</small>
                 <ChevronDown size={14} />
               </button>
@@ -36,8 +37,8 @@ function Notes({ notes, change }: { notes: Prefs['notes']; change: (notes: Prefs
               <div className="sp-stack">
                 <div className="sp-row">
                   <input
-                    aria-label="노트 제목"
-                    placeholder="노트 제목"
+                    aria-label={t('common.noteTitle')}
+                    placeholder={t('common.noteTitle')}
                     maxLength={100}
                     value={note.title}
                     onChange={(e) => update({ title: e.target.value })}
@@ -45,15 +46,15 @@ function Notes({ notes, change }: { notes: Prefs['notes']; change: (notes: Prefs
                   <button
                     type="button"
                     className="icon"
-                    aria-label="노트 삭제"
+                    aria-label={t('session.notes.delete')}
                     onClick={() => change(notes.filter((n) => n.id !== note.id))}
                   >
                     <Trash2 size={15} />
                   </button>
                 </div>
                 <TextBox
-                  label="추가 노트"
-                  placeholder="이 노트를 켰을 때만 전달할 내용을 입력하세요."
+                  label={t('session.notes.additional')}
+                  placeholder={t('session.notes.contentPlaceholder')}
                   rows={6}
                   value={note.content}
                   change={(content) => update({ content })}
@@ -73,7 +74,7 @@ function Notes({ notes, change }: { notes: Prefs['notes']; change: (notes: Prefs
         }}
       >
         <Plus size={14} />
-        노트 추가하기
+        {t('session.notes.add')}
       </button>
     </>
   )
@@ -82,16 +83,16 @@ function Notes({ notes, change }: { notes: Prefs['notes']; change: (notes: Prefs
 export function NoteSettings({ prefs, edit }: SessionEditor) {
   return (
     <>
-      <div className="sp-label">채팅방 노트 · {prefs.notes.length + Number(!!prefs.note)}개</div>
+      <div className="sp-label">{t('session.notes.count', prefs.notes.length + Number(!!prefs.note))}</div>
       <TextBox
-        label="채팅방 노트"
+        label={t('chat.notes')}
         rows={13}
-        placeholder="이 채팅방에서 계속 참고할 설정이나 이야기를 적어 주세요."
+        placeholder={t('session.notes.chatPlaceholder')}
         value={prefs.note}
         change={(note) => edit({ note })}
       />
       <VaultImport prefs={prefs} edit={edit} />
-      <div className="sp-label">추가 노트</div>
+      <div className="sp-label">{t('session.notes.additional')}</div>
       <Notes notes={prefs.notes} change={(notes) => edit({ notes })} />
     </>
   )

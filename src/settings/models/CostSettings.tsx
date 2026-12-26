@@ -1,3 +1,4 @@
+import { localizeMessage, t } from '../../i18n/index.ts'
 import { Coins } from 'lucide-react'
 import {
   costDisplayError,
@@ -14,34 +15,38 @@ type Props = {
 export function CostSettings({ value = defaultCostDisplay, change }: Props) {
   const { money } = useCostDisplay()
   const { currency, exchangeRate, extraPercent } = value
-  const issue = costDisplayError(value)
+  const issue = localizeMessage(costDisplayError(value))
 
   return (
     <section className="ai-cost ai-card stack" aria-labelledby="cost-title">
       <div className="ai-line">
         <Coins size={18} />
-        <h2 id="cost-title">비용 표시</h2>
+        <h2 id="cost-title">{t('settings.cost.title')}</h2>
         <span className="spacer" />
-        <output className="ai-tag" aria-label="1달러 표시 예시">
-          {issue ? '입력값 확인' : currency === 'KRW' ? '1달러 ≈ ' + money(1) : '달러 원금 ' + money(1)}
+        <output className="ai-tag" aria-label={t('settings.cost.dollarExample')}>
+          {issue
+            ? t('settings.cost.checkInput')
+            : currency === 'KRW'
+              ? t('settings.cost.convertedAmount', money(1))
+              : t('settings.cost.originalAmount', money(1))}
         </output>
       </div>
       <div className="ai-cost-fields">
         <label className="field">
-          표시 통화
+          {t('settings.fields.displayCurrency')}
           <select
-            aria-label="표시 통화"
+            aria-label={t('settings.fields.displayCurrency')}
             value={currency}
             onChange={(e) => change({ ...value, currency: e.currentTarget.value === 'USD' ? 'USD' : 'KRW' })}
           >
-            <option value="KRW">원화 (KRW)</option>
-            <option value="USD">미국 달러 (USD)</option>
+            <option value="KRW">{t('settings.cost.krw')}</option>
+            <option value="USD">{t('settings.cost.usd')}</option>
           </select>
         </label>
         <label className="field">
-          기준 환율 (원/달러)
+          {t('settings.cost.exchangeRateUnit')}
           <input
-            aria-label="기준 환율"
+            aria-label={t('settings.cost.exchangeRate')}
             type="number"
             inputMode="decimal"
             required
@@ -53,9 +58,9 @@ export function CostSettings({ value = defaultCostDisplay, change }: Props) {
           />
         </label>
         <label className="field">
-          추가 비용률 (%)
+          {t('settings.cost.extraPercent')}
           <input
-            aria-label="추가 비용률"
+            aria-label={t('settings.fields.extraPercent')}
             type="number"
             inputMode="decimal"
             required
@@ -73,10 +78,8 @@ export function CostSettings({ value = defaultCostDisplay, change }: Props) {
         </p>
       ) : (
         <p className="hint">
-          {currency === 'KRW'
-            ? '달러 금액을 원화로 환산한 뒤 추가 비용률만큼 더합니다.'
-            : '달러로 표시할 때는 환율과 추가 비용률을 적용하지 않습니다.'}{' '}
-          이전 영수증도 이 기준으로 표시하며 실제 청구액은 바뀌지 않습니다.
+          {currency === 'KRW' ? t('settings.cost.krwConversionHint') : t('settings.cost.usdConversionHint')}
+          {t('settings.cost.previousReceiptsHint')}
         </p>
       )}
     </section>

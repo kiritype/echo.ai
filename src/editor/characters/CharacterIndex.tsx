@@ -1,3 +1,4 @@
+import { t } from '../../i18n/index.ts'
 import { useEffect, useRef, useState } from 'react'
 import { ArrowUp, ArrowDown, BookUser, Download, GripVertical, Plus, Search } from 'lucide-react'
 import {
@@ -101,7 +102,7 @@ export function CharacterIndex({
   }, [person?.id, index, term, canMove])
 
   function importFile(file: File) {
-    return run('등장인물 읽는 중…', async () => {
+    return run(t('character.file.reading'), async () => {
       checkImportSize('캐릭터', file.size)
       const text = await file.text()
       const data = /\.(txt|md)$/i.test(file.name)
@@ -111,17 +112,17 @@ export function CharacterIndex({
       const next = prepareDraft(bot, { ...bot, characters: [...characters, ...list] })
       checkWorkSize({ ...next, baseUpdated: 'updated' in bot ? bot.updated : null })
       append(list)
-      notify('캐릭터 ' + list.length + '명을 추가했습니다. 저장하면 적용됩니다.')
+      notify(t('character.file.importSummary', list.length))
     })
   }
   function download() {
-    return run('저장 파일 생성 중…', async () => {
+    return run(t('character.file.exporting'), async () => {
       const list = characters.map((c) => ({
         ...c,
         keywords: c.keywords?.map((k) => k.trim()).filter(Boolean),
       }))
       downloadJSON(bot.title, 'characters', exportCharacters(list))
-      notify('이름과 그룹, 설정, 활성화 조건을 내보냈습니다. 이미지는 제외됩니다.')
+      notify(t('character.file.exportSummary'))
     })
   }
   return (
@@ -144,33 +145,34 @@ export function CharacterIndex({
           }
         >
           <Plus size={16} />
-          등장인물 추가
+          {t('character.list.add')}
         </button>
         <button type="button" className="secondary" onClick={addFromLibrary}>
           <BookUser size={16} />
-          보관함에서 추가
+          {t('library.addFromVault')}
         </button>
       </div>
       <label className="cast-search">
         <Search size={15} />
         <input
           type="search"
-          aria-label="등장인물 검색"
-          placeholder="이름, 그룹, 키워드, 설정 검색"
+          aria-label={t('character.list.search')}
+          placeholder={t('character.list.searchPlaceholder')}
           value={search}
           onChange={(e) => filter(e.target.value)}
         />
       </label>
       <div className="row cast-order">
         <b>
-          {term ? matches.length + ' / ' : ''}전체 {characters.length}명
+          {term ? matches.length + ' / ' : ''}
+          {t('character.list.total', characters.length)}
         </b>
         <span className="spacer" />
         <button
           className="icon"
           type="button"
           disabled={!canMove || index <= 0}
-          title="선택한 캐릭터 위로"
+          title={t('character.list.moveUp')}
           onClick={() => move(index, index - 1)}
         >
           <ArrowUp size={15} />
@@ -179,7 +181,7 @@ export function CharacterIndex({
           className="icon"
           type="button"
           disabled={!canMove || index < 0 || index >= characters.length - 1}
-          title="선택한 캐릭터 아래로"
+          title={t('character.list.moveDown')}
           onClick={() => move(index, index + 1)}
         >
           <ArrowDown size={15} />
@@ -232,31 +234,31 @@ export function CharacterIndex({
               <small>
                 {c.group && c.group + ' · '}
                 {c.enabled === false
-                  ? '사용 안 함'
+                  ? t('common.disabled')
                   : linkedCast.has(c.id)
-                    ? '로어북 연동'
+                    ? t('character.list.linkedLore')
                     : c.always === false
                       ? activationKeywords(c).length
-                        ? '키워드'
-                        : '호출 키워드 없음'
-                      : '항상 포함'}
+                        ? t('common.keywords')
+                        : t('character.list.noKeywords')
+                      : t('library.alwaysInclude')}
               </small>
             </span>
           </button>
         ))}
-        {term && !matches.length && <p className="hint">검색 결과가 없습니다.</p>}
+        {term && !matches.length && <p className="hint">{t('common.noSearchResults')}</p>}
       </div>
       <div className="cast-files">
-        <Picker label="가져오기" accept=".json,.txt,.md" pick={importFile} />
+        <Picker label={t('common.import')} accept=".json,.txt,.md" pick={importFile} />
         <button
           className="secondary"
           type="button"
-          title="캐릭터 설정을 JSON으로 내보내기"
+          title={t('character.list.exportJson')}
           disabled={!characters.length}
           onClick={download}
         >
           <Download size={15} />
-          내보내기
+          {t('common.export')}
         </button>
       </div>
     </div>

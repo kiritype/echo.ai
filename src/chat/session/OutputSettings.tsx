@@ -1,9 +1,10 @@
+import { t, locale, providerName } from '../../i18n/index.ts'
 import { Cpu, FilePenLine } from 'lucide-react'
 import { limits, modelInfo, roomInput } from '../../../shared/models/modelCatalog.ts'
 import { runsLocally } from '../../../shared/models/modelRoutes.ts'
 import { roomReasoning } from '../../../shared/models/reasoning.ts'
 import { roomTier, tierRates } from '../../../shared/models/serviceTier.ts'
-import { providers, type Bot, type Prefs, type Room, type Settings } from '../../../shared/types.ts'
+import type { Bot, Prefs, Room, Settings } from '../../../shared/types.ts'
 import { ConditionalSettings } from './ConditionalSettings.tsx'
 import { InputBudget } from '../context/InputBudget.tsx'
 import { RoomReasoning } from './RoomReasoning.tsx'
@@ -70,18 +71,18 @@ export function OutputSettings({ room, prefs, settings, edit, link, budget, lore
     (settings.chat.provider === 'openai' && /^(?:o\d|gpt-(?:[5-9]|sol))/i.test(model))
   return (
     <>
-      <div className="sp-label">공통 모델 연결</div>
+      <div className="sp-label">{t('session.input.sharedConnection')}</div>
       <div className="sp-card sp-connection">
         {link(
           'settings',
-          '전체 설정',
+          t('navigation.settings'),
           <Cpu size={19} />,
-          providers[settings.chat.provider] + ' · ' + (model || '모델 선택하기'),
+          providerName(settings.chat.provider) + ' · ' + (model || t('session.input.selectModel')),
         )}
       </div>
       <RoomTier prefs={prefs} settings={settings} edit={edit} />
       <RoomSearchChat prefs={prefs} settings={settings} edit={edit} />
-      <div className="sp-label">입력 설정</div>
+      <div className="sp-label">{t('session.input.title')}</div>
       <div className="sp-card sp-stack sp-budget">
         <InputBudget
           info={info}
@@ -92,7 +93,7 @@ export function OutputSettings({ room, prefs, settings, edit, link, budget, lore
           change={setInput}
         />
         <label className="field">
-          입력 토큰 직접 입력
+          {t('session.input.manualTokens')}
           <input
             className="room-output-limit"
             type="number"
@@ -104,41 +105,41 @@ export function OutputSettings({ room, prefs, settings, edit, link, budget, lore
           />
         </label>
         {invalidInput ? (
-          <small className="error">1,024토큰부터 모델의 입력 한도까지 설정할 수 있습니다.</small>
+          <small className="error">{t('session.input.allowedRange')}</small>
         ) : (
           desired > effective && (
-            <small>출력을 위해 입력을 {effective.toLocaleString('ko-KR')}토큰으로 제한합니다.</small>
+            <small>{t('session.input.reserveOutput', effective.toLocaleString(locale()))}</small>
           )
         )}
         {!model ? (
-          <small>전체 설정에서 대화 모델을 먼저 선택하세요.</small>
+          <small>{t('session.input.selectChatFirst')}</small>
         ) : customInput !== undefined ? (
           <>
-            <small>이 방에서 현재 연결과 모델을 쓸 때만 적용합니다.</small>
+            <small>{t('session.input.modelScope')}</small>
             <button type="button" className="secondary" onClick={() => edit({ inputLimit: undefined })}>
-              전체 설정 사용 · {settings.contextSize.toLocaleString('ko-KR')}토큰
+              {t('session.input.globalTokens', settings.contextSize.toLocaleString(locale()))}
             </button>
           </>
         ) : (
           <small>
-            전체 설정 사용 중 · 조절하면 이 방의 현재 모델에만 적용합니다.
-            {prefs.inputLimit && ' 새로 지정하면 이 방에서 이전 모델에 지정한 값을 대체합니다.'}
+            {t('session.input.inheritedHint')}
+            {prefs.inputLimit && t('session.input.replaceOverride')}
           </small>
         )}
         <InputCache prefs={prefs} settings={settings} edit={edit} />
       </div>
-      <div className="sp-label">출력 설정</div>
+      <div className="sp-label">{t('session.output.title')}</div>
       <div className="sp-card sp-stack sp-budget">
         <Slider
-          label="총 출력 한도"
+          label={t('session.output.totalLimit')}
           value={prefs.maxTokens}
           min={128}
           max={roomOutputMax}
-          unit="토큰"
+          unit={t('common.tokens')}
           change={(maxTokens) => edit({ maxTokens })}
         />
         <label className="field">
-          출력 토큰 직접 입력
+          {t('session.output.manualTokens')}
           <input
             className="room-output-limit"
             type="number"
@@ -150,47 +151,47 @@ export function OutputSettings({ room, prefs, settings, edit, link, budget, lore
         </label>
         <small>
           {roomCaps.maxOutput === undefined
-            ? '모델 최대 출력 미확인'
-            : '설정 가능한 최대 출력 ' + roomCaps.maxOutput.toLocaleString('ko-KR') + '토큰'}
+            ? t('session.output.unknownMaximum')
+            : t('session.output.allowedMaximum', roomCaps.maxOutput.toLocaleString(locale()))}
           {info.contextWindow !== undefined &&
-            ' · 출력 예약 후 입력 최대 ' + roomCaps.maxInput?.toLocaleString('ko-KR') + '토큰'}
+            roomCaps.maxInput !== undefined &&
+            t('session.output.remainingInput', roomCaps.maxInput.toLocaleString(locale()))}
         </small>
         {(prefs.maxTokens < 128 || prefs.maxTokens > roomOutputMax) && (
-          <small className="error">총 출력 한도를 확인하세요.</small>
+          <small className="error">{t('session.output.invalidLimit')}</small>
         )}
         {room.lastAnswerTokens && (
           <small>
-            최근 답변 본문{' '}
+            {t('session.output.latestReply')}
             <b>
-              {room.lastAnswerTokens.estimated ? '약 ' : ''}
-              {room.lastAnswerTokens.count.toLocaleString('ko-KR')}토큰
-            </b>{' '}
-            · 추론 제외
+              {room.lastAnswerTokens.estimated ? t('context.cache.approximate') : ''}
+              {t('common.tokenCount', room.lastAnswerTokens.count.toLocaleString(locale()))}
+            </b>
+            {t('session.output.excludesReasoning')}
           </small>
         )}
         <RoomReasoning prefs={prefs} settings={settings} edit={edit} />
         {reasoningBudget !== undefined && (
           <small className={reasoningBudget >= prefs.maxTokens ? 'error' : undefined}>
-            전체 설정의 추론 예산은 {reasoningBudget.toLocaleString('ko-KR')}토큰입니다.{' '}
-            {reasoningBudget >= prefs.maxTokens &&
-              '대화하려면 총 출력 한도를 이보다 높이거나 모델 배정에서 추론 예산을 낮추세요.'}
+            {t('session.output.globalReasoningBudget', reasoningBudget.toLocaleString(locale()))}
+            {reasoningBudget >= prefs.maxTokens && t('session.output.insufficientReasoningBudget')}
           </small>
         )}
         {settings.chat.provider === 'openrouter' && (
           <div className="sp-stack">
-            <small>유료 모델은 총 출력이 길어지면 비용이 늘어날 수 있습니다.</small>
+            <small>{t('session.output.costWarning')}</small>
             {prefs.maxTokens < 8000 && roomOutputMax >= 8000 && (reasoningBudget ?? 0) < 8000 && (
               <button type="button" className="secondary" onClick={() => edit({ maxTokens: 8000 })}>
-                8,000토큰으로 늘리기
+                {t('session.output.raiseTokenLimit')}
               </button>
             )}
           </div>
         )}
         {fixedTemperature ? (
-          <small>온도는 모델 기본값을 사용합니다.</small>
+          <small>{t('session.output.useModelTemperature')}</small>
         ) : (
           <Slider
-            label="온도"
+            label={t('session.output.temperature')}
             value={prefs.temperature}
             max={2}
             step={0.01}
@@ -198,28 +199,28 @@ export function OutputSettings({ room, prefs, settings, edit, link, budget, lore
           />
         )}
         <Slider
-          label="로어북 예산"
+          label={t('session.output.loreBudget')}
           value={prefs.loreBudget}
           max={32000}
-          unit="자"
+          unit={t('session.output.characterUnit')}
           change={(loreBudget) => edit({ loreBudget })}
         />
         <ConditionalSettings lore={lore} prompt={prompt} prefs={prefs} edit={edit} />
-        <Disclosure title="답변 작성 지침" icon={<FilePenLine size={15} />}>
+        <Disclosure title={t('session.output.guidance')} icon={<FilePenLine size={15} />}>
           <TextBox
-            label="답변 작성 지침"
+            label={t('session.output.guidance')}
             rows={6}
-            placeholder="문체나 대화의 진행 방식을 지정하세요."
+            placeholder={t('session.output.guidancePlaceholder')}
             value={prefs.guidance}
             change={(guidance) => edit({ guidance })}
           />
         </Disclosure>
       </div>
-      <div className="sp-label">답변 설정</div>
+      <div className="sp-label">{t('session.output.replySettings')}</div>
       <div className="sp-card">
         <Toggle
-          label="사칭 방지"
-          hint="내 대사와 행동을 대신 쓰지 않도록 모델에 요청합니다."
+          label={t('session.output.preventImpersonation')}
+          hint={t('session.output.impersonationHint')}
           checked={prefs.noImpersonation}
           change={(noImpersonation) => edit({ noImpersonation })}
         />

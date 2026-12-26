@@ -1,3 +1,4 @@
+import { t } from '../../i18n/index.ts'
 import { useEffect, useMemo, useState } from 'react'
 import { BookOpen, ChevronDown, ChevronRight, Flag, MapPin, ReceiptText, ScrollText } from 'lucide-react'
 import { completedTurns, currentFact, type Bot, type Room } from '../../../shared/types.ts'
@@ -53,7 +54,11 @@ function useScene({ room, bot }: Scene) {
   }, [source])
   const status = parsed?.source === source ? parsed.status : undefined
   const basis = status?.turn ?? turn
-  const label = (status ? '최신 상태' : '최근 대화') + ' · ' + (basis ? basis + '턴' : '첫 장면') + ' 기준'
+  const label = t(
+    'session.scene.referencePoint',
+    status ? t('session.scene.latestStatus') : t('context.recall.recentChat'),
+    basis ? t('chat.turn', basis) : t('common.openingScene'),
+  )
   return { turn, status, label }
 }
 
@@ -100,20 +105,21 @@ export function SceneOverview({ room, bot, onJump, open, locked, showReceipt }: 
         <section className="scene-goal">
           <h3>
             <Flag size={15} />
-            지금 할 일
+            {t('session.scene.currentGoal')}
           </h3>
           <p>{status.goal}</p>
         </section>
       )}
       {status && (
         <button className="scene-link" onClick={() => onJump(status.index)}>
-          최근 상태창으로 이동 <ChevronRight size={15} />
+          {t('session.scene.jumpToStatus')}
+          <ChevronRight size={15} />
         </button>
       )}
       {turn > 0 && (
         <div className="scene-progress">
-          {recorded ? '기억 반영 · ' + recorded + '턴까지' : '기억 반영 전'}
-          {turn > recorded && <strong>미반영 {turn - recorded}턴</strong>}
+          {recorded ? t('session.scene.memoryThroughTurn', recorded) : t('session.scene.memoryPending')}
+          {turn > recorded && <strong>{t('session.scene.pendingTurns', turn - recorded)}</strong>}
         </div>
       )}
       {chunk && (
@@ -121,14 +127,20 @@ export function SceneOverview({ room, bot, onJump, open, locked, showReceipt }: 
           <details key={chunk.turn} open={!question || question.length <= 300}>
             <summary>
               <ScrollText size={15} />
-              {chunk.turn}턴 {chunk.source === 'model' ? '요약' : question ? '내 입력' : '대화 발췌'}
+              {t('session.scene.turnPrefix', chunk.turn)}
+              {chunk.source === 'model'
+                ? t('common.summary')
+                : question
+                  ? t('chat.myInput')
+                  : t('session.scene.excerpt')}
               <ChevronDown size={15} />
             </summary>
             <p>{renderNames(question ?? chunk.summary.replace(/\*\*([^*]+)\*\*/g, '$1'), names)}</p>
           </details>
           {last > 0 && (
             <button className="scene-link" onClick={() => onJump(last - 1)}>
-              {chunk.turn}턴 문답 원문 보기 <ChevronRight size={15} />
+              {t('session.scene.viewExchange', chunk.turn)}
+              <ChevronRight size={15} />
             </button>
           )}
         </section>
@@ -138,28 +150,34 @@ export function SceneOverview({ room, bot, onJump, open, locked, showReceipt }: 
           <details open={summary.length <= 160}>
             <summary>
               <BookOpen size={15} />
-              {memo ? '공통 메모' : pinned ? '고정한 기억' : '최근 장기 기억'}
+              {memo
+                ? t('memory.sharedMemo')
+                : pinned
+                  ? t('session.scene.pinnedMemory')
+                  : t('session.scene.recentFacts')}
               <ChevronDown size={15} />
             </summary>
             <p>{renderNames(summary, names)}</p>
           </details>
         ) : (
           <p className="scene-empty">
-            {turn ? '아직 저장된 기억이 없습니다.' : '대화를 시작하면 이곳에서 기억을 확인할 수 있어요.'}
+            {turn ? t('session.scene.noMemory') : t('session.scene.startChatHint')}
           </p>
         )}
         <button className="scene-link" disabled={locked} onClick={() => open('memory')}>
-          기억 관리 · 장기 기억 {facts.length}개 <ChevronRight size={15} />
+          {t('session.scene.manageFacts', facts.length)}
+          <ChevronRight size={15} />
         </button>
       </section>
       {lore && (
         <section>
           <h3>
             <ReceiptText size={15} />
-            최근 답변
+            {t('session.scene.latestReply')}
           </h3>
           <button className="scene-link" disabled={!showReceipt} onClick={showReceipt}>
-            참고한 로어 {lore.count}개{lore.linked ? ' · 인물 연결 ' + lore.linked + '개' : ''}
+            {t('session.scene.loreCount', lore.count)}
+            {lore.linked ? t('context.receipt.linkedLore', lore.linked) : ''}
             <ChevronRight size={15} />
           </button>
         </section>

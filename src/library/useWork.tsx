@@ -1,3 +1,4 @@
+import { t } from '../i18n/index.ts'
 import { useEffect, useState } from 'react'
 import type { Card, CardSummary } from '../../shared/types.ts'
 import { errorText, request } from '../shared/api/api.ts'
@@ -24,7 +25,7 @@ export function useWork(card?: CardSummary | Card, mode: 'edit' | 'chat' | 'star
     request<Card>('library?view=work&id=' + encodeURIComponent(id), undefined, controller.signal)
       .then((work) => {
         if (work.id !== id || !('prompt' in work) || work.updated < (card?.updated ?? 0))
-          throw Error('작품 내용을 확인할 수 없습니다.')
+          throw Error(t('library.storyUnavailable'))
         if (!controller.signal.aborted) setLoaded(work)
       })
       .catch((e) => {
@@ -41,7 +42,7 @@ export function useWork(card?: CardSummary | Card, mode: 'edit' | 'chat' | 'star
   const refreshError =
     work && !ready && !supplied && failure?.key === key ? (
       <button className="toast" onClick={() => retry((i) => i + 1)}>
-        작품 갱신 실패 · {failure.message} 다시 불러오기
+        {t('library.refreshFailedPrefix')} {failure.message} {t('common.reload')}
       </button>
     ) : null
   const pending = !work && card && (
@@ -50,11 +51,11 @@ export function useWork(card?: CardSummary | Card, mode: 'edit' | 'chat' | 'star
         <div role="alert">
           {failure.message}{' '}
           <button className="secondary" onClick={() => retry((i) => i + 1)}>
-            다시 불러오기
+            {t('common.reload')}
           </button>
         </div>
       ) : (
-        <span role="status">작품을 불러오는 중…</span>
+        <span role="status">{t('library.loadingStory')}</span>
       )}
     </div>
   )

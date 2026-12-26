@@ -17,11 +17,7 @@ const projection = `
     '$.at', '$.provider', '$.model', '$.kind', '$.connectionId', '$.requestedTier', '$.serviceTier',
     '$.failed', '$.usage', '$.rates', '$.searchChat'
   ) AS fields
-  FROM (
-    SELECT room_id, body FROM token_receipts
-    UNION ALL
-    SELECT room_id, body FROM scene_usage
-  ) JOIN rooms ON rooms.id=room_id
+  FROM token_receipts JOIN rooms ON rooms.id=room_id
 `
 
 export function usageReport(db: DatabaseSync, now = Date.now()): UsageReport {
@@ -41,9 +37,9 @@ export function usageReport(db: DatabaseSync, now = Date.now()): UsageReport {
       search,
     ] = JSON.parse(String(row.fields)) as [
       number,
-      UsageGroup['provider'],
+      TokenReceipt['provider'],
       string,
-      UsageGroup['kind'],
+      TokenReceipt['kind'],
       string | null,
       TokenReceipt['requestedTier'] | null,
       TokenReceipt['serviceTier'] | null,
@@ -72,11 +68,6 @@ export function usageReport(db: DatabaseSync, now = Date.now()): UsageReport {
       groups.set(key, group)
     }
     const t = group.totals
-    if (kind === 'image') {
-      t.images++
-      continue
-    }
-    if (kind === 'scene') t.sceneRequests++
     t.requests++
     if (failed) t.failed++
     for (const field of ['input', 'output', 'reasoning', 'cacheRead'] as const) {

@@ -479,7 +479,10 @@ test('a saved Google Gemini key survives as AI Studio, stays masked and never fo
   const publicRequests: { url: string; credentials: boolean; redirect?: string }[] = []
   t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
     if (String(url).startsWith('http://127.0.0.1:')) return local(url, init)
-    if (String(url).startsWith('https://aistudio.google.com/docs/')) {
+    if (
+      String(url).startsWith('https://aistudio.google.com/docs/') ||
+      url === 'https://catalog.echoai.cftm.net/model-catalog-v1.json'
+    ) {
       const headers = new Headers(init.headers)
       publicRequests.push({
         url: String(url),
@@ -510,6 +513,7 @@ test('a saved Google Gemini key survives as AI Studio, stays masked and never fo
   assert.deepEqual(publicRequests.map((request) => request.url).sort(), [
     'https://aistudio.google.com/docs/flex-inference.md',
     'https://aistudio.google.com/docs/pricing.md',
+    'https://catalog.echoai.cftm.net/model-catalog-v1.json',
   ])
   assert.ok(publicRequests.every((request) => !request.credentials && request.redirect === 'error'))
   assert.ok(!JSON.stringify(await api('security/usage')).includes(key))

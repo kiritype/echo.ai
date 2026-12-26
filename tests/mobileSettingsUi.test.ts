@@ -31,7 +31,13 @@ test('a paired phone can assign models and edit local connections without PC cre
   const s = library.settings
   s.connections = [
     { id: 'pc', name: '로컬', provider: 'lmstudio', baseUrl: library.defaults.lmstudio, apiKey: '' },
-    { id: 'api', name: '외부', provider: 'openrouter', baseUrl: library.defaults.openrouter, apiKey: keyMask },
+    {
+      id: 'api',
+      name: '외부',
+      provider: 'openrouter',
+      baseUrl: library.defaults.openrouter,
+      apiKey: keyMask,
+    },
     { id: 'keyed', name: '인증 로컬', provider: 'strata', baseUrl: library.defaults.strata, apiKey: keyMask },
   ]
   s.chat = { ...s.chat, connectionId: 'pc', model: 'test-model' }
@@ -49,7 +55,12 @@ test('a paired phone can assign models and edit local connections without PC cre
   assert.match(models, /목록 조회/)
   assert.match(models, /test-model/)
   assert.match(render('prompts'), /플랫폼 프롬프트/)
-  assert.match(render('labs'), /실험실/)
+  for (const paired of [true, false]) {
+    const labs = render('labs', '', paired)
+    assert.match(labs, /실험실/)
+    assert.match(labs, /동명이인 구분/)
+    assert.doesNotMatch(labs, /장면 일러스트|그림 생성 서비스|lab-illustrations/)
+  }
   assert.doesNotMatch(render('security'), /보안 및 개인정보|value="security"|외부 접속/)
   const local = render('connections', 'lmstudio')
   assert.match(local, /type="url"/)

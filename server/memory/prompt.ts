@@ -1,4 +1,5 @@
-import type { Bot, Memory } from '../../shared/types.ts'
+import type { Bot, Memory, Prefs } from '../../shared/types.ts'
+import { workTitleParticipant } from '../../shared/characters/people.ts'
 import { characterNameKey as normalize } from '../../shared/types.ts'
 import { renderNames } from '../../shared/chat/names.ts'
 import { plainNames } from './recallPeople.ts'
@@ -44,11 +45,13 @@ export function visibleRelations(
   labels: Map<string, string>,
   distinguishNamesakes: boolean,
   directory: Map<string, Participant>,
+  prefs: Pick<Prefs, 'useWorkTitle'> = {},
 ) {
   const active = new Map<string, string>()
   // Unique legacy matches were bound during migration. Any remaining unbound
   // record with a current cast name has no reliable owner.
   const hidden = new Set<string>()
+  if (!workTitleParticipant(bot.title, prefs, bot.characters)) hidden.add(normalize(bot.title))
   for (const person of bot.characters) {
     const label = labels.get(person.id)!
     if (person.enabled !== false && (distinguishNamesakes || label === person.name))
@@ -74,10 +77,12 @@ export function participantDirectory(
   userName: string,
   labels = characterLabels(bot.characters, userName),
   includeDisabled = false,
+  prefs: Pick<Prefs, 'useWorkTitle'> = {},
 ) {
   const directory = new Map<string, Participant>()
   if (userName) directory.set(userName, { name: userName })
-  if (bot.title && !bot.characters.some((c) => !c.portable)) directory.set(bot.title, { name: bot.title })
+  const title = workTitleParticipant(bot.title, prefs, bot.characters)
+  if (title && normalize(title) !== normalize(userName)) directory.set(title, { name: title })
   for (const { id, name, enabled } of bot.characters) {
     if (enabled !== false) directory.set(labels.get(id)!, { id, name })
     else if (includeDisabled) directory.set(labels.get(id)!, { id, name, enabled })

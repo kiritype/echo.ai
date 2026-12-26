@@ -1,3 +1,4 @@
+import { t, type MessageKey } from '../../i18n/index.ts'
 import { activeModel, runsLocally } from '../../../shared/models/modelRoutes.ts'
 import { completedTurns } from '../../../shared/types.ts'
 import {
@@ -12,17 +13,24 @@ import {
 import { Slider } from './SessionControls.tsx'
 import type { RoomSettingsEditor } from './sessionTypes.ts'
 
-const searchModes = [
-  ['off', '사용 안 함'],
-  ['keyword', '키워드'],
-  ['hybrid', '키워드+의미'],
-] as const
+const presetLabels = [
+  'memory.compactPreset',
+  'common.default',
+  'memory.spaciousPreset',
+] as const satisfies readonly MessageKey[]
+
+const searchModes = () =>
+  [
+    ['off', t('common.disabled')],
+    ['keyword', t('common.keywords')],
+    ['hybrid', t('context.recall.hybridMode')],
+  ] as const
 
 function rangeLabel(end: number, count: number) {
-  if (end <= 0) return '해당 턴 없음'
-  if (!count) return '사용 안 함'
+  if (end <= 0) return t('session.recall.noTurns')
+  if (!count) return t('common.disabled')
   const start = Math.max(1, end - count + 1)
-  return start === end ? end + '턴' : `${start}~${end}턴`
+  return start === end ? t('chat.turn', end) : t('session.recall.turnRange', start, end)
 }
 
 export function RecallSettings({ room, prefs, settings, edit }: Omit<RoomSettingsEditor, 'link'>) {
@@ -40,11 +48,11 @@ export function RecallSettings({ room, prefs, settings, edit }: Omit<RoomSetting
   const model = activeModel(settings, 'chat')
   return (
     <>
-      <div className="sp-options" role="group" aria-label="기억 범위와 검색 감도">
-        {recallPresets.map(({ label, historyTurns, chunkTurns: chunks, sensitivity: level, limit }) => (
+      <div className="sp-options" role="group" aria-label={t('session.recall.rangeAndSensitivity')}>
+        {recallPresets.map(({ historyTurns, chunkTurns: chunks, sensitivity: level, limit }, index) => (
           <button
             type="button"
-            key={label}
+            key={presetLabels[index]}
             aria-pressed={
               prefs.historyTurns === historyTurns &&
               chunkTurns === chunks &&
@@ -55,37 +63,37 @@ export function RecallSettings({ room, prefs, settings, edit }: Omit<RoomSetting
               edit({ historyTurns, chunkTurns: chunks, sensitivity: level, recall: { ...recall, limit } })
             }
           >
-            {label}
+            {t(presetLabels[index])}
           </button>
         ))}
       </div>
-      <div className="sp-card sp-recall" role="group" aria-label="다음 답변의 기억 참조 범위">
+      <div className="sp-card sp-recall" role="group" aria-label={t('session.recall.nextReplyScope')}>
         <Slider
-          label="최근 원문"
+          label={t('session.recall.recentMessages')}
           value={prefs.historyTurns}
           max={100}
-          unit="턴"
+          unit={t('context.recall.turnUnit')}
           detail={rangeLabel(turns, prefs.historyTurns)}
           change={(historyTurns) => edit({ historyTurns })}
         />
         <Slider
-          label="이전 청크 전문"
+          label={t('session.recall.previousChunks')}
           value={chunkTurns}
           max={100}
-          unit="턴"
-          detail={paused ? '일시 중지' : rangeLabel(previous, chunkTurns)}
+          unit={t('context.recall.turnUnit')}
+          detail={paused ? t('session.recall.paused') : rangeLabel(previous, chunkTurns)}
           disabled={paused}
           change={(chunkTurns) => edit({ chunkTurns })}
         />
         <div
           className="sp-search-mode"
           role="group"
-          aria-label="이전 청크 자동 검색"
+          aria-label={t('session.recall.searchOlderChunks')}
           aria-describedby="sp-mode-hint"
         >
-          <span>자동 검색</span>
+          <span>{t('session.recall.autoSearch')}</span>
           <div className="sp-options">
-            {searchModes.map(([mode, label]) => (
+            {searchModes().map(([mode, label]) => (
               <button
                 type="button"
                 key={mode}
@@ -106,28 +114,32 @@ export function RecallSettings({ room, prefs, settings, edit }: Omit<RoomSetting
         </div>
         <small id="sp-mode-hint">
           {paused
-            ? '최근 원문을 0턴으로 설정해도 고정한 대화의 원문은 포함합니다.'
+            ? t('session.recall.keepPinned')
             : searchMode === 'off'
-              ? '이전 청크와 직접 선택한 대화는 계속 사용합니다.'
+              ? t('session.recall.keepSelected')
               : searchMode === 'keyword'
-                ? '이 PC에서 일치하는 단어로만 찾습니다.'
-                : '이 PC에서 뜻도 비교합니다. 검색 결과가 없을 수 있습니다.'}
+                ? t('session.recall.keywordHint')
+                : t('session.recall.hybridHint')}
         </small>
         {!paused && (
           <Slider
-            label={recall.enabled ? '검색 결과' : '직접 선택'}
+            label={recall.enabled ? t('common.searchResults') : t('context.recall.manualSelection')}
             value={results}
             min={1}
             max={maxResults}
-            display={`최대 ${results}턴`}
+            display={t('session.recall.maxTurns', results)}
             detail={
-              !recall.enabled ? '이번 응답만' : older > 0 ? rangeLabel(older, older) + ' 중' : '해당 턴 없음'
+              !recall.enabled
+                ? t('chat.thisReplyOnly')
+                : older > 0
+                  ? t('session.recall.withinRange', rangeLabel(older, older))
+                  : t('session.recall.noTurns')
             }
             change={(limit) => edit({ recall: { ...recall, limit } })}
           />
         )}
         <Slider
-          label="검색 감도"
+          label={t('session.recall.sensitivity')}
           value={sensitivity}
           max={100}
           display={sensitivity + '%'}
@@ -135,14 +147,11 @@ export function RecallSettings({ room, prefs, settings, edit }: Omit<RoomSetting
           disabled={paused || !recall.enabled}
           change={(sensitivity) => edit({ sensitivity })}
         />
-        <small id="sp-sensitivity-hint">
-          감도를 높이면 더 많은 기억을 찾지만 관련 없는 내용도 섞일 수 있습니다. 낮추면 더 적은 기억을
-          찾습니다.
-        </small>
+        <small id="sp-sensitivity-hint">{t('session.recall.sensitivityHint')}</small>
       </div>
       <small>
-        입력 한도에 따라 실제 포함량은 줄어들 수 있습니다.
-        {!runsLocally(model) && ' 외부 모델에 전송하면 비용이 늘 수 있습니다.'}
+        {t('session.recall.inputLimitHint')}
+        {!runsLocally(model) && t('session.recall.externalCostHint')}
       </small>
     </>
   )

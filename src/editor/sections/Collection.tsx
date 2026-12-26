@@ -1,3 +1,4 @@
+import { t, locale } from '../../i18n/index.ts'
 import { useEffect, useRef, type ReactNode } from 'react'
 import { ArrowUp, ArrowDown, Trash2 } from 'lucide-react'
 
@@ -46,7 +47,7 @@ export function Collection<T extends Item>({
     select(current.id)
     change(order)
   }
-  const title = (item: Item) => item.title || item.name || '이름 없음'
+  const title = (item: Item) => item.title || item.name || t('common.unnamed')
   const pageSize = 60
   const filtered = query
     ? items.filter((item) => title(item).toLowerCase().includes(query.trim().toLowerCase()))
@@ -82,15 +83,17 @@ export function Collection<T extends Item>({
         <div className="row editor-filter">
           <input
             type="search"
-            placeholder="항목 이름 검색"
-            aria-label="항목 이름 검색"
+            placeholder={t('editor.list.searchByName')}
+            aria-label={t('editor.list.searchByName')}
             value={query}
             onChange={(e) => {
               search(e.target.value)
               setPage(0)
             }}
           />
-          <small style={{ whiteSpace: 'nowrap' }}>{filtered.length.toLocaleString()}개</small>
+          <small style={{ whiteSpace: 'nowrap' }}>
+            {t('common.count', filtered.length.toLocaleString(locale()))}
+          </small>
           {last > 0 && (
             <>
               <button
@@ -99,7 +102,7 @@ export function Collection<T extends Item>({
                 disabled={!position}
                 onClick={() => setPage(position - 1)}
               >
-                이전
+                {t('editor.list.previous')}
               </button>
               <span>
                 {position + 1}/{last + 1}
@@ -110,7 +113,7 @@ export function Collection<T extends Item>({
                 disabled={position === last}
                 onClick={() => setPage(position + 1)}
               >
-                다음
+                {t('editor.list.next')}
               </button>
             </>
           )}
@@ -119,7 +122,7 @@ export function Collection<T extends Item>({
       {current && (
         <div className="editor-split">
           <div className="editor-items">
-            {!visible.length && <small>검색 결과가 없습니다.</small>}
+            {!visible.length && <small>{t('common.noSearchResults')}</small>}
             {visible.map((item) => (
               <button
                 key={item.id}
@@ -136,9 +139,9 @@ export function Collection<T extends Item>({
           </div>
           {!visible.includes(current) && (
             <div className="row editor-between">
-              <small>현재 편집 중인 항목이 이 목록에 없습니다.</small>
+              <small>{t('editor.list.selectedHidden')}</small>
               <button type="button" className="secondary" onClick={reveal}>
-                선택 항목 보기
+                {t('editor.list.showSelected')}
               </button>
             </div>
           )}
@@ -150,7 +153,7 @@ export function Collection<T extends Item>({
                   <button
                     type="button"
                     className="icon"
-                    title="위로 이동"
+                    title={t('editor.reorder.up')}
                     disabled={!filtered.includes(current) || current === items[0]}
                     onClick={() => move(-1)}
                   >
@@ -159,7 +162,7 @@ export function Collection<T extends Item>({
                   <button
                     type="button"
                     className="icon"
-                    title="아래로 이동"
+                    title={t('editor.reorder.down')}
                     disabled={!filtered.includes(current) || current === items.at(-1)}
                     onClick={() => move(1)}
                   >
@@ -171,7 +174,7 @@ export function Collection<T extends Item>({
               <button
                 type="button"
                 className="editor-delete"
-                aria-label={title(current) + ' 삭제'}
+                aria-label={t('common.deleteNamed', title(current))}
                 onClick={() => {
                   const remaining = items.filter((i) => i !== current)
                   change(remaining)
@@ -180,7 +183,7 @@ export function Collection<T extends Item>({
                 }}
               >
                 <Trash2 size={15} />
-                항목 삭제
+                {t('editor.list.deleteItem')}
               </button>
             </div>
           </div>

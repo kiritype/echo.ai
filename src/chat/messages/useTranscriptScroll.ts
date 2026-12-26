@@ -156,7 +156,7 @@ export function useTranscriptScroll(
       }
       arrive(undefined)
     } else if (bottom.current) el.scrollTop = el.scrollHeight
-    else if (view) restoreLine(el, anchor.current)
+    else restoreLine(el, anchor.current)
     remember(el)
   }, [draft?.content, draft?.summary, count, view, destination, editing])
   useEffect(() => {

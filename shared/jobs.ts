@@ -1,3 +1,4 @@
+import { defaultMessage, type MessageKey } from './i18n.ts'
 // Only active jobs carry transient chat text. No credentials or model inputs are in the journal.
 export type Job = {
   id: string
@@ -31,30 +32,33 @@ export type AnswerOutcome = { status: 'running' | 'saved' | 'failed' | 'unknown'
 export function running(job?: Job) {
   return job?.stage === 'answer' || job?.stage === 'memory'
 }
-export function jobModels(job: Job) {
-  const chat = '대화 ' + job.chatModel
-  const memory = '기억 ' + job.memoryModel
+export function jobModels(job: Job, translate = defaultMessage) {
+  const chat = translate('app.chatModelPrefix') + job.chatModel
+  const memory = translate('app.memoryModelPrefix') + job.memoryModel
   if (!job.requested) {
-    return '당시 배정 (요청 여부 미기록) · ' + (job.kind === 'summary' ? memory : chat + ' · ' + memory)
+    return translate('app.priorAssignmentPrefix') + (job.kind === 'summary' ? memory : chat + ' · ' + memory)
   }
   const labels = job.requested.map((stage) => (stage === 'answer' ? chat : memory))
   if ((job.stage === 'answer' || job.stage === 'memory') && !job.requested.includes(job.stage)) {
-    labels.push((job.stage === 'answer' ? chat : memory) + (job.queued ? ' (대기)' : ' (준비 중)'))
+    labels.push(
+      (job.stage === 'answer' ? chat : memory) +
+        translate(job.queued ? 'app.queuedSuffix' : 'app.preparingSuffix'),
+    )
   }
-  return labels.join(' · ') || '모델 요청 없음'
+  return labels.join(' · ') || translate('app.noModelRequest')
 }
-export function jobLabel(job: Job) {
-  if (job.queued) return job.stage === 'memory' ? '기억 갱신 대기' : '응답 대기'
+export function jobLabel(job: Job): MessageKey {
+  if (job.queued) return job.stage === 'memory' ? 'app.memoryQueued' : 'app.replyQueued'
   switch (job.stage) {
     case 'answer':
-      return '응답 작성 중'
+      return 'app.writingReply'
     case 'memory':
-      return '기억·관계 갱신 중'
+      return 'app.updatingMemory'
     case 'done':
-      return job.issue ? '기억 갱신 실패' : '저장 완료'
+      return job.issue ? 'app.memoryUpdateFailed' : 'app.saveComplete'
     case 'stopped':
-      return '중지됨'
+      return 'app.stopped'
     case 'error':
-      return '처리 실패'
+      return 'app.taskFailed'
   }
 }

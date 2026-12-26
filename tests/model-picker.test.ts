@@ -85,6 +85,36 @@ test('AI Studio uses its key for paged text models, chat and structured memory w
   }
 })
 
+test('AI Studio preserves explicit thinking flags across pages and ignores malformed values', async (t) => {
+  const row = (id: string, thinking?: unknown) => ({
+    name: 'models/' + id,
+    supportedGenerationMethods: ['generateContent'],
+    thinking,
+  })
+  intercept(
+    t,
+    Response.json({
+      models: [row('gemini-helium', false), row('gemini-4-helium', true)],
+      nextPageToken: 'second',
+    }),
+    Response.json({
+      models: [
+        { ...row('gemini-helium'), outputTokenLimit: 8192 },
+        row('gemini-test', 'false'),
+        row('gemini-test-2', null),
+        row('gemini-test-3', 1),
+      ],
+    }),
+  )
+  assert.deepEqual(await inspectModels(studio), [
+    { id: 'gemini-helium', info: { thinking: false, maxOutput: 8192 } },
+    { id: 'gemini-4-helium', info: { thinking: true } },
+    { id: 'gemini-test' },
+    { id: 'gemini-test-2' },
+    { id: 'gemini-test-3' },
+  ])
+})
+
 test('AI Studio rejects alternate endpoints, missing keys, invalid model paths and repeated pages', async (t) => {
   const page = () => Response.json({ models: [], nextPageToken: 'loop' })
   const requests = intercept(t, page(), page())

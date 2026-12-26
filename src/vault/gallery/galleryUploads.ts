@@ -1,3 +1,4 @@
+import { t, localizeMessage } from '../../i18n/index.ts'
 import { galleryKey, imageFile, pathIssue, type Gallery } from '../../../shared/works/gallery.ts'
 import { uploadType } from '../../shared/api/files.ts'
 import { join } from './galleryPaths.ts'
@@ -39,11 +40,11 @@ export function planFiles(gallery: Gallery, folder: string, files: FileEntry[]) 
   const skipped: string[] = []
   for (const { file, path } of files) {
     const reason =
-      pathIssue(join(folder, path)) ||
+      localizeMessage(pathIssue(join(folder, path))) ||
       (!imageFile.test(path) || !uploadType(file)
-        ? '지원하지 않는 형식'
+        ? t('asset.upload.unsupportedType')
         : !file.size || file.size > 10 * 1024 * 1024
-          ? '파일은 비어 있지 않아야 하며 최대 10MB까지 가능합니다.'
+          ? t('asset.upload.invalidSize')
           : '')
     if (reason) {
       skipped.push(path + ' · ' + reason)
@@ -66,13 +67,13 @@ export function planFiles(gallery: Gallery, folder: string, files: FileEntry[]) 
     const full = join(target, name)
     const key = galleryKey(full)
     if (conflict || used.has(key) || folders.has(key)) {
-      skipped.push(path + ' · 같은 경로가 이미 있습니다.')
+      skipped.push(t('asset.upload.duplicatePath', path))
       continue
     }
     used.add(key)
     accepted.push({ file, path: full })
   }
   if (accepted.length + gallery.items.length > 20000 || folders.size > 20000)
-    throw Error('이미지와 폴더는 각각 20,000개까지 보관할 수 있습니다. 업로드할 범위를 줄여 주세요.')
+    throw Error(t('asset.upload.capacityExceeded'))
   return { accepted, skipped }
 }

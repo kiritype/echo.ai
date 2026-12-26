@@ -73,8 +73,7 @@ export function createSecureApp(
   let hasPlainFiles = false
   let closed = false
   const requests = new Set<Response>()
-  const busy = () =>
-    !!runtime?.jobs.busy || !!runtime?.illustrations.busy || !!runtime?.importing() || !!requests.size
+  const busy = () => !!runtime?.jobs.busy || !!runtime?.importing() || !!requests.size
   function handle(req: Request, res: Response, next: express.NextFunction) {
     if (req.path !== '/api/jobs/events') {
       requests.add(res)
@@ -415,7 +414,7 @@ export function createSecureApp(
   api.post('/forget', (req, res) => {
     if (busy()) throw Error('진행 중인 작업이 끝나면 인증 정보를 지울 수 있습니다.')
     runtime!.resetApprovals()
-    updateCredentials(active!, forStorage(active!.store.settings))
+    updateCredentials(active!, forStorage(active!.store.settings), true)
     res.json(status(session(req)))
   })
   api.get('/usage', (_, res) => res.json({ entries }))

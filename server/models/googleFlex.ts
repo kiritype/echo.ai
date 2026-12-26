@@ -1,4 +1,5 @@
 import type { FlexInfo } from '../../shared/models/serviceTier.ts'
+import { googleModelAliases } from '../../shared/models/google.ts'
 import type { Rates } from '../../shared/types.ts'
 
 type Quote = Pick<FlexInfo, 'rates' | 'standard' | 'validUntil' | 'nextRates' | 'nextStandard'>
@@ -34,7 +35,7 @@ function supportedModels(markdown: string) {
       continue
     ids.add(id)
   }
-  if (ids.size) return ids
+  if (ids.size) return { ids, seen }
 }
 
 type Price = { value: number; variable?: boolean; validUntil?: string; next?: number }
@@ -120,8 +121,9 @@ function paidTable(table: string, at: number) {
 }
 
 export function googleFlex(support: string, pricing: string, at: number): Map<string, Quote> | undefined {
-  const ids = supportedModels(support)
-  if (!ids || !Number.isFinite(at)) return
+  const models = supportedModels(support)
+  if (!models || !Number.isFinite(at)) return
+  const { ids } = models
   const result = new Map<string, Quote>()
   for (const id of ids) result.set(id, {})
   let recognized = false
@@ -154,5 +156,11 @@ export function googleFlex(support: string, pricing: string, at: number): Map<st
     }
     result.set(id, quote)
   }
-  if (recognized) return result
+  if (!recognized) return
+  // An explicit entry for the alias, including a denial, takes precedence.
+  for (const [alias, canonical] of googleModelAliases) {
+    const quote = result.get(canonical)
+    if (quote && !models.seen.has(alias)) result.set(alias, quote)
+  }
+  return result
 }

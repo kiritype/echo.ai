@@ -113,7 +113,8 @@
   border-top: 1px solid var(--line);
   padding: 12px 17px;
 }
-.sp-footer > small {
+.sp-footer > small,
+.sp-footer > .error {
   width: 100%;
 }
 .session-panel .sp-footer button {

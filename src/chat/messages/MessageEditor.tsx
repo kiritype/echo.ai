@@ -1,3 +1,4 @@
+import { t } from '../../i18n/index.ts'
 import { useLayoutEffect, useRef, useState } from 'react'
 import { errorText } from '../../shared/api/api.ts'
 import type { MessageEdit } from './MessageList.tsx'
@@ -77,7 +78,7 @@ export function MessageEditor({ edit, busy, stale, save, close, onDirty, onSavin
   }, [edit.offset])
   function cancel() {
     if (saving || composing.current) return
-    if (changed && !confirm('수정한 메시지를 저장하지 않고 닫을까요?')) return
+    if (changed && !confirm(t('chat.confirmDiscardMessage'))) return
     const offset = area.current!.selectionStart
     // Unchanged selection restores the exact pre-edit viewport.
     if (offset === edit.offset || stale) close()
@@ -106,7 +107,7 @@ export function MessageEditor({ edit, busy, stale, save, close, onDirty, onSavin
     <dialog
       ref={dialog}
       className="message-editor"
-      aria-label="메시지 수정"
+      aria-label={t('chat.editMessage')}
       onCancel={(e) => {
         e.preventDefault()
         cancel()
@@ -115,10 +116,10 @@ export function MessageEditor({ edit, busy, stale, save, close, onDirty, onSavin
         if (e.key === 'Escape' && (composing.current || e.nativeEvent.isComposing)) e.preventDefault()
       }}
     >
-      <strong>메시지 수정</strong>
+      <strong>{t('chat.editMessage')}</strong>
       <textarea
         ref={area}
-        aria-label="메시지 원문"
+        aria-label={t('chat.messageSource')}
         value={content}
         readOnly={saving}
         onCompositionStart={() => (composing.current = true)}
@@ -130,15 +131,19 @@ export function MessageEditor({ edit, busy, stale, save, close, onDirty, onSavin
       />
       {(stale || error) && (
         <div className="error" role="alert">
-          {stale ? '편집 중 대화가 변경되었습니다. 필요한 내용을 복사한 뒤 취소하고 다시 수정하세요.' : error}
+          {stale ? t('chat.messageEditConflict') : error}
         </div>
       )}
       <div className="row">
         <button className="secondary" disabled={saving} onClick={cancel}>
-          취소
+          {t('common.cancel')}
         </button>
-        <button className="primary" disabled={saving || busy || stale || !changed || !current} onClick={submit}>
-          {saving ? '저장 중…' : '저장'}
+        <button
+          className="primary"
+          disabled={saving || busy || stale || !changed || !current}
+          onClick={submit}
+        >
+          {saving ? t('common.saving') : t('common.save')}
         </button>
       </div>
     </dialog>

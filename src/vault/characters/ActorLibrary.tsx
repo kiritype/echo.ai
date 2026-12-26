@@ -1,3 +1,4 @@
+import { t, useLocale } from '../../i18n/index.ts'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Check, Copy, Trash2, UsersRound } from 'lucide-react'
 import { matchesActor, type ActorCard, type ActorLibrary } from '../../../shared/characters/actors.ts'
@@ -17,10 +18,15 @@ import { Expressions } from './Expressions.tsx'
 import { actorChanged, duplicate, newCard, profileAssets, validateDraft } from './actorDraft.ts'
 import { cleanAliases } from '../../../shared/chat/speakers.ts'
 
-const sections = { profile: '편집', preview: '미리보기', expressions: '표정 이미지' }
+const sections = {
+  profile: 'common.edit',
+  preview: 'common.preview',
+  expressions: 'vault.actor.expressions',
+} as const
 type Section = keyof typeof sections
 
 export function ActorLibraryPanel({ onDirty }: { onDirty: (dirty: boolean) => void }) {
+  useLocale()
   const distinguishNamesakes = useLab('namesakes')
   const [library, setLibrary] = useState<ActorLibrary>()
   const [gallery, setGallery] = useState<Gallery>()
@@ -94,7 +100,7 @@ export function ActorLibraryPanel({ onDirty }: { onDirty: (dirty: boolean) => vo
       ? displayNames([...items.filter((i) => i.id !== draft.id), draft], distinguishNamesakes).get(draft.id)
       : active && labels.get(active.id)
   const links = useMemo(() => (card && gallery ? profileAssets(card, gallery) : undefined), [card, gallery])
-  if (!library) return <p className={error ? 'error' : 'empty'}>{error || '캐릭터를 여는 중…'}</p>
+  if (!library) return <p className={error ? 'error' : 'empty'}>{error || t('vault.actor.opening')}</p>
   const { keywords, issue } = validateDraft(card, links)
 
   function reset() {
@@ -109,7 +115,7 @@ export function ActorLibraryPanel({ onDirty }: { onDirty: (dirty: boolean) => vo
     refresh((v) => v + 1)
   }
   function leave() {
-    if (busy || (dirty && !confirm('저장하지 않은 변경 사항을 버릴까요?'))) return false
+    if (busy || (dirty && !confirm(t('vault.action.confirmDiscard')))) return false
     reset()
     show('profile')
     return true
@@ -133,14 +139,14 @@ export function ActorLibraryPanel({ onDirty }: { onDirty: (dirty: boolean) => vo
   async function images(files: File[], addExpressions?: (urls: string[]) => void) {
     if (busy || !card || !files.length) return
     if (addExpressions && card.expressions.length + files.length > 100) {
-      warn('표정 이미지는 한 캐릭터에 최대 100장까지 추가할 수 있습니다.')
+      warn(t('vault.actor.expressionLimit'))
       return
     }
     const done = addExpressions ?? (([avatar]: string[]) => edit({ avatar }))
     const urls: string[] = []
     try {
       for (const file of files) {
-        wait(`이미지 추가 중… ${urls.length + 1}/${files.length}`)
+        wait(t('vault.actor.addingImages', urls.length + 1, files.length))
         urls.push(await upload(file))
       }
       done(urls)
@@ -154,7 +160,7 @@ export function ActorLibraryPanel({ onDirty }: { onDirty: (dirty: boolean) => vo
   async function save(next: ActorLibrary, message: string, scope: string, id?: string) {
     warn('')
     notify('')
-    wait('저장 중…')
+    wait(t('common.saving'))
     try {
       setLibrary(await request<ActorLibrary>('actors', next))
       reset()
@@ -174,9 +180,7 @@ export function ActorLibraryPanel({ onDirty }: { onDirty: (dirty: boolean) => vo
     if (
       links.added.length &&
       (links.added.length > 1 || active?.description === draft.description) &&
-      !confirm(
-        `새 이미지 ${links.added.length}장을 연결할까요? 작품에 추가하면 해당 이미지가 작품 ZIP에 포함됩니다.`,
-      )
+      !confirm(t('vault.actor.confirmLinkImages', links.added.length))
     )
       return
     const next = {
@@ -189,23 +193,23 @@ export function ActorLibraryPanel({ onDirty }: { onDirty: (dirty: boolean) => vo
     const updated = active ? items.map((i) => (i === active ? next : i)) : [...items, next]
     void save(
       { revision, folders, items: updated },
-      '저장했습니다. 기존 사본은 유지됩니다.',
+      t('vault.actor.saved'),
       folder === '*' ? '*' : (next.folderId ?? ''),
       next.id,
     )
   }
   function remove() {
-    if (
-      !active ||
-      !confirm(`‘${labels.get(active.id)}’ 원본을 삭제할까요? 작품과 채팅방의 사본은 유지됩니다.`)
+    if (!active || !confirm(t('vault.actor.confirmDeleteSource', labels.get(active.id)))) return
+    void save(
+      { revision, folders, items: items.filter((i) => i !== active) },
+      t('vault.actor.sourceDeleted'),
+      folder,
     )
-      return
-    void save({ revision, folders, items: items.filter((i) => i !== active) }, '원본을 삭제했습니다.', folder)
   }
   function saveFolder(draft: { id?: string; name: string }) {
     const next = { id: draft.id ?? crypto.randomUUID(), name: draft.name.trim() }
     const updated = draft.id ? folders.map((f) => (f.id === draft.id ? next : f)) : [...folders, next]
-    void save({ revision, items, folders: updated }, '폴더를 저장했습니다.', next.id)
+    void save({ revision, items, folders: updated }, t('vault.folder.saved'), next.id)
   }
   function dropFolder(id: string) {
     void save(
@@ -214,7 +218,7 @@ export function ActorLibraryPanel({ onDirty }: { onDirty: (dirty: boolean) => vo
         items: items.map((i) => (i.folderId === id ? { ...i, folderId: null } : i)),
         folders: folders.filter((f) => f.id !== id),
       },
-      '폴더를 삭제하고 캐릭터를 미분류로 옮겼습니다.',
+      t('vault.actor.folderDeleted'),
       '',
     )
   }
@@ -237,8 +241,8 @@ export function ActorLibraryPanel({ onDirty }: { onDirty: (dirty: boolean) => vo
     >
       <div className="vault-grid">
         <VaultIndex
-          label="캐릭터"
-          placeholder="이름, 별명, 설정 검색"
+          label={t('common.character')}
+          placeholder={t('vault.actor.searchPlaceholder')}
           {...{ index, items, folders, add, dirty, leave, reset, saveFolder, dropFolder, error }}
         >
           {shown.map((item) => (
@@ -257,33 +261,33 @@ export function ActorLibraryPanel({ onDirty }: { onDirty: (dirty: boolean) => vo
                   <CharacterLabel name={item.name} label={labels.get(item.id)} />
                 </strong>
                 <small>
-                  v{item.version} · {item.always ? '항상 포함' : '키워드'}
+                  v{item.version} · {item.always ? t('library.alwaysInclude') : t('common.keywords')}
                   {item.assets?.length || item.expressions.length
-                    ? ` · 이미지 ${(item.assets?.length ?? 0) + item.expressions.length}장`
+                    ? t('vault.actor.imageCount', (item.assets?.length ?? 0) + item.expressions.length)
                     : ''}
                 </small>
               </span>
             </button>
           ))}
           {!shown.length && (
-            <small>{items.length ? '일치하는 캐릭터가 없습니다.' : '아직 등록한 캐릭터가 없습니다.'}</small>
+            <small>{items.length ? t('vault.actor.noMatches') : t('vault.actor.empty')}</small>
           )}
         </VaultIndex>
         <fieldset key={card?.id ?? 'empty'} className="stack vault-form" disabled={!!folderDraft}>
           {card ? (
             <>
               <div className="row">
-                <h3>{active ? '캐릭터 편집' : '새 캐릭터'}</h3>
-                {active && <span className="vault-badge">원본 v{active.version}</span>}
-                {changed && <small>수정 중</small>}
+                <h3>{active ? t('vault.actor.edit') : t('vault.actor.create')}</h3>
+                {active && <span className="vault-badge">{t('vault.actor.version', active.version)}</span>}
+                {changed && <small>{t('common.editing')}</small>}
                 <span className="spacer" />
                 {active && (
                   <>
                     <button
                       type="button"
                       className="icon"
-                      title="사본 만들기"
-                      aria-label="사본 만들기"
+                      title={t('vault.item.duplicate')}
+                      aria-label={t('vault.item.duplicate')}
                       onClick={() => add(active)}
                     >
                       <Copy size={16} />
@@ -291,8 +295,8 @@ export function ActorLibraryPanel({ onDirty }: { onDirty: (dirty: boolean) => vo
                     <button
                       type="button"
                       className="icon"
-                      title="원본 삭제"
-                      aria-label="캐릭터 삭제"
+                      title={t('vault.actor.deleteSource')}
+                      aria-label={t('character.delete')}
                       disabled={changed}
                       onClick={remove}
                     >
@@ -302,10 +306,10 @@ export function ActorLibraryPanel({ onDirty }: { onDirty: (dirty: boolean) => vo
                 )}
               </div>
               <ActorIdentity {...{ card, folders, nameInput, label, edit, images }} />
-              <div className="av-tabs" role="group" aria-label="캐릭터 편집 화면">
+              <div className="av-tabs" role="group" aria-label={t('vault.actor.editor')}>
                 {(Object.keys(sections) as Section[]).map((key) => (
                   <button key={key} type="button" aria-pressed={key === tab} onClick={() => show(key)}>
-                    {sections[key]}
+                    {t(sections[key])}
                     {key === 'expressions' && !!card.expressions.length && ' ' + card.expressions.length}
                   </button>
                 ))}
@@ -325,7 +329,7 @@ export function ActorLibraryPanel({ onDirty }: { onDirty: (dirty: boolean) => vo
                     <div className="row error" role="alert">
                       {galleryError}
                       <button type="button" className="secondary" onClick={refreshGallery}>
-                        이미지 다시 읽기
+                        {t('vault.actor.refreshImages')}
                       </button>
                     </div>
                   )}
@@ -335,20 +339,15 @@ export function ActorLibraryPanel({ onDirty }: { onDirty: (dirty: boolean) => vo
                   {tab === 'profile' && <ProfileOptions key={card.id} card={card} edit={edit} />}
                 </div>
               </div>
-              <small>
-                작품이나 채팅방의 등장인물에서 사본을 추가하세요. 원본을 바꿔도 기존 사본은 유지됩니다.
-              </small>
+              <small>{t('vault.actor.copyHint')}</small>
             </>
           ) : (
             <div className="av-empty">
               <UsersRound size={26} />
-              <h3>여러 이야기에서 만날 캐릭터</h3>
-              <p className="hint">
-                마크다운으로 캐릭터를 한 번 작성해 여러 작품과 채팅방에 추가하세요. 외모와 성격만 간단히 적고,
-                이야기에 따라 달라지는 설정은 유저노트에 남겨도 됩니다.
-              </p>
+              <h3>{t('vault.actorWelcome.title')}</h3>
+              <p className="hint">{t('vault.actorWelcome.description')}</p>
               <button className="primary" type="button" onClick={() => add()}>
-                새 캐릭터 만들기
+                {t('vault.actorWelcome.create')}
               </button>
             </div>
           )}
@@ -358,22 +357,22 @@ export function ActorLibraryPanel({ onDirty }: { onDirty: (dirty: boolean) => vo
                 {error}
               </p>
             ) : (
-              <small role="status">{busy || notice || (changed && issue) || ''}</small>
+              <small role="status">{busy || notice || (changed && issue)}</small>
             )}
             {card && (
               <>
                 <button type="button" disabled={!changed} className="secondary" onClick={reset}>
-                  취소
+                  {t('common.cancel')}
                 </button>
                 <button
                   type="button"
                   disabled={!changed || !!issue}
                   className="primary"
                   onClick={saveCard}
-                  title="저장 (Ctrl+S)"
+                  title={t('vault.actor.saveShortcut')}
                 >
                   <Check size={16} />
-                  저장
+                  {t('common.save')}
                 </button>
               </>
             )}

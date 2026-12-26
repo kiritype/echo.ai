@@ -3,10 +3,10 @@ import type { DatabaseSync } from 'node:sqlite'
 import { z } from 'zod'
 import { characterNameKey as key, newActivation, type Memory, type TurnChunk } from '../../shared/types.ts'
 import { titleSchema } from '../../shared/validation.ts'
-import { roster } from '../media/appearances.ts'
 import { isUnnamed } from '../memory/mentions.ts'
 import { readRelations } from '../storage/records.ts'
 import { SaveConflict, type Store } from '../storage/store.ts'
+import { roster } from './people.ts'
 import { checkRoomCast, readActors, saveActors } from './actors.ts'
 
 const fields = {
@@ -20,17 +20,25 @@ const command = z.discriminatedUnion('target', [
   z.strictObject({ ...fields, target: z.literal('vault'), role: z.literal('').optional() }),
 ])
 
-// An explicit registration upgrades this room's name-only identity. Retain all
-// edge IDs and version positions so a rewind or branch uses the same guest.
-function bindHistory(db: DatabaseSync, roomId: string, name: string, id: string) {
-  const normalized = key(name)
-  const matches = (label: string) => key(label) === normalized
+// Keep the IDs, dates and directions of old edges when a guest is registered.
+// Undo just that binding when a branch/retry no longer contains its first appearance.
+export function linkHistory(
+  db: DatabaseSync,
+  roomId: string,
+  registrations: ReadonlyMap<string, string>,
+  removed: ReadonlySet<string> = new Set(),
+) {
+  if (!registrations.size && !removed.size) return
+  function endpoint(id: string | undefined, name: string) {
+    return id ? (removed.has(id) ? undefined : id) : registrations.get(key(name))
+  }
   function bind(r: Memory['relations'][number]) {
-    const from = !r.fromId && matches(r.from)
-    const to = !r.toId && matches(r.to)
-    if (from) r.fromId = id
-    if (to) r.toId = id
-    return from || to
+    const from = endpoint(r.fromId, r.from)
+    const to = endpoint(r.toId, r.to)
+    if (from === r.fromId && to === r.toId) return false
+    r.fromId = from
+    r.toId = to
+    return true
   }
   const update = db.prepare('UPDATE relationships SET from_id=?,to_id=? WHERE room_id=? AND id=?')
   for (const r of readRelations(db, roomId)) {
@@ -51,17 +59,28 @@ function bindHistory(db: DatabaseSync, roomId: string, name: string, id: string)
 
   // Only the recorder's explicit unregistered labels may become participants.
   const chunks = db.prepare(`SELECT c.answer_id,c.body FROM turn_chunks c JOIN turns t ON t.id=c.answer_id
-    WHERE t.room_id=? AND json_type(c.body,'$.unregistered')='array'`)
+    WHERE t.room_id=? AND (json_type(c.body,'$.unregistered')='array'
+      OR (? AND json_type(c.body,'$.participants')='array'))`)
   const save = db.prepare('UPDATE turn_chunks SET body=? WHERE answer_id=?')
-  for (const row of chunks.iterate(roomId)) {
+  for (const row of chunks.iterate(roomId, Number(removed.size > 0))) {
     const chunk: TurnChunk = JSON.parse(String(row.body))
-    const labels = chunk.unregistered?.filter(matches)
-    if (!labels?.length) continue
-    if (chunk.participants?.some((p) => matches(p.label)))
-      throw new SaveConflict('같은 이름에 다른 인물이 연결되어 있습니다. 인물을 확인하세요.')
-    chunk.participants = [...(chunk.participants ?? []), ...labels.map((label) => ({ label, id }))]
-    chunk.unregistered = chunk.unregistered?.filter((label) => !matches(label))
-    if (!chunk.unregistered?.length) delete chunk.unregistered
+    const people = chunk.participants ?? []
+    const labels = chunk.unregistered ?? []
+    if (!labels.some((label) => registrations.has(key(label))) && !people.some((p) => removed.has(p.id)))
+      continue
+    const next = people.filter((p) => !removed.has(p.id))
+    const pending = people.filter((p) => removed.has(p.id)).map((p) => p.label)
+    for (const label of labels) {
+      const id = registrations.get(key(label))
+      if (!id) pending.push(label)
+      else {
+        if (people.some((p) => key(p.label) === key(label) && p.id !== id))
+          throw new SaveConflict('같은 이름에 다른 인물이 연결되어 있습니다. 인물을 확인하세요.')
+        next.push({ label, id })
+      }
+    }
+    chunk.participants = next.length ? next : undefined
+    chunk.unregistered = pending.length ? pending : undefined
     save.run(JSON.stringify(chunk), row.answer_id)
   }
 }
@@ -73,8 +92,7 @@ export function promotePerson(store: Store, roomId: string, input: unknown) {
   if (!store.roomUnchanged({ id: roomId, updated: baseUpdated }))
     throw new SaveConflict('채팅방이 변경되거나 삭제되었습니다. 인물 목록을 다시 확인하세요.')
   const room = store.roomSettings(roomId)
-  const looks = !!(store.settings.labs?.illustrations && room.prefs.illustrations)
-  const person = roster(store, roomId, looks).find((p) => p.subject === subject)
+  const person = roster(store, roomId).find((p) => p.subject === subject)
   if (!person?.active || person.kind !== 'npc' || person.name !== name || isUnnamed(name))
     throw new SaveConflict('등록할 인물을 확인할 수 없습니다. 인물 목록을 다시 확인하세요.')
   const bot = store.bot(room.botId)
@@ -105,10 +123,7 @@ export function promotePerson(store: Store, roomId: string, input: unknown) {
   const guest = { ...profile, role: cmd.role, enabled: true, portable: true }
   const prefs = { ...room.prefs, guestCharacters: [...(room.prefs.guestCharacters ?? []), guest] }
   checkRoomCast(bot, prefs)
-  bindHistory(store.db, roomId, name, id)
-  store.db
-    .prepare('UPDATE scene_appearances SET subject=?,revision=? WHERE room_id=? AND subject=?')
-    .run('cast:' + id, randomUUID(), roomId, subject)
+  linkHistory(store.db, roomId, new Map([[key(name), id]]))
   store.savePrefs(room, room.title, prefs)
   return { target, id, room: store.room(roomId) }
 }

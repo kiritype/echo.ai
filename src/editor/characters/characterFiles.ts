@@ -1,3 +1,4 @@
+import { t, localizeMessage } from '../../i18n/index.ts'
 import type { Character } from '../../../shared/types.ts'
 import { cleanAliases, invalidAliases, speakerAliasesHint } from '../../../shared/chat/speakers.ts'
 
@@ -10,11 +11,11 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 // Both directions use the same allowlist so a file carries only the character's text and behavior.
 function portableList(input: unknown): PortableCharacter[] {
   if (!Array.isArray(input) || !input.length) {
-    throw new Error('등장인물 배열 또는 characters 목록이 있는 JSON 파일을 선택하세요.')
+    throw new Error(t('character.file.invalidRoot'))
   }
   return input.map((entry: unknown, index) => {
-    const prefix = `등장인물 ${index + 1}번째 항목 · `
-    if (!isRecord(entry)) throw new Error(prefix + '이름과 설명이 있는 객체를 입력하세요.')
+    const prefix = t('character.file.entryPrefix', index + 1)
+    if (!isRecord(entry)) throw new Error(prefix + t('character.file.invalidEntry'))
     const {
       name = entry.title,
       group,
@@ -28,46 +29,46 @@ function portableList(input: unknown): PortableCharacter[] {
       includeOpening = true,
     } = entry
     if (typeof name !== 'string' || !name.trim() || name.trim().length > 100) {
-      throw new Error(prefix + '이름을 1~100자로 입력하세요.')
+      throw new Error(prefix + t('character.file.invalidName'))
     }
     if (group !== undefined && (typeof group !== 'string' || group.trim().length > 40)) {
-      throw new Error(prefix + '그룹 이름은 40자 이내의 문자열이어야 합니다.')
+      throw new Error(prefix + t('character.file.invalidGroup'))
     }
     if (typeof description !== 'string' || description.length > 100000) {
-      throw new Error(prefix + '설명(description)은 100,000자 이내의 문자열이어야 합니다.')
+      throw new Error(prefix + t('character.file.invalidDescription'))
     }
     const portable: Partial<PortableCharacter> = {}
     if (entry.portable === true) {
       const { role = '', expressionMode = 'auto' } = entry
       if (typeof role !== 'string' || role.length > 3000) {
-        throw new Error(prefix + '배역은 3,000자 이내의 문자열이어야 합니다.')
+        throw new Error(prefix + t('character.file.invalidRole'))
       }
       if (expressionMode !== 'auto' && expressionMode !== 'off') {
-        throw new Error(prefix + '표정 이미지 설정을 확인하세요.')
+        throw new Error(prefix + t('character.file.invalidExpressions'))
       }
       Object.assign(portable, { portable: true, role, expressionMode })
     }
     if (typeof enabled !== 'boolean' || typeof always !== 'boolean' || typeof includeOpening !== 'boolean') {
-      throw new Error(prefix + 'enabled, always, includeOpening에는 true 또는 false를 사용하세요.')
+      throw new Error(prefix + t('character.file.invalidFlags'))
     }
     if (includeName !== undefined && typeof includeName !== 'boolean') {
-      throw new Error(prefix + 'includeName에는 true 또는 false를 사용하세요.')
+      throw new Error(prefix + t('character.file.invalidIncludeName'))
     }
     if (typeof scanTurns !== 'number' || !Number.isInteger(scanTurns) || scanTurns < 1 || scanTurns > 20) {
-      throw new Error(prefix + '탐색 범위(scanTurns)에 1~20 사이의 정수를 입력하세요.')
+      throw new Error(prefix + t('character.file.invalidScanTurns'))
     }
-    if (!Array.isArray(keywords)) throw new Error(prefix + '키워드(keywords)는 문자열 배열이어야 합니다.')
+    if (!Array.isArray(keywords)) throw new Error(prefix + t('character.file.invalidKeywords'))
     if (
       speakerAliases !== undefined &&
       (!Array.isArray(speakerAliases) ||
         speakerAliases.some((s) => typeof s !== 'string') ||
         invalidAliases(speakerAliases))
     )
-      throw new Error(prefix + speakerAliasesHint)
+      throw new Error(prefix + localizeMessage(speakerAliasesHint))
     const aliases = cleanAliases(speakerAliases)
     const words = keywords.map((word: unknown) => {
       if (typeof word !== 'string' || !word.trim() || word.trim().length > 100) {
-        throw new Error(prefix + '키워드는 각각 1~100자의 문자열이어야 합니다.')
+        throw new Error(prefix + t('character.file.invalidKeyword'))
       }
       return word.trim()
     })
@@ -92,13 +93,13 @@ export function parseCharacters(text: string, existing: Character[]): Character[
   try {
     input = JSON.parse(text.trim())
   } catch {
-    throw new Error('등장인물 JSON 파일의 문법을 확인하세요.')
+    throw new Error(t('character.file.invalidJson'))
   }
   if (isRecord(input)) input = 'characters' in input ? input.characters : input.lore
   const ids = new Set(existing.map((c) => c.id))
   return portableList(input).map((fields) => {
     const id = crypto.randomUUID()
-    if (ids.has(id)) throw new Error('인물 ID가 중복됩니다. 다시 가져와 주세요.')
+    if (ids.has(id)) throw new Error(t('character.file.duplicateId'))
     ids.add(id)
     return { ...fields, id, avatar: '' }
   })
