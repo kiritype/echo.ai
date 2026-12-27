@@ -32,10 +32,10 @@ const options = {
   path: '/',
 } as const
 const roomRead =
-  /^\/api\/rooms\/[0-9a-f-]{36}(?:\/(?:receipts(?:\/memory\/\d+)?|memory-context|history|relations|people))?$/
+  /^\/api\/rooms\/[0-9a-f-]{36}(?:\/(?:receipts(?:\/memory\/\d+)?|memory-context|history|relations|people|answers\/[0-9a-f-]{36}\/versions))?$/
 const roomWrite = /^\/api\/rooms\/[0-9a-f-]{36}\/(?:send|stop|context|delete|branch)$/
 const roomEdit =
-  /^\/api\/rooms\/[0-9a-f-]{36}\/(?:prefs|cast|guests|memory|summarize|turn-recall|edit|delete-pair)$/
+  /^\/api\/rooms\/[0-9a-f-]{36}\/(?:prefs|cast|guests|memory|summarize|turn-recall|edit|delete-pair|answers\/[0-9a-f-]{36}\/select)$/
 const workRead = /^\/api\/bots\/[0-9a-f-]{36}\/(?:history|export)$/
 const workWrite = /^\/api\/bots\/[0-9a-f-]{36}\/(?:favorite|delete|rooms|export-check)$/
 const media = /^\/api\/(?:widgets\/[a-f0-9]{64}|reply-images\/[0-9a-f-]{36}\/\d+)$/

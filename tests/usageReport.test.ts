@@ -73,6 +73,20 @@ test('statistics combine retained calls once, use historical prices and do not r
   assert.equal(sum.searchUsd, 0.225)
 })
 
+test('OpenRouter tool calls retain reported totals, keep missing counts unknown and never add Google fees', (t) => {
+  const { add, report } = fixture(t)
+  for (const queries of [0, 2, undefined]) {
+    add({ provider: 'openrouter', usage: { costUsd: 0.02 }, searchChat: { routerEngine: 'auto', queries } })
+  }
+  const sum = report().groups[0].totals
+  assert.equal(sum.routerSearches, 3)
+  assert.equal(sum.routerCounted, 2)
+  assert.equal(sum.routerQueries, 2)
+  assert.equal(sum.searches, 0)
+  assert.equal(sum.searchUsd, 0)
+  assert.equal(cost(sum), 0.06)
+})
+
 test('work, provider, connection, tier, purpose and PC-local date filters stay independent', (t) => {
   const { add, report, store } = fixture(t)
   store.saveBot(seeds[1])

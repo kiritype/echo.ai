@@ -278,9 +278,24 @@ export function initializeDatabase(db: DatabaseSync) {
     body TEXT NOT NULL
   );
   CREATE INDEX IF NOT EXISTS receipts_by_room ON token_receipts(room_id, id)`)
+  db.exec(`CREATE TABLE IF NOT EXISTS answer_versions (
+    id TEXT PRIMARY KEY NOT NULL,
+    answer_id TEXT NOT NULL REFERENCES turns(id) ON DELETE CASCADE,
+    ordinal INTEGER NOT NULL CHECK(ordinal>0), selected INTEGER NOT NULL CHECK(selected IN (0,1)),
+    content TEXT NOT NULL, assets TEXT NOT NULL, edited_at INTEGER,
+    prior_input INTEGER NOT NULL DEFAULT 0, UNIQUE(answer_id,ordinal)
+  );
+  CREATE UNIQUE INDEX IF NOT EXISTS selected_answer ON answer_versions(answer_id) WHERE selected=1;
+  CREATE TABLE IF NOT EXISTS manual_memory_edits (
+    revision INTEGER PRIMARY KEY REFERENCES versions(id) ON DELETE CASCADE,
+    previous INTEGER REFERENCES versions(id) ON DELETE SET NULL
+  )`)
   db.exec(`CREATE TABLE IF NOT EXISTS turn_assets (
     turn_id TEXT PRIMARY KEY NOT NULL REFERENCES turns(id) ON DELETE CASCADE,
     body TEXT NOT NULL
+  )`)
+  db.exec(`CREATE TABLE IF NOT EXISTS turn_continuations (
+    input_id TEXT PRIMARY KEY NOT NULL REFERENCES turns(id) ON DELETE CASCADE
   )`)
   db.exec(`CREATE TABLE IF NOT EXISTS turn_recall (
     answer_id TEXT PRIMARY KEY NOT NULL REFERENCES turns(id) ON DELETE CASCADE,

@@ -96,9 +96,14 @@ export function ChatStatus({ room, progress, error, locked, panel, retrySummary,
             error || localizeMessage(issue)
           )}
           {!error && issue && (job?.saved || job?.kind === 'summary') && room.processed < room.count && (
-            <button className="secondary" disabled={locked} onClick={retrySummary}>
-              {t('chat.retryMemoryUpdate')}
-            </button>
+            <>
+              {job.memoryFailure && (
+                <a href="#settings/models/memory-output">{t('chat.memoryModelSettings')}</a>
+              )}
+              <button className="secondary" disabled={locked} onClick={retrySummary}>
+                {t('chat.retryMemoryUpdate')}
+              </button>
+            </>
           )}
           <button className="icon" title={t('chat.dismissNotice')} onClick={close}>
             <X size={15} />

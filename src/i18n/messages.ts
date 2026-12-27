@@ -92,6 +92,7 @@ const legacyKeys: MessageKey[] = [
 const legacyCodes = new Map(legacyKeys.map((key) => [ko[key], key]))
 const nested = new Set<MessageKey>([
   'error.job.memoryFailed',
+  'error.memory.outputLimit',
   'error.response.expiredLauncher',
   'error.response.routerDetail',
   'error.response.routerStatus',

@@ -1,5 +1,7 @@
 import type { Provider, Rates } from '../types.ts'
 import type { RequestedTier, ServiceTier } from '../models/serviceTier.ts'
+import type { RouterSearchEngine } from '../models/searchChat.ts'
+import type { MemoryFailure, MemoryFinish } from './memoryOutput.ts'
 
 // Provider totals are optional. A missing reasoning count must never be treated as zero.
 export type TokenUsage = {
@@ -119,12 +121,19 @@ export type RecallReport = {
 }
 
 export type TokenReceipt = {
-  searchChat?: { queries?: number; unitUsd?: number; billing?: 'query' | 'request' }
+  searchChat?: {
+    queries?: number
+    unitUsd?: number
+    billing?: 'query' | 'request'
+    routerEngine?: RouterSearchEngine
+  }
   requestedTier?: RequestedTier
   serviceTier?: ServiceTier
   standardRates?: Rates
   recallReport?: RecallReport
   memoryUsage?: MemoryUsage
+  memoryFinish?: MemoryFinish
+  memoryFailure?: MemoryFailure
   // Link an answer to its own automatic update even after another retry.
   batchId?: string
   memoryUpdate?: {
@@ -151,6 +160,7 @@ export type TokenReceipt = {
   position: number
   // Keep position as issued. Only successful chat requests link to a stored answer.
   messageId?: string
+  answerVersionId?: string
   detached?: boolean
   model: string
   provider: Provider

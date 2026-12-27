@@ -1,14 +1,16 @@
 {
-  "version": 1,
-  "revision": 1,
-  "asOf": "2026-12-23",
+  "version": 2,
+  "revision": 2,
+  "asOf": "2026-12-27",
   "unit": "USD per million text tokens, standard streaming",
   "sources": [
     "https://aistudio.google.com/docs/models/gemini-4-carbon",
     "https://aistudio.google.com/docs/models/gemini-helium",
     "https://aistudio.google.com/docs/pricing",
+    "https://aistudio.google.com/docs/google-search?generate-content=true#supported-models",
     "https://aistudio.google.com/docs/flex-inference",
     "https://docs.cloud.google.com/gemini/platform/models/gemini/4-carbon",
+    "https://docs.cloud.google.com/gemini/platform/models/tools/grounding/grounding-with-google-search",
     "https://cloud.google.com/model-garden/pricing",
     "https://aistudio.google.com/docs/thinking?generate-content=true#thinking-levels"
   ],
@@ -21,8 +23,10 @@
       "maxOutput": 65536
     },
     "gemini-2.5-flash-lite": {
+      "searchChat": { "billing": "request", "unitUsd": 0.035 },
       "maxInput": 1048576,
       "maxOutput": 65536,
+      "asOf": "2026-12-23",
       "rates": {
         "input": 0.1,
         "output": 0.4,
@@ -38,6 +42,8 @@
       "levels": ["low", "medium", "high"]
     },
     "gemini-3-flash-preview": {
+      "searchChat": { "billing": "query", "unitUsd": 0.014 },
+      "asOf": "2026-12-23",
       "rates": {
         "input": 0.5,
         "output": 3,
@@ -54,6 +60,8 @@
       "levels": ["low", "high"]
     },
     "gemini-3.1-flash-lite": {
+      "searchChat": { "billing": "query", "unitUsd": 0.014 },
+      "asOf": "2026-12-23",
       "rates": {
         "input": 0.25,
         "output": 1.5,
@@ -67,12 +75,15 @@
       }
     },
     "gemini-3.1-flash-lite-preview": {
+      "searchChat": { "billing": "query", "unitUsd": 0.014 },
       "levels": ["low", "medium", "high"]
     },
     "gemini-3.1-pro": {
       "levels": ["low", "medium", "high"]
     },
     "gemini-3.1-pro-preview": {
+      "searchChat": { "billing": "query", "unitUsd": 0.014 },
+      "asOf": "2026-12-23",
       "rates": {
         "input": 2,
         "output": 12,
@@ -93,6 +104,8 @@
       "levels": ["low", "medium", "high"]
     },
     "gemini-3.5-flash-lite": {
+      "searchChat": { "billing": "query", "unitUsd": 0.014 },
+      "asOf": "2026-12-23",
       "rates": {
         "input": 0.3,
         "output": 2.5,
@@ -112,6 +125,8 @@
       "levels": ["low", "medium", "high"]
     },
     "gemini-3.6-flash": {
+      "searchChat": { "billing": "query", "unitUsd": 0.014 },
+      "asOf": "2026-12-23",
       "rates": {
         "input": 0.75,
         "output": 3.75,
@@ -145,6 +160,8 @@
       "levels": ["low", "medium", "high"]
     },
     "gemini-3.8-flash": {
+      "searchChat": { "billing": "query", "unitUsd": 0.014 },
+      "asOf": "2026-12-23",
       "rates": {
         "input": 0.75,
         "output": 3.75,
@@ -178,8 +195,10 @@
       "levels": ["low", "medium", "high"]
     },
     "gemini-4-carbon": {
+      "searchChat": { "billing": "query", "unitUsd": 0.014 },
       "contextWindow": 1048576,
       "maxOutput": 65536,
+      "asOf": "2026-12-23",
       "rates": {
         "input": 4,
         "output": 20,
@@ -196,6 +215,8 @@
       "levels": ["low", "medium", "high"]
     },
     "gemini-4-hydrogen": {
+      "searchChat": { "billing": "query", "unitUsd": 0.014 },
+      "asOf": "2026-12-23",
       "rates": {
         "input": 1.5,
         "output": 7.5,
@@ -212,6 +233,8 @@
       "levels": ["low", "medium", "high"]
     },
     "gemini-4-neon": {
+      "searchChat": { "billing": "query", "unitUsd": 0.014 },
+      "asOf": "2026-12-23",
       "rates": {
         "input": 3,
         "output": 15,
@@ -228,6 +251,8 @@
       "levels": ["low", "medium", "high"]
     },
     "gemini-helium": {
+      "searchChat": { "billing": "query", "unitUsd": 0.014 },
+      "asOf": "2026-12-23",
       "rates": {
         "input": 1.5,
         "output": 7.5,
@@ -297,6 +322,7 @@
       "levels": ["low", "medium", "high"]
     },
     "gemini-4-carbon": {
+      "searchChat": { "billing": "query", "unitUsd": 0.014 },
       "contextWindow": 1048576,
       "maxOutput": 65536,
       "rates": {
@@ -325,6 +351,7 @@
   },
   "vertexRegional": {
     "gemini-4-carbon": {
+      "searchChat": { "billing": "query", "unitUsd": 0.014 },
       "contextWindow": 1048576,
       "maxOutput": 65536,
       "rates": {

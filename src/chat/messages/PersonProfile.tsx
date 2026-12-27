@@ -1,6 +1,6 @@
 import { t } from '../../i18n/index.ts'
 import { useLayoutEffect, useState } from 'react'
-import { BookMarked, Pencil, UserRoundPlus } from 'lucide-react'
+import { BookMarked, Pencil, Trash2, UserRoundPlus } from 'lucide-react'
 import type { RoomPerson } from '../../../shared/characters/people.ts'
 import { renderNames } from '../../../shared/chat/names.ts'
 import { activationKeywords, characterNameKey, type Bot, type Room } from '../../../shared/types.ts'
@@ -14,6 +14,7 @@ type Props = {
   locked: boolean
   editWork?: () => void
   editGuest?: (id: string) => void
+  removeGuest?: () => void
   editPersona?: () => void
   promote?: (data: Registration) => Promise<void>
   onDirty: (dirty: boolean) => void
@@ -126,12 +127,20 @@ export function PersonProfile(props: Props) {
     <section className="person-profile stack">
       <div className="person-profile-heading">
         <h3>{cast ? t('chat.characterProfile') : t('chat.myPersona')}</h3>
-        {edit && (
-          <button type="button" className="secondary" disabled={locked} onClick={edit}>
-            <Pencil size={14} />
-            {!cast ? t('chat.editPersona') : guest ? t('chat.manageRoomCharacter') : t('chat.editInStory')}
-          </button>
-        )}
+        <div className="person-profile-actions">
+          {edit && (
+            <button type="button" className="secondary" disabled={locked} onClick={edit}>
+              <Pencil size={14} />
+              {!cast ? t('chat.editPersona') : guest ? t('chat.manageRoomCharacter') : t('chat.editInStory')}
+            </button>
+          )}
+          {guest && !cast.actorSource && props.removeGuest && (
+            <button type="button" className="actor-remove" disabled={locked} onClick={props.removeGuest}>
+              <Trash2 size={14} />
+              {t('chat.removeRoomCharacter')}
+            </button>
+          )}
+        </div>
       </div>
       {cast && (
         <dl className="person-profile-info">

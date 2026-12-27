@@ -4,12 +4,21 @@ import type { Room } from '../../../shared/types.ts'
 
 // Preview and generation share the same target. A blank instruction still
 // means regenerate, while undefined is an ordinary new message.
-export function answerRequest(room: Room, content: string, guidance?: string, onceIds?: string[]) {
+export function answerRequest(
+  room: Room,
+  content: string,
+  guidance?: string,
+  onceIds?: string[],
+  continuation = false,
+) {
   const retry = guidance !== undefined
+  const target = retry && room.messageIds?.at(-1)
   return {
     content: retry ? '' : content,
+    ...(!retry && continuation && { continuation: true }),
     retry,
     retryMessageId: retry ? room.messageIds?.at(-1) : undefined,
+    ...(target && room.answerVersions?.[target] && { retryVersionId: room.answerVersions[target].id }),
     retryGuidance: guidance?.trim() || undefined,
     ...(onceIds?.length ? { onceIds } : {}),
     baseUpdated: room.updated,

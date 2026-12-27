@@ -5,7 +5,7 @@
 | 자료 | 운영 브랜치와 원본 | 게시 위치 |
 | --- | --- | --- |
 | 웹 매뉴얼 | [manual](https://github.com/kiritype/echo.ai/tree/manual)의 `manual/pages/`, `manual/images/` | [사용 설명서](https://echoai.cftm.net/) |
-| 추론 단계와 단가 | [catalog](https://github.com/kiritype/echo.ai/tree/catalog)의 `model-catalog.json` | [model-catalog-v1.json](https://catalog.echoai.cftm.net/model-catalog-v1.json) |
+| 추론 단계·서치챗 지원 여부·단가 | [catalog](https://github.com/kiritype/echo.ai/tree/catalog)의 `model-catalog.json` | [model-catalog-v2.json](https://catalog.echoai.cftm.net/model-catalog-v2.json) · [기존 앱용 model-catalog-v1.json](https://catalog.echoai.cftm.net/model-catalog-v1.json) |
 
 ## 열기와 빌드
 
@@ -35,13 +35,21 @@ git worktree add --track -b catalog ../echo-catalog origin/catalog
 1. 해당 작업 폴더에서 `git status -sb`로 브랜치와 변경을 확인합니다. 깨끗한 상태에서 `git pull --ff-only`와 `npm ci`를 실행합니다.
 2. [매뉴얼](https://github.com/kiritype/echo.ai/blob/manual/README.md)은 `npm run manual:check`와 `npm run manual:preview`로 검사합니다. [카탈로그](https://github.com/kiritype/echo.ai/blob/catalog/README.md)는 제공사 자료를 확인하고 `revision`을 올린 뒤 `npm test`와 `npm run catalog:check`로 검사합니다. 수정 전 공개본보다 기준일이 빨라지면 안 됩니다.
 3. 공개할 변경만 검토해 커밋합니다. **운영 브랜치 푸시는 즉시 배포를 시작합니다.** 매뉴얼은 `git push origin manual`, 카탈로그는 `git push origin catalog`를 사용합니다.
-4. Cloudflare에서 해당 커밋의 배포 성공을 확인합니다. 매뉴얼은 변경한 장과 검색·캡처 확대를 확인합니다. 카탈로그는 공개 JSON의 번호와 날짜를 확인하고, 지원 앱에서 **모델 목록 새로고침** 후 **원격 확인**과 단계·단가를 점검하고 설정을 적용합니다.
+4. Cloudflare에서 해당 커밋의 배포 성공을 확인합니다. 매뉴얼은 변경한 장과 검색·캡처 확대를 확인합니다. 카탈로그는 같은 원본으로 만든 v2와 v1의 `revision`과 `asOf`가 일치하고 기존 앱용 v1에서 `searchChat`이 빠졌는지 확인합니다.
+5. 앱에서 **모델 목록 새로고침** 후 **원격 확인**과 버전을 확인하고 **설정 적용**을 누릅니다. 추론 단계와 단가를 대조하고, v2를 사용하는 앱은 방 설정의 서치챗 지원 여부와 영수증의 검색료 계산도 점검합니다.
 
 [Workers Builds](https://developers.cloudflare.com/workers/ci-cd/builds/build-branches/)의 **설정 → 빌드 → 브랜치 제어**에서 `echo-ai-manual`은 `manual`, `echo-ai-catalog`는 `catalog`만 운영 브랜치로 선택합니다. 양쪽 모두 미리보기 빌드를 끕니다. 루트는 `/`, 빌드 명령은 공란, 배포 명령은 `npx wrangler deploy`입니다. 각 브랜치의 Wrangler 설정이 빌드와 게시 범위를 지정합니다.
 
 ## 앱 동봉본 검증
 
-앱의 [내장 기본값](../model-catalog.json)은 원격 조회 실패 시에도 사용합니다. [검증 규칙](../server/models/referenceSchema.ts)과 512 KiB 제한을 지키세요. 기존 형식의 단계와 단가 변경은 카탈로그만 게시하면 됩니다. 제공사 인증과 요청 형식, 새로운 종류의 단계는 앱에서 지원해야 합니다.
+앱의 [내장 기본값](../model-catalog.json)은 원격 조회 실패 시에도 사용합니다. [검증 규칙](../server/models/referenceSchema.ts)과 512 KiB 제한을 지키세요. 기존 형식의 추론 단계와 단가는 카탈로그만 게시해도 변경할 수 있습니다.
+
+v2에서는 Google AI Studio나 Vertex AI가 기존 Google 검색 도구를 지원하는 새 모델을 제공하면 해당 모델 ID에 `searchChat`을 추가합니다.
+
+- 검색어당 과금하면 `billing`을 `query`로, 검색을 수행한 요청당 과금하면 `request`로 지정합니다. `unitUsd`에는 1건당 달러 단가를 넣습니다. 지원을 중단할 때는 `searchChat`을 `false`로 지정합니다.
+- Vertex AI의 지역 연결은 `vertexRegional`에 별도 지정이 없으면 `vertex`의 `searchChat`을 따릅니다. 지역에서만 검색을 막으려면 `vertexRegional`의 해당 모델에 `"searchChat": false`를 넣으세요.
+
+새 제공사 인증 방식, 도구나 요청 형식, 새로운 종류의 추론 단계는 앱에서도 지원해야 합니다.
 
 배포 후보를 만들 때 두 운영 브랜치의 확인한 커밋을 기록합니다. 다음 명령으로 해당 커밋과 동봉본의 차이를 검토하세요. 차기 버전 원고와 새 캡처를 보존하면서 필요한 변경만 반영하고 `npm run manual:check`를 실행합니다.
 

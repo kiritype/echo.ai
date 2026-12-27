@@ -1,4 +1,5 @@
 import { defaultMessage, type MessageKey } from './i18n.ts'
+import type { MemoryFailure } from './chat/memoryOutput.ts'
 // Only active jobs carry transient chat text. No credentials or model inputs are in the journal.
 export type Job = {
   id: string
@@ -15,11 +16,13 @@ export type Job = {
   // Older journals recorded assignments only. An empty list means no request started.
   requested?: ('answer' | 'memory')[]
   prompt?: string
+  continuation?: true
   text?: string
   // Server-issued, transient relay ID, followed by the actual saved answer ID.
   imageId?: string
   replyId?: string
   issue?: string
+  memoryFailure?: MemoryFailure
 }
 export type JobEvent =
   { snapshot: Job[] } | { job: Job } | { roomId: string; id: string; delta: string } | { removed: string }

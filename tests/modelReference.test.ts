@@ -23,6 +23,10 @@ test('a bad row invalidates the entire reference before publication or applicati
     { rates, flexRates, nextRates: rates, validUntil: '2030-01-01' },
     { rates, nextRates: rates },
     { rates, baseUrl: 'https://example.org/v1' },
+    { searchChat: true },
+    { searchChat: { billing: 'token', unitUsd: 0.01 } },
+    { searchChat: { billing: 'request', unitUsd: -0.01 } },
+    { searchChat: { billing: 'query', unitUsd: 0, tools: [] } },
   ]) {
     assert.equal(
       referenceSchema.safeParse({ ...doc, google: { ...doc.google, invalid: entry } }).success,
@@ -30,6 +34,15 @@ test('a bad row invalidates the entire reference before publication or applicati
     )
   }
   assert.equal(referenceSchema.safeParse({ ...doc, googleAliases: { a: 'b', b: 'a' } }).success, false)
+  for (const provider of ['openai', 'anthropic']) {
+    assert.equal(
+      referenceSchema.safeParse({
+        ...doc,
+        [provider]: { invalid: { searchChat: { billing: 'query', unitUsd: 0 } } },
+      }).success,
+      false,
+    )
+  }
 })
 
 test('reference aliases are local to their provider and do not merge regional prices', () => {

@@ -46,7 +46,10 @@ export function readGallery(db: DatabaseSync): Gallery {
   }
   for (const row of db
     .prepare(
-      'SELECT r.title, a.body FROM turn_assets a JOIN turns t ON t.id=a.turn_id JOIN rooms r ON r.id=t.room_id',
+      `SELECT r.title, a.body FROM turn_assets a JOIN turns t ON t.id=a.turn_id JOIN rooms r ON r.id=t.room_id
+       UNION ALL
+       SELECT r.title, v.assets FROM answer_versions v JOIN turns t ON t.id=v.answer_id
+       JOIN rooms r ON r.id=t.room_id WHERE v.selected=0 AND v.assets!='[]'`,
     )
     .iterate()) {
     mark(JSON.parse(String(row.body)), '대화 기록 · ' + row.title)
