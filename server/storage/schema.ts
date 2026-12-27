@@ -2,6 +2,8 @@ import { z } from 'zod'
 import { costDisplayError } from '../../shared/models/costDisplay.ts'
 import { routerBudgetIssue, routerSettings } from '../../shared/models/openRouterReasoning.ts'
 import { effortLevels } from '../../shared/models/reasoning.ts'
+import { vertexTarget } from '../../shared/models/vertexTarget.ts'
+import { routerSearchEngines } from '../../shared/models/searchChat.ts'
 import { savedReferenceSchema } from '../models/referenceSchema.ts'
 import { galleryKey, imageFile, pathIssue } from '../../shared/works/gallery.ts'
 import { loreDependencyIssue } from '../../shared/works/lore.ts'
@@ -366,6 +368,19 @@ export const prefsSchema = z.object({
   inputLimit: modelRefSchema.extend({ tokens: contextSize }).optional(),
   flex: z.strictObject({ chat: flexTargetSchema.optional(), memory: flexTargetSchema.optional() }).optional(),
   searchChat: z.boolean().optional(),
+  continuePrompt: z.string().trim().min(1).max(1000).nullish(),
+  openRouterSearchChat: z
+    .union([z.strictObject({ connectionId: idSchema, engine: z.enum(routerSearchEngines) }), z.literal(false)])
+    .optional(),
+  vertexSearchChat: z
+    .union([
+      z.strictObject({
+        connectionId: idSchema,
+        baseUrl: z.string().max(512).refine((url) => !!vertexTarget(url)),
+      }),
+      z.literal(false),
+    ])
+    .optional(),
   promptCache: modelRefSchema
     .extend({ provider: z.enum(['google', 'anthropic', 'openrouter']), mode: z.enum(['no-write', 'prefix']) })
     .optional(),

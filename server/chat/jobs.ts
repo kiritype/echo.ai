@@ -7,6 +7,7 @@ import { memoryInterval, type ModelConfig, type Room, type Settings } from '../.
 import type { Store } from '../storage/store.ts'
 import { connectionUnchanged } from '../models/connections.ts'
 import { jobJournalSchema } from './jobJournal.ts'
+import { MemoryOutputError } from '../memory/outputError.ts'
 
 /** A single GPU is shared between rooms. Never hold it while waiting for a cloud response. */
 class LocalQueue {
@@ -187,6 +188,7 @@ export class JobManager {
     task: (work: Work) => Promise<void>,
     describe: (error: unknown) => string,
     stream?: (part: StreamEvent) => void,
+    continuation?: true,
   ) {
     if (this.has(room.id)) throw new Error('이 채팅방은 이미 작업 중입니다.')
     const memory = settings.separate ? settings.memory : settings.chat
@@ -195,6 +197,7 @@ export class JobManager {
       id: id ?? randomUUID(),
       kind,
       prompt,
+      ...(continuation && { continuation }),
       text: '',
       ...(kind !== 'summary' && room.prefs.externalImages !== false ? { imageId: randomUUID() } : {}),
       baseCount: room.count,
@@ -310,6 +313,7 @@ export class JobManager {
         await task(work)
         job.stage = 'done'
       } catch (e) {
+        if (!signal.aborted && e instanceof MemoryOutputError) job.memoryFailure = e.failure
         if (signal.aborted) {
           job.stage = 'stopped'
           job.issue = job.saved ? '대화는 저장했고 기억·관계 갱신을 중지했습니다.' : '작업을 중지했습니다.'

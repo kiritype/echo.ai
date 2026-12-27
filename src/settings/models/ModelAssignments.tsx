@@ -47,6 +47,7 @@ const presets = () => [
 const count = (num: number) => num.toLocaleString(locale())
 function NumberField({
   label,
+  id,
   value,
   min,
   max,
@@ -54,6 +55,7 @@ function NumberField({
   change,
 }: {
   label: string
+  id?: string
   value: number
   min: number
   max: number
@@ -64,6 +66,7 @@ function NumberField({
     <label className="field">
       {label}
       <input
+        id={id}
         type="number"
         required
         min={min}
@@ -152,6 +155,7 @@ function RouterReasoningField({
 }
 
 type Props = {
+  focusMemoryOutput?: boolean
   saved: ConnectedSettings
   draft: ConnectedSettings
   edit: (patch: Partial<ConnectedSettings>) => void
@@ -159,7 +163,7 @@ type Props = {
   registry: Catalogs
 }
 
-export function ModelAssignments({ saved, draft, edit, connect, registry }: Props) {
+export function ModelAssignments({ saved, draft, edit, connect, registry, focusMemoryOutput }: Props) {
   const route = (s: ConnectedSettings, role: Role) =>
     s.connections.find((item) => item.id === activeModel(s, role).connectionId)!
   const local = (role: Role) => runsLocally(activeModel(draft, role))
@@ -394,6 +398,7 @@ export function ModelAssignments({ saved, draft, edit, connect, registry }: Prop
             {!shared && (
               <>
                 <NumberField
+                  id={'ai-' + role + '-output'}
                   label={t('session.output.totalLimit')}
                   value={cfg.maxTokens}
                   min={128}
@@ -484,7 +489,14 @@ export function ModelAssignments({ saved, draft, edit, connect, registry }: Prop
 
   return (
     <div className="stack pick-workspace">
-      <ModelPicker saved={saved} draft={draft} edit={edit} connect={connect} registry={registry}>
+      <ModelPicker
+        saved={saved}
+        draft={draft}
+        edit={edit}
+        connect={connect}
+        registry={registry}
+        focusMemoryOutput={focusMemoryOutput}
+      >
         <div className="ai-line ai-applied">
           <small>{t('model.assignment.currentSettings')}</small>
           {roles.map((role) => (

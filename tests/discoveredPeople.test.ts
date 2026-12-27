@@ -13,6 +13,8 @@ import { Store } from '../server/storage/store.ts'
 import { guestChangeSchema, readActors, withGuests } from '../server/works/actors.ts'
 import { promotePerson } from '../server/works/promotePerson.ts'
 import { forRoom } from '../shared/characters/cast.ts'
+import { removeActor } from '../shared/characters/actors.ts'
+import { mergeGuests } from '../src/chat/roomDraft.ts'
 import { useWorkTitle, workTitleParticipant } from '../shared/characters/people.ts'
 import { completedTurns, newActivation, type Bot, type Prefs, type Room } from '../shared/types.ts'
 
@@ -232,6 +234,56 @@ test('switching off keeps name-only relationships and manual registration; delet
   assert.equal(edited.memory.relations.length, 1)
   const branch = store.create(bot, edited, edited.count)
   assert.ok(store.recordingExclusions(branch.id).has('소라'))
+})
+
+test('removing a room character preserves history and suppresses only its saved names in this room', (t) => {
+  const { store, bot, id, save, current, append, summarize } = setup(t, { images: [] })
+  append('이슬이 배에서 내렸다.')
+  const registered = summarize(record(['이슬'], edge('이슬')))
+  const [guest] = registered.prefs.guestCharacters!
+  const otherRoom = store.create(bot, registered, registered.count)
+  const timeline = relationTimeline(store.db, id)
+  assert.ok(timeline.length)
+  save({ disabledCharacterIds: [guest.id] })
+  assert.equal(current().prefs.guestCharacters?.[0].id, guest.id)
+  const saved = { ...guest, speakerAliases: ['새벽'] }
+  const image = {
+    id: randomUUID(),
+    expressionId: randomUUID(),
+    characterId: guest.id,
+    url: '/uploads/dawn.webp',
+    name: 'dawn',
+  }
+  save({ guestCharacters: [saved], guestImages: [image] })
+  const room = current()
+  const merged = forRoom(bot, room.prefs)
+  const next = removeActor(merged, guest.id)
+  const patch = { guestCharacters: next.characters, guestImages: next.images, baseUpdated: room.updated }
+  const changed = { ...saved, name: '다른 이름' }
+  const namesake = { ...saved, id: randomUUID() }
+  assert.equal(mergeGuests(room.prefs, patch, { guestCharacters: [changed] }).conflict, true)
+  const rebased = mergeGuests(room.prefs, patch, { ...room.prefs, guestCharacters: [namesake] })
+  assert.deepEqual(rebased.guestCharacters, [namesake])
+  store.savePrefs(room, room.title, withGuests(bot, room.prefs, guestChangeSchema.parse(patch)))
+  const after = current()
+  assert.ok(!after.prefs.guestCharacters?.length)
+  assert.ok(!after.prefs.disabledCharacterIds?.length)
+  assert.deepEqual(after.prefs.guestImages, [
+    { id: image.id, name: image.name, url: image.url, retired: true },
+  ])
+  assert.deepEqual(after.messages, registered.messages)
+  assert.deepEqual(after.memory, registered.memory)
+  assert.deepEqual(relationTimeline(store.db, id), timeline)
+  assert.deepEqual(store.room(otherRoom.id).prefs.guestCharacters, [guest])
+  assert.ok(!store.recordingExclusions(otherRoom.id).has('이슬'))
+  assert.deepEqual(store.bot(bot.id).characters, [])
+  assert.deepEqual(readActors(store.db).items, [])
+  append('이슬이 새벽에게 인사했다. 소라가 다가왔다.')
+  const again = summarize(record(['이슬', '새벽', '소라']))
+  assert.deepEqual(
+    again.prefs.guestCharacters?.map((person) => person.name),
+    ['소라'],
+  )
 })
 
 test('prior manual edges retain IDs and become name-only again before the supporting turn', (t) => {

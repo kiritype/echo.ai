@@ -17,12 +17,13 @@ function project(
   id: string,
 ): ModelReference | undefined {
   const entry = referenceEntry(doc, provider, id)
-  if (!entry || (!entry.levels && !entry.rates)) return
-  const { levels, rates, flexRates, validUntil, nextRates, nextFlexRates } = entry
+  if (!entry || (!entry.levels && !entry.rates && entry.searchChat === undefined)) return
+  const { levels, searchChat, rates, flexRates, validUntil, nextRates, nextFlexRates } = entry
   return {
     revision: doc.revision,
     asOf: entry.asOf ?? doc.asOf,
     levels,
+    searchChat,
     rates,
     flexRates,
     validUntil,

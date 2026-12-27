@@ -208,6 +208,43 @@ test('draft recovery follows the same room and request without replacing subsequ
   })
   protectDrafts(true, false)
   const original = '  전송한 문장\n'
+  await t.test(
+    'a continued turn never replaces an empty or subsequently edited draft with generated input',
+    async () => {
+      const { continueText } = await vite.ssrLoadModule('/src/chat/continuation.ts')
+      const { setPreference } = await vite.ssrLoadModule('/src/i18n/index.ts')
+      for (const [language, prompt] of [
+        ['en', 'Continue the story.'],
+        ['ja', 'このまま物語を続ける。'],
+        ['ko', '이어서 계속 진행한다'],
+      ]) {
+        setPreference(language)
+        assert.equal(continueText({}), prompt)
+        assert.equal(continueText({ continuePrompt: '  다음 장면  ' }), '다음 장면')
+        for (const edit of [undefined, '새 문장']) {
+          putDraft(room.id, ' \n')
+          let respond!: (reply: Response) => void
+          globalThis.fetch = (_url, options) => {
+            const body = JSON.parse(String(options?.body))
+            assert.equal(body.continuation, true)
+            assert.equal(body.content, prompt)
+            assert.equal(body.retry, false)
+            return new Promise<Response>((resolve) => {
+              respond = resolve
+            })
+          }
+          const sent = submitJob(room, 'send', prompt, { continuation: true })
+          assert.ok(getDraft(room.id).pending)
+          assert.equal(getDraft(room.id).value, ' \n')
+          if (edit) putDraft(room.id, edit)
+          respond(Response.json({ error: '한도 부족', historyShortfall: 80 }, { status: 409 }))
+          await assert.rejects(sent, /한도 부족/)
+          assert.equal(getDraft(room.id).value, edit ?? ' \n')
+          assert.equal(getDraft(room.id).pending, undefined)
+        }
+      }
+    },
+  )
   for (const key of ['historyShortfall', 'pinShortfall']) {
     await t.test('late ' + key + ' restores only an untouched draft, including whitespace', async () => {
       for (const edit of [undefined, '새 문장', '', original]) {

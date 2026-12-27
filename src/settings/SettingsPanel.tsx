@@ -44,6 +44,7 @@ type Props = {
   onSaving?: (saving: boolean) => void
   tab: SettingsTab
   initialProvider?: QuickProvider
+  focusMemoryOutput?: boolean
   pending?: boolean
 }
 
@@ -134,6 +135,7 @@ export function SettingsPanel({
   onSaving,
   tab: requestedTab,
   initialProvider,
+  focusMemoryOutput,
   pending = false,
 }: Props) {
   const security = useSecurity()
@@ -434,6 +436,7 @@ export function SettingsPanel({
                   />
                   <ModelAssignments
                     {...{ saved, draft, edit, registry }}
+                    focusMemoryOutput={focusMemoryOutput}
                     connect={(id) => {
                       go('connections', id ? undefined : { message: t('settings.save.connectionRequired') })
                       open(id ?? '')

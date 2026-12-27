@@ -105,6 +105,23 @@ test('chat language changes translate controls and keep drafts, messages, memory
     assert.equal(components.searchTurns(index, {}, room.messageIds, [], turn, 'all').results[0]?.id, 'a1')
     render('RetryPanel', { guidance: raw }, true)
     render('PersonProfile', { person, promote: async () => {}, onDirty: () => {} })
+    const guest = { id: 'guest', name: 'Lily', description: '', avatar: '', firstSeenTurn: 1 }
+    const profile = (local: boolean, change: object = {}) => {
+      const cast = [{ ...guest, ...change }]
+      return render('PersonProfile', {
+        person: { name: guest.name, kind: 'cast', subject: 'cast:' + guest.id, active: true },
+        bot: { ...bot, characters: cast },
+        room: { ...room, prefs: { ...room.prefs, guestCharacters: local ? cast : [] } },
+        editGuest: () => {},
+        removeGuest: () => {},
+      })
+    }
+    const remove = /class="actor-remove"/
+    assert.match(profile(true), remove)
+    // A manual profile edit or participation change clears the automatic marker.
+    assert.match(profile(true, { firstSeenTurn: undefined }), remove)
+    assert.doesNotMatch(profile(true, { actorSource: { id: 'vault', version: 1 } }), remove)
+    assert.doesNotMatch(profile(false), remove)
     render('PersonRelationList', { person, people: [person], events: [] }, true)
     const memory = render('MemoryPanel', { generating: true }, true)
     assert.ok(memory.includes(memo))

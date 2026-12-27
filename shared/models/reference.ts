@@ -9,10 +9,12 @@ export type ReferenceStatus = {
   revision: number
   asOf: string
 }
+export type SearchPrice = { billing: 'query' | 'request'; unitUsd: number }
 export type ModelReference = {
   revision: number
   asOf: string
   levels?: ReasoningEffort[]
+  searchChat?: false | SearchPrice
   rates?: Rates
   flexRates?: Rates
   validUntil?: string
@@ -60,9 +62,15 @@ export function referenceEntry(doc: Reference, provider: Provider, model: string
     id = id.replace(/-\d{4}-\d{2}-\d{2}$/, '')
   }
   const entry = Object.hasOwn(models, id) ? models[id] : undefined
-  // Regional Vertex uses the same controls but has its own price sheet.
-  if (provider === 'vertexRegional' && !entry?.levels && Object.hasOwn(doc.vertex, id))
-    return { ...entry, levels: doc.vertex[id].levels }
+  // Regional Vertex has a separate price sheet. An explicit false overrides global search.
+  if (provider === 'vertexRegional' && Object.hasOwn(doc.vertex, id)) {
+    const { levels, searchChat } = doc.vertex[id]
+    return {
+      ...(levels && { levels }),
+      ...(searchChat !== undefined && { searchChat }),
+      ...entry,
+    }
+  }
   return entry
 }
 

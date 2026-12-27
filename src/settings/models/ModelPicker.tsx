@@ -48,6 +48,7 @@ import { FlexRate } from '../../shared/ui/FlexRate.tsx'
 import { googleThinkingLabel } from '../../shared/ui/reasoningLabels.ts'
 
 type Props = {
+  focusMemoryOutput?: boolean
   saved: ConnectedSettings
   draft: ConnectedSettings
   edit: (patch: Partial<ConnectedSettings>) => void
@@ -70,16 +71,33 @@ function status(c: ModelConnection, o?: ModelOption) {
 }
 const count = (size: number) => (size % 1024 === 0 ? size / 1024 + 'K' : size.toLocaleString(locale()))
 
-export function ModelPicker({ saved, draft, edit, connect, registry, children }: Props) {
+export function ModelPicker({ saved, draft, edit, connect, registry, children, focusMemoryOutput }: Props) {
   const { money } = useCostDisplay()
   const available = (c: ModelConnection) =>
     registry.canInspect(c) && !keyRequired(c) && (!['custom', 'vertex'].includes(c.provider) || !!c.baseUrl)
-  const [role, setRole] = useState<Role>('chat')
+  const [role, setRole] = useState<Role>(focusMemoryOutput && draft.separate ? 'memory' : 'chat')
   const [filter, filterBy] = useState('')
   const [term, search] = useState('')
   const [stars, starOnly] = useState(false)
-  const [expanded, expand] = useState(false)
+  const [expanded, expand] = useState(!!focusMemoryOutput)
   const panel = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!focusMemoryOutput) return
+    // Shared memory uses the chat model's global budget. Do not switch the
+    // assignment just to open its settings, or focus an uneditable copy.
+    const target = saved.separate ? 'memory' : 'chat'
+    expand(true)
+    setRole(target)
+    const frame = requestAnimationFrame(() => {
+      const field = panel.current?.querySelector<HTMLInputElement>('#ai-' + target + '-output')
+      if (!field) return
+      const options = field.closest('details')
+      if (options) options.open = true
+      field.focus({ preventScroll: true })
+      field.scrollIntoView({ block: 'center' })
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [focusMemoryOutput, saved.separate])
   function reveal(manual: boolean) {
     expand(true)
     if (manual) {

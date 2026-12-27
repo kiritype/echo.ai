@@ -9,6 +9,7 @@ import { InputBreakdown, MemoryUsageLine } from './TokenReceipts.tsx'
 import { LoreReportPanel } from './LoreReport.tsx'
 import { HistoryLimitNote, RecallReportPanel } from './RecallReport.tsx'
 import { displayNames } from '../../shared/ui/CharacterLabel.tsx'
+import { routerEngineLabel } from '../session/routerEngineLabel.ts'
 
 type Props = { room: Room; bot: Bot; settings: Settings; input: string; guidance?: string }
 const sourceNames = (): Record<PromptSource, string> => ({
@@ -49,7 +50,13 @@ function CostEstimate({ spec }: { spec: Context | MemoryContext }) {
       {requestedTier(spec)}
       {spec.route?.searchChat && t('context.preview.tokenPrefix')}
       {t('context.preview.estimatedCost', detail(spec.estimatedInputCostUsd), detail(spec.estimatedCostUsd))}
-      {spec.route?.searchChat && <div>{t('context.preview.searchSurcharge')}</div>}
+      {spec.route?.searchChat && (
+        <div>
+          {spec.route.routerSearchEngine
+            ? t('context.preview.routerSearch', routerEngineLabel(spec.route.routerSearchEngine))
+            : t('context.preview.searchSurcharge')}
+        </div>
+      )}
       {(spec.estimatedInputCostUsd !== undefined || spec.estimatedCostUsd !== undefined) && (
         <div>{basis}</div>
       )}
@@ -135,7 +142,7 @@ function Preview({ room, bot, settings, input, guidance, memory }: Props & { mem
               ? t('chat.regenerate')
               : input.trim()
                 ? t('chat.currentInputEstimate')
-                : t('chat.nextInputEstimate')}
+                : t('chat.continueStory')}
             {spec.turnNumber !== undefined && t('context.preview.turnSuffix', number(spec.turnNumber))}
             <ContextStats spec={spec} room={room} settings={settings} />
             <div>

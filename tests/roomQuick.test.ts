@@ -4,7 +4,8 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { createServer } from 'vite'
 import { flexTarget } from '../shared/models/serviceTier.ts'
-import type { ModelConfig, Prefs } from '../shared/types.ts'
+import { vertexUrl } from '../shared/models/vertexTarget.ts'
+import type { CatalogEntry, ModelConfig, Prefs } from '../shared/types.ts'
 
 test('room shortcuts point to the matching output controls and show saved values, not pending edits', async (t) => {
   const vite = await createServer({
@@ -26,8 +27,14 @@ test('room shortcuts point to the matching output controls and show saved values
     maxTokens: 3000,
   }
   const memory = { ...chat, model: 'gemini-3.8-flash' }
-  function render(saved: Partial<Prefs>, draft = saved, route = chat, separate = true) {
-    const settings = { chat: route, memory, separate }
+  function render(
+    saved: Partial<Prefs>,
+    draft = saved,
+    route = chat,
+    separate = true,
+    modelCatalog?: CatalogEntry[],
+  ) {
+    const settings = { chat: route, memory, separate, modelCatalog }
     const room = { title: '예시', prefs: saved }
     const props = { settings, prefs: draft, edit() {} }
     return {
@@ -76,4 +83,42 @@ test('room shortcuts point to the matching output controls and show saved values
   assert.doesNotMatch(local.controls, /처리 등급/)
   assert.match(local.controls, /다시 켜집니다/)
   assert.equal(render({}, {}, { ...chat, provider: 'lmstudio', model: 'local' }, false).shortcuts, '')
+
+  const vertex = {
+    ...chat,
+    provider: 'vertex' as const,
+    connectionId: 'vtx',
+    baseUrl: vertexUrl('echo-example', 'global'),
+  }
+  const optedIn = { vertexSearchChat: { connectionId: 'vtx', baseUrl: vertex.baseUrl } }
+  const pending = render({ searchChat: true }, optedIn, vertex)
+  assert.match(pending.shortcuts, /서치챗 꺼짐/)
+  assert.match(pending.controls, /aria-label="서치챗"[^>]+checked/)
+  const remote = { ...vertex, model: 'gemini-new-example' }
+  const reference = {
+    revision: 999,
+    asOf: '2030-01-01',
+    searchChat: { billing: 'query' as const, unitUsd: 0.01 },
+  }
+  const allowed = render(optedIn, optedIn, remote, true, [{ ...remote, info: { reference } }])
+  assert.match(allowed.shortcuts, /서치챗 허용/)
+  assert.match(allowed.controls, /aria-label="서치챗"[^>]+checked/)
+  const revoked = render(optedIn, optedIn, vertex, true, [
+    { ...vertex, info: { reference: { ...reference, searchChat: false } } },
+  ])
+  assert.match(revoked.shortcuts, /서치챗 꺼짐/)
+  assert.match(revoked.controls, /aria-label="서치챗"[^>]+disabled/)
+  assert.match(revoked.controls, /다시 켜집니다/)
+  assert.doesNotMatch(revoked.controls, /aria-label="서치챗"[^>]+checked/)
+
+  const router = { ...chat, provider: 'openrouter' as const, connectionId: 'router' }
+  const search = { openRouterSearchChat: { connectionId: 'router', engine: 'perplexity' as const } }
+  assert.match(render({}, search, router).shortcuts, /서치챗 꺼짐/)
+  assert.match(render(search, search, router).shortcuts, /서치챗 허용/)
+  const legacy = render(search, search, { ...router, model: router.model + ':online' })
+  assert.match(legacy.shortcuts, /:online/)
+  assert.doesNotMatch(legacy.shortcuts, /서치챗 꺼짐|서치챗 허용/)
+  const dormant = render(search, search, { ...chat, provider: 'lmstudio', model: 'local' })
+  assert.match(dormant.shortcuts, /서치챗 꺼짐/)
+  assert.match(dormant.controls, /다시 켜집니다/)
 })

@@ -2,6 +2,7 @@ import { useState, useEffect, useMemo } from 'react'
 import type { Context, MemoryContext, Room, Settings } from '../../../shared/types.ts'
 import { answerRequest, errorText, request } from '../api/api.ts'
 import { useOnceRecall } from '../../app/jobs.tsx'
+import { continueText } from '../../chat/continuation.ts'
 
 type Estimate = {
   room: Room
@@ -17,6 +18,8 @@ type Estimate = {
 export function useContextEstimate({ room, settings, input, guidance, memory = false, delay = 0 }: Estimate) {
   const { ids } = useOnceRecall(room)
   const onceIds = memory ? undefined : ids
+  const continuation = !memory && guidance === undefined && !input.trim()
+  const content = continuation ? continueText(room.prefs) : input
   const [attempt, refresh] = useState(0)
   const [result, setResult] = useState<{ key: object; spec?: Context | MemoryContext; error?: string }>()
   const key = useMemo(
@@ -29,7 +32,8 @@ export function useContextEstimate({ room, settings, input, guidance, memory = f
       room.prefs.maxTokens,
       room.prefs.inputLimit,
       settings,
-      input,
+      content,
+      continuation,
       guidance,
       onceIds,
       memory,
@@ -42,7 +46,7 @@ export function useContextEstimate({ room, settings, input, guidance, memory = f
       const path = 'rooms/' + room.id
       const pending = memory
         ? request<MemoryContext>(path + '/memory-context')
-        : request<Context>(path + '/context', answerRequest(room, input, guidance, onceIds))
+        : request<Context>(path + '/context', answerRequest(room, content, guidance, onceIds, continuation))
       pending
         .then((spec) => {
           if (!stale) setResult({ key, spec })

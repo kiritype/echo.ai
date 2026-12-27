@@ -20,6 +20,7 @@ import {
   UserRound,
 } from 'lucide-react'
 import { composerRuns, enterSends } from './composerInput.ts'
+import { continueText } from './continuation.ts'
 import { readingStyle } from '../../shared/chat/reading.ts'
 import type { Room, Settings } from '../../shared/types.ts'
 import type { Job } from '../../shared/jobs.ts'
@@ -32,7 +33,7 @@ import type { Panel } from './session/sessionTypes.ts'
 import type { ChatProgress } from './ChatStatus.tsx'
 
 export function useChatInput(room: Room) {
-  const { input, recovery } = useMessageDraft(room.id)
+  const { input, recovery, pending } = useMessageDraft(room.id)
   const [popup, pop] = useState<'plus'>()
   const area = useRef<HTMLTextAreaElement>(null)
   function set(text: string) {
@@ -54,7 +55,7 @@ export function useChatInput(room: Room) {
       el.setSelectionRange(i + 1, j + 1)
     })
   }
-  return { input, recovery, set, area, popup, pop, wrap, error, warn }
+  return { input, recovery, pending, set, area, popup, pop, wrap, error, warn }
 }
 
 type Props = {
@@ -69,7 +70,7 @@ type Props = {
   busy: boolean
   toolsLocked?: boolean
   editing: boolean
-  send: () => void
+  send: (continuation: boolean) => void
   stop: (job: Job) => void
   open: (target: Panel) => void
 }
@@ -96,6 +97,7 @@ export function Composer({
   const recording = activeJob?.stage === 'memory'
   const value = activeJob?.kind === 'send' && !recording ? '' : input
   const { prefs } = room
+  const empty = !input.trim()
   const [composing, setComposing] = useState(false)
   const mirror = useRef<HTMLDivElement>(null)
   const runs = useMemo(() => composerRuns(value, prefs.dialogue), [value, prefs.dialogue])
@@ -169,23 +171,36 @@ export function Composer({
                 (!!remote && matchMedia('(max-width: 780px)').matches)
               if (enterSends(e.nativeEvent, mobile)) {
                 e.preventDefault()
-                send()
+                if (!empty && !composing && !e.repeat) send(false)
               }
             }}
           />
         </div>
         {activeJob ? (
-          <button className="send" title={t('chat.stopGeneration')} onClick={() => stop(activeJob)}>
+          <button
+            className="send"
+            title={t('chat.stopGeneration')}
+            onClick={(e) => {
+              // A second click on the old send button must not stop the new answer.
+              if (e.detail < 2) stop(activeJob)
+            }}
+          >
             <Square size={14} fill="currentColor" />
           </button>
         ) : (
           <button
-            className="send"
-            title={t('chat.send')}
-            disabled={busy || !input.trim() || editing}
-            onClick={() => send()}
+            type="button"
+            className={empty ? 'send continue' : 'send'}
+            title={empty ? t('chat.continueHint', continueText(prefs)) : t('chat.send')}
+            aria-label={empty ? t('chat.continueStory') : t('chat.send')}
+            disabled={busy || composing || draft.pending || editing}
+            onClick={(e) => {
+              // On touchscreens a quick second tap can still count as a double
+              // click even after the user entered a different message.
+              if (!empty || e.detail < 2) send(empty)
+            }}
           >
-            <ArrowUp size={18} />
+            {empty ? t('chat.continueStory') : <ArrowUp size={18} />}
           </button>
         )}
       </div>

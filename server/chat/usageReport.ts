@@ -86,7 +86,14 @@ export function usageReport(db: DatabaseSync, now = Date.now()): UsageReport {
         t.estimatedUsd += cost
       }
     }
-    if (search) {
+    if (search?.routerEngine) {
+      // OpenRouter includes search charges in usage.cost. It can omit the count.
+      t.routerSearches++
+      if (search.queries !== undefined) {
+        t.routerQueries += search.queries
+        t.routerCounted++
+      }
+    } else if (search) {
       t.searches++
       const amount = searchCostUsd(search)
       if (amount !== undefined) {

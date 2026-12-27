@@ -645,6 +645,7 @@ export function App() {
             onSaving={setSavingSettings}
             pending={pending.length > 0}
             initialProvider={quickProviders.find((p) => p.id === mode)?.id}
+            focusMemoryOutput={mode === 'memory-output'}
             onTabChange={openSettings}
           />
         ) : chatMode ? (
