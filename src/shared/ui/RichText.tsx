@@ -1,3 +1,4 @@
+import { t } from '../../i18n/index.ts'
 import { memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { StreamImageContext, type ReplyImage, type StreamImages } from './streamImages.ts'
 import { displayBlocks, richBlocks } from '../../../shared/chat/replyMarkdown.ts'
@@ -85,12 +86,12 @@ function mountReplyImage(img: HTMLImageElement, path: string, lease: ReturnType<
   img.loading = 'lazy'
   img.decoding = 'async'
   img.referrerPolicy = 'no-referrer'
-  img.alt ||= '외부 이미지'
+  img.alt ||= t('gallery.externalImage')
   const failed = () => {
     const retry = document.createElement('button')
     retry.type = 'button'
     retry.className = 'secondary reply-image-retry'
-    retry.textContent = (img.alt || '외부 이미지') + ' · 불러오기 실패 · 다시 시도'
+    retry.textContent = (img.alt || t('gallery.externalImage')) + t('gallery.retryLoadSuffix')
     retry.onclick = () => {
       retry.replaceWith(img)
       img.src = path
@@ -165,7 +166,7 @@ function sanitize(
     if (lease) release.push(lease.release)
     if (framed && path) {
       img.removeAttribute('src')
-      img.alt ||= asset?.name ?? '외부 이미지'
+      img.alt ||= asset?.name ?? t('gallery.externalImage')
       frameImages.set(img, lease ? lease.pending.catch(() => (lease.retrySaved ? path : undefined)) : path)
     } else if (reply) {
       mountReplyImage(img, reply.path, lease)
@@ -324,10 +325,10 @@ function WidgetFields({ fields }: { fields: [string, DisplayValue][] }) {
 }
 
 function WidgetValue({ value }: { value: DisplayValue }) {
-  if (value === null || value === '') return <small>값 없음</small>
-  if (typeof value === 'boolean') return <span>{value ? '예' : '아니요'}</span>
+  if (value === null || value === '') return <small>{t('common.noValue')}</small>
+  if (typeof value === 'boolean') return <span>{value ? t('common.yes') : t('common.no')}</span>
   if (typeof value !== 'object') return <span>{value}</span>
-  if (!Object.keys(value).length) return <small>항목 없음</small>
+  if (!Object.keys(value).length) return <small>{t('common.noItems')}</small>
   if (Array.isArray(value))
     return (
       <ol>
@@ -362,13 +363,13 @@ export function WidgetSummary({
     <section className="echo-widget-summary">
       <div className="echo-widget-label">
         <strong>{character?.name || name}</strong>
-        <small>{image?.name ?? '간단 보기'}</small>
+        <small>{image?.name ?? t('widgets.compactView')}</small>
       </div>
       {image && <img loading="lazy" src={image.url} alt={character?.name || image.name} />}
-      {fields.length ? <WidgetFields fields={fields} /> : !image && <small>전달된 속성값이 없습니다.</small>}
+      {fields.length ? <WidgetFields fields={fields} /> : !image && <small>{t('widgets.noProps')}</small>}
       {(!bot || preview) && (
         <details>
-          <summary>채팅에서는 전달된 값만 표시됩니다.</summary>
+          <summary>{t('widgets.valuesOnlyHint')}</summary>
           {result.reason}
         </details>
       )}
@@ -414,7 +415,7 @@ function Widget({
         setResult(next)
       })
       .catch((error) => {
-        if (active) setResult(error instanceof Error ? error.message : 'JSX를 표시할 수 없습니다.')
+        if (active) setResult(error instanceof Error ? error.message : t('widgets.jsxUnavailable'))
       })
     return () => {
       active = false
@@ -491,18 +492,16 @@ export function ComponentPreview({
   return (
     <>
       <label className="field">
-        미리보기 호출
+        {t('widgets.previewCall')}
         <textarea
           rows={2}
           spellCheck={false}
           value={source}
           onChange={(e) => setCustom(e.target.value)}
-          placeholder="호출 예시를 입력하세요."
+          placeholder={t('widgets.callPlaceholder')}
         />
       </label>
-      <span className="hint">
-        여기서 작성한 호출은 저장되지 않습니다. 전송 버튼은 보낼 내용만 보여 줍니다.
-      </span>
+      <span className="hint">{t('widgets.previewHint')}</span>
       {source.trim() && (
         <Widget key={source + component.code} source={source} components={[component]} bot={bot} preview />
       )}
@@ -575,7 +574,9 @@ export const RichText = memo(function RichText({
         )
       ) : (
         <pre>
-          {nameRanges || userName === undefined ? content : renderNames(content, { title: bot.title, userName })}
+          {nameRanges || userName === undefined
+            ? content
+            : renderNames(content, { title: bot.title, userName })}
         </pre>
       )}
     </div>

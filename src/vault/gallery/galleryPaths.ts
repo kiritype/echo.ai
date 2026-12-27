@@ -1,3 +1,4 @@
+import { t, localizeMessage } from '../../i18n/index.ts'
 import {
   assetPath,
   galleryKey,
@@ -41,9 +42,9 @@ export function validate(folders: string[], items: GalleryItem[]) {
   const used = new Set<string>()
   for (const path of [...folders, ...items.map((i) => i.path)]) {
     const problem = pathIssue(path)
-    if (problem) throw Error(problem)
+    if (problem) throw Error(localizeMessage(problem))
     const key = galleryKey(path)
-    if (used.has(key)) throw Error('이미 사용 중인 경로입니다. ' + path)
+    if (used.has(key)) throw Error(t('error.media.pathInUse', path))
     used.add(key)
   }
 }

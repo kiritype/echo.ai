@@ -27,6 +27,7 @@ import type { RecordingOwners } from '../memory/facts.ts'
 import { buildContext } from '../memory/memory.ts'
 import { extractionPrompt } from '../memory/extraction.ts'
 import { participantDirectory, template } from '../memory/prompt.ts'
+import { workTitleParticipant } from '../../shared/characters/people.ts'
 import { tokens } from './transcript.ts'
 
 export function config(room: Room, s: Settings) {
@@ -94,16 +95,22 @@ export async function compose(
 ) {
   const p = room.prefs
   const budget = requestBudget(s, 'chat', p.maxTokens, p.inputLimit)
+  const through = completedTurns(messages)
+  // A retry rewinds the last answer. A guest introduced only by that answer
+  // cannot provide a profile or a relationship to the replacement request.
+  if (bot.characters.some((c) => c.firstSeenTurn && c.firstSeenTurn > through))
+    bot = { ...bot, characters: bot.characters.filter((c) => !c.firstSeenTurn || c.firstSeenTurn <= through) }
   const searchChat = p.searchChat && supportsSearchChat(s.chat)
   const distinguishNamesakes = labEnabled(s, 'namesakes', p)
   const render = template(bot, p.userName)
   const chunks = contextChunks(
     room.chunks ?? [],
     room.memory,
-    completedTurns(messages),
-    participantDirectory(bot, p.userName, undefined, true),
+    through,
+    participantDirectory(bot, p.userName, undefined, true, p),
     distinguishNamesakes,
     render,
+    workTitleParticipant(bot.title, p, bot.characters) ? undefined : bot.title,
   )
   const query = messages.slice(-1).map((m) => ({ ...m, content: render(m.content) }))
   const { semantic, fallback } = await semanticSearch(engine, p, chunks, query, selection)
@@ -152,8 +159,7 @@ export function recordingContext(
   bot: Bot,
   room: Room,
   s: Settings,
-  previousIds?: string[],
-  owners?: RecordingOwners,
+  evidence?: { previousIds: string[]; owners: RecordingOwners; relationEvidence: Map<number, string> },
 ): MemoryContext {
   const p = room.prefs
   // Legacy recordings could stop between a question and its answer.
@@ -174,14 +180,17 @@ export function recordingContext(
     budget.info.flex,
   )
   const spec = extractionPrompt(bot, room.memory, pending, p.userName, budget.input, {
+    useWorkTitle: p.useWorkTitle,
+    autoRegisterCharacters: p.autoRegisterCharacters,
     openingNames: room.processed === overlap ? room.openingNames : undefined,
     summaryLength: p.summaryLength,
     outputLimit: budget.output,
     summaryGuide: p.summaryGuide,
     memoryPrompt: memory.text,
     relationPrompt: relation.text,
-    onPreviousFact: (id) => previousIds?.push(id),
-    owners,
+    onPreviousFact: (id) => evidence?.previousIds.push(id),
+    owners: evidence?.owners,
+    relationEvidence: evidence?.relationEvidence,
     distinguishNamesakes: labEnabled(s, 'namesakes', p),
   })
   const estimatedTokens = tokens(spec.system) + tokens(spec.messages[0].content) + 12

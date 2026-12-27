@@ -1,3 +1,4 @@
+import { t } from '../../i18n/index.ts'
 import { localImageUrl } from '../../../shared/works/gallery.ts'
 import { imageKeyIssue, isImagePackUrl } from '../../../shared/works/imageKeys.ts'
 import { localFetch } from '../../shared/api/api.ts'
@@ -20,7 +21,7 @@ class PackError extends Error {}
 async function loadImage(path: string, signal: AbortSignal): Promise<BookImage> {
   const response = await localFetch(path, { signal, redirect: 'error', mode: 'same-origin' })
   if (response.status === 401 || response.status === 423)
-    throw new SessionExpired('연결이 만료됐습니다. 다시 로그인하고 내보내세요.')
+    throw new SessionExpired(t('chat.exportSessionExpired'))
   if (!response.ok) {
     if (isImagePackUrl(path)) throw new PackError(imageKeyIssue(response.status))
     throw Error()

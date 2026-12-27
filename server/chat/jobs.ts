@@ -5,6 +5,7 @@ import type { AnswerOutcome, Job, JobEvent, JobFeedSnapshot, RouterRevision } fr
 import { connectedSettings, runsLocally } from '../../shared/models/modelRoutes.ts'
 import { memoryInterval, type ModelConfig, type Room, type Settings } from '../../shared/types.ts'
 import type { Store } from '../storage/store.ts'
+import { connectionUnchanged } from '../models/connections.ts'
 import { jobJournalSchema } from './jobJournal.ts'
 
 /** A single GPU is shared between rooms. Never hold it while waiting for a cloud response. */
@@ -228,11 +229,8 @@ export class JobManager {
         ? [slots.separate ? slots.memory : slots.chat]
         : []),
     ]
-    this.active.set(room.id, {
-      job,
-      controller,
-      connections: connections.flatMap((c) => (c.connectionId ? [c.connectionId] : [])),
-    })
+    const reserved = connections.flatMap((c) => (c.connectionId ? [c.connectionId] : []))
+    this.active.set(room.id, { job, controller, connections: reserved })
     const announce = () => this.emit({ job })
     announce()
     const work: Work = {
@@ -254,6 +252,15 @@ export class JobManager {
       },
       run: async (stage, config, fn) => {
         signal.throwIfAborted()
+        // A room can switch from manual to automatic recording while the
+        // answer is streaming. Its separate connection was free to change.
+        const id = slots.memory.connectionId
+        if (stage === 'memory' && slots.separate && id && !reserved.includes(id)) {
+          const connection = slots.connections.find((item) => item.id === id)
+          if (!connection || !connectionUnchanged(connection, this.store.settings))
+            throw new Error('기억 모델 연결이 변경되었습니다. 연결을 확인한 뒤 다시 요약하세요.')
+          reserved.push(id)
+        }
         const local = runsLocally(config)
         const changed = stage !== job.stage
         job.stage = stage

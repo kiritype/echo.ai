@@ -1,3 +1,4 @@
+import { t, locale } from '../../i18n/index.ts'
 import { useRef, useState } from 'react'
 import { ArrowUpToLine, Copy, ImagePlus, Images, RefreshCw, Trash2, Users } from 'lucide-react'
 import type { Bot, Character } from '../../../shared/types.ts'
@@ -70,18 +71,12 @@ export function CharacterEditor({
   }
   function remove() {
     const warning = person.portable
-      ? ' 이전 대화와 이미지는 유지됩니다. 보관함 원본은 바뀌지 않습니다.'
+      ? ' ' + t('character.remove.keepHistory')
       : imageCount
-        ? ' 연결된 이미지 ' + imageCount + '장은 작품 공통으로 전환됩니다.'
+        ? t('character.remove.releaseImages', imageCount)
         : ''
-    const loreWarning = linkedLore.length
-      ? ' 연결된 로어 ' + linkedLore.length + '개는 연결을 해제하고 사용을 끕니다. 본문은 유지됩니다.'
-      : ''
-    if (
-      !window.confirm(
-        '‘' + (label || '이름 없는 캐릭터') + '’을 목록에서 삭제할까요?' + warning + loreWarning,
-      )
-    )
+    const loreWarning = linkedLore.length ? t('character.remove.disableLore', linkedLore.length) : ''
+    if (!window.confirm(t('character.remove.confirm', label || t('character.unnamed'), warning, loreWarning)))
       return
     const rest = characters.filter((c) => c !== person)
     if (person.portable) change(removeActor(bot, person.id))
@@ -121,43 +116,43 @@ export function CharacterEditor({
             filter('')
             select(id)
             showGallery(false)
-            notify('작품을 저장하면 모든 채팅방에 적용됩니다.')
+            notify(t('character.applyOnSave'))
           }}
         />
       )}
       {!person ? (
         <div className="cast-empty">
           <Users size={32} strokeWidth={1.5} />
-          <b>첫 등장인물을 추가해 보세요</b>
+          <b>{t('character.empty.addFirst')}</b>
           <p className="hint">
-            인물마다 성격과 말투, 등장 조건, 이미지를 설정할 수 있어요.
+            {t('character.empty.setupHint')}
             <br />
-            JSON으로 여러 명을 한 번에 가져오거나 TXT, Markdown 파일로 한 명씩 추가할 수 있습니다.
+            {t('character.empty.importHint')}
           </p>
         </div>
       ) : (
-        <section className="stack cast-form" aria-label="선택한 캐릭터">
+        <section className="stack cast-form" aria-label={t('character.selection.selected')}>
           {!canMove && (
             <div className="row editor-between">
-              <small>현재 편집 중인 인물이 검색 결과에 없습니다.</small>
+              <small>{t('character.selection.filteredOut')}</small>
               <button type="button" className="secondary" onClick={() => filter('')}>
-                선택 인물 보기
+                {t('character.selection.showSelected')}
               </button>
             </div>
           )}
           <div className="row cast-tabs">
             <button type="button" aria-pressed={!gallery} onClick={() => showGallery(false)}>
-              캐릭터 설정
+              {t('character.settings')}
             </button>
             <button type="button" aria-pressed={gallery} onClick={() => showGallery(true)}>
               <Images size={15} />
-              이미지 {imageCount}
+              {t('character.imageCount', imageCount)}
             </button>
             <span className="spacer" />
             <button
               type="button"
               className="icon"
-              title="캐릭터 복제"
+              title={t('character.duplicate')}
               onClick={() =>
                 append([
                   {
@@ -170,20 +165,17 @@ export function CharacterEditor({
             >
               <Copy size={16} />
             </button>
-            <button type="button" className="icon" title="캐릭터 삭제" onClick={remove}>
+            <button type="button" className="icon" title={t('character.delete')} onClick={remove}>
               <Trash2 size={16} />
             </button>
           </div>
           {!!linkedLore.length && (
-            <small className="hint">
-              연결된 로어 {linkedLore.length}개가 인물 설정과 등장 조건을 대신합니다. 로어북의 고급 설정에서
-              연결을 변경할 수 있습니다.
-            </small>
+            <small className="hint">{t('character.linkedLoreHint', linkedLore.length)}</small>
           )}
           {!linkedLore.length && label && label !== person.name && (
             <small className="hint">
-              <strong>{label}</strong> · 동명이인을 각각 불러오려면 공통 이름을 호출 키워드에서 빼고 서로 다른
-              별명을 넣으세요.
+              <strong>{label}</strong>
+              {' ' + t('character.namesakeHint')}
             </small>
           )}
           {label === person.name && <NamesakeNotice people={characters} name={person.name} id={person.id} />}
@@ -204,7 +196,7 @@ export function CharacterEditor({
                     ref={avatar}
                     type="file"
                     hidden
-                    aria-label="아바타 파일"
+                    aria-label={t('character.avatar.file')}
                     accept={imageAccept}
                     onChange={(e) => {
                       const file = e.target.files?.[0]
@@ -218,8 +210,8 @@ export function CharacterEditor({
                   <button
                     className="cast-face cast-avatar"
                     type="button"
-                    aria-label={person.avatar ? '아바타 교체' : '아바타 추가'}
-                    title={person.avatar ? '아바타 교체' : '아바타 추가'}
+                    aria-label={person.avatar ? t('character.avatar.replace') : t('character.avatar.add')}
+                    title={person.avatar ? t('character.avatar.replace') : t('character.avatar.add')}
                     onClick={() => avatar.current?.click()}
                   >
                     {face(person)}
@@ -227,17 +219,17 @@ export function CharacterEditor({
                   </button>
                   {person.avatar && (
                     <button type="button" className="cast-clear" onClick={() => update({ avatar: '' })}>
-                      아바타 삭제
+                      {t('character.avatar.remove')}
                     </button>
                   )}
                 </div>
                 <div className="field spacer">
                   <div className="row editor-between">
-                    <label htmlFor="cast-name">캐릭터 이름</label>
+                    <label htmlFor="cast-name">{t('character.name')}</label>
                     {index > 0 && (
                       <button type="button" className="cast-primary" onClick={() => move(index, 0)}>
                         <ArrowUpToLine size={14} />
-                        맨 위로 이동
+                        {t('character.moveToTop')}
                       </button>
                     )}
                   </div>
@@ -246,7 +238,7 @@ export function CharacterEditor({
                     ref={nameInput}
                     value={person.name}
                     maxLength={100}
-                    placeholder="이름을 입력하세요"
+                    placeholder={t('character.namePlaceholder')}
                     onChange={(e) => update({ name: e.target.value })}
                   />
                 </div>
@@ -264,20 +256,24 @@ export function CharacterEditor({
               {person.portable && (
                 <div className="actor-work stack">
                   <div className="row editor-between">
-                    <b>{person.actorSource ? '보관함 사본 v' + person.actorSource.version : '작품 사본'}</b>
+                    <b>
+                      {person.actorSource
+                        ? t('character.vaultVersion', person.actorSource.version)
+                        : t('character.workCopy')}
+                    </b>
                     {person.actorSource && (
                       <button type="button" className="secondary" onClick={() => openPicker('refresh')}>
                         <RefreshCw size={14} />
-                        원본 업데이트
+                        {t('character.refreshFromSource')}
                       </button>
                     )}
                   </div>
                   <label className="field">
-                    이 작품의 배역
+                    {t('character.role')}
                     <textarea
                       id="cast-role"
                       rows={2}
-                      placeholder="작품에서 맡을 직업, 소속, 관계 등을 입력하세요."
+                      placeholder={t('character.rolePlaceholder')}
                       maxLength={3000}
                       value={person.role ?? ''}
                       onChange={(e) => update({ role: e.target.value })}
@@ -296,16 +292,19 @@ export function CharacterEditor({
                       checked={person.expressionMode !== 'off'}
                       onChange={(e) => update({ expressionMode: e.target.checked ? 'auto' : 'off' })}
                     />
-                    작품이 허용할 때 이미지 사용
+                    {t('character.allowImages')}
                   </label>
                 </div>
               )}
               <div className="field">
                 <div className="row editor-between">
-                  <label htmlFor="cast-profile">인물 설정 · {'{{self}}'}는 이 인물의 이름</label>
+                  <label htmlFor="cast-profile">{t('character.profileLabel')}</label>
                   <small>
-                    {person.description.length.toLocaleString('ko-KR')}자 ·{' '}
-                    {new Blob([person.description]).size.toLocaleString('ko-KR')} B
+                    {t(
+                      'character.profileSize',
+                      person.description.length.toLocaleString(locale()),
+                      new Blob([person.description]).size.toLocaleString(locale()),
+                    )}
                   </small>
                 </div>
                 <textarea
@@ -313,9 +312,7 @@ export function CharacterEditor({
                   rows={9}
                   value={person.description}
                   maxLength={100000}
-                  placeholder={
-                    '성격, 말투, 행동 동기와 다른 인물과의 관계를 작성하세요.\nMarkdown을 사용할 수 있어요.'
-                  }
+                  placeholder={t('character.profilePlaceholder')}
                   onChange={(e) => update({ description: e.target.value })}
                 />
                 <WorkAssets

@@ -25,6 +25,7 @@ import { extractionSchema, mergeExtraction } from '../memory/extraction.ts'
 import { participantDirectory } from '../memory/prompt.ts'
 import { tokens } from './transcript.ts'
 import { recordingContext } from './context.ts'
+import { bindPromotions, preserveEdits, type SavedEdits } from './pendingMemory.ts'
 
 export async function generateForRoom(
   db: Store,
@@ -88,7 +89,7 @@ export async function generateForRoom(
   try {
     const text = await work.run(memory ? 'memory' : 'answer', model, () =>
       generate(
-        model,
+        { ...model, info: budget.info },
         spec.system,
         spec.messages,
         memory ? () => {} : work.delta,
@@ -138,14 +139,23 @@ export async function generateForRoom(
   }
 }
 
-export async function summarize(db: Store, room: Room, s: Settings, bot: Bot, work: Work, batchId?: string) {
+export async function summarize(
+  db: Store,
+  room: Room,
+  s: Settings,
+  bot: Bot,
+  work: Work,
+  batchId?: string,
+  edited?: SavedEdits,
+) {
   assertModelConsent(s, 'memory')
   if (!completedTurns(room.messages, room.messages.length, room.processed))
     throw new Error('새로 요약할 문답이 없습니다.')
   const p = room.prefs
   const previousIds: string[] = []
   const owners: RecordingOwners = new Map()
-  const spec = recordingContext(bot, room, s, previousIds, owners)
+  const relationEvidence = new Map<number, string>()
+  const spec = recordingContext(bot, room, s, { previousIds, owners, relationEvidence })
   const model = s.separate ? s.memory : { ...s.chat, temperature: memoryDefaults.temperature }
   const processed = room.processed + spec.consumed
   const throughTurn = completedTurns(room.messages, processed)
@@ -169,19 +179,31 @@ export async function summarize(db: Store, room: Room, s: Settings, bot: Bot, wo
       const memory = mergeExtraction(
         room.memory,
         raw,
-        participantDirectory(bot, p.userName, undefined, true),
+        participantDirectory(bot, p.userName, undefined, true, p),
         {
+          bot,
+          prefs: p,
           firstTurn: completedTurns(room.messages, room.processed) + 1,
           throughTurn,
           previousIds,
           owners,
+          relationEvidence,
+          formerPersonas: db.recordingExclusions(room.id),
           distinguishNamesakes: labEnabled(s, 'namesakes', p),
         },
         (chunk) => chunks.push(chunk),
       )
-      const snapshot = snapshotSchema.parse({ memory, processed })
+      const latest = db.roomUnchanged(room) ? room : db.room(room.id)
+      if (latest.processed !== room.processed)
+        throw new Error('요약 범위가 변경돼 직접 저장한 기억을 유지했습니다. 범위를 확인한 뒤 다시 요약하세요.')
+      const proposed = edited ? preserveEdits(edited.base, edited.saved, memory, chunks) : memory
+      const linked = latest === room ? proposed : bindPromotions(p, latest.prefs, proposed, chunks)
+      const snapshot = snapshotSchema.parse({
+        memory: preserveEdits(room.memory, latest.memory, linked, chunks),
+        processed,
+      })
       const revision = db.saveMemory(
-        room,
+        latest,
         snapshot,
         '모델 요약 · 메시지 ' + snapshot.processed + '개까지',
         'model',

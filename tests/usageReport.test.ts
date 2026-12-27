@@ -163,4 +163,5 @@ test('dashboard renders empty and unknown states separately from a genuine zero 
   assert.match(known, /요청당 0원/)
   assert.match(known, /2024-03-01 · 비용 0원 · 일부 미확인/)
   assert.match(known, /이 작품의 세션별 내역 보기/)
+  assert.doesNotMatch(known, /장면 설명|완성된 그림/)
 })

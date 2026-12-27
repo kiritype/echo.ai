@@ -1,3 +1,4 @@
+import { t } from '../i18n/index.ts'
 import { useEffect, useRef, useState, useLayoutEffect, useMemo, type CSSProperties } from 'react'
 import {
   Asterisk,
@@ -66,6 +67,7 @@ type Props = {
   saveSettings: (settings: Settings) => Promise<void>
   progress: ChatProgress
   busy: boolean
+  toolsLocked?: boolean
   editing: boolean
   send: () => void
   stop: (job: Job) => void
@@ -83,6 +85,7 @@ export function Composer({
   progress,
   busy,
   editing,
+  toolsLocked = busy || editing,
   send,
   stop,
   open,
@@ -125,8 +128,8 @@ export function Composer({
       <div className="row">
         <button
           className="icon"
-          title="입력 도구"
-          aria-label="입력 도구"
+          title={t('chat.inputTools')}
+          aria-label={t('chat.inputTools')}
           aria-expanded={!!popup}
           onClick={() => pop('plus')}
         >
@@ -149,14 +152,14 @@ export function Composer({
           )}
           <textarea
             rows={1}
-            aria-label="메시지"
+            aria-label={t('chat.message')}
             enterKeyHint="enter"
             ref={area}
             value={value}
             onScroll={sync}
             onCompositionStart={() => setComposing(true)}
             onCompositionEnd={() => setComposing(false)}
-            placeholder={recording ? '다음 메시지 작성 · 기억 갱신 후 전송 가능' : '메시지 입력...'}
+            placeholder={recording ? t('chat.draftWhileRecording') : t('chat.messagePlaceholder')}
             onChange={(e) => set(e.target.value)}
             disabled={sending || activeJob?.stage === 'answer'}
             onKeyDown={(e) => {
@@ -172,13 +175,13 @@ export function Composer({
           />
         </div>
         {activeJob ? (
-          <button className="send" title="생성 중지" onClick={() => stop(activeJob)}>
+          <button className="send" title={t('chat.stopGeneration')} onClick={() => stop(activeJob)}>
             <Square size={14} fill="currentColor" />
           </button>
         ) : (
           <button
             className="send"
-            title="보내기"
+            title={t('chat.send')}
             disabled={busy || !input.trim() || editing}
             onClick={() => send()}
           >
@@ -192,9 +195,9 @@ export function Composer({
       </div>
       {popup && (
         <>
-          <button className="dismiss" aria-label="메뉴 닫기" onClick={() => pop(undefined)} />
+          <button className="dismiss" aria-label={t('navigation.closeMenu')} onClick={() => pop(undefined)} />
           <div className={'popover ' + popup}>
-            <div className="composer-format" role="group" aria-label="문장 서식">
+            <div className="composer-format" role="group" aria-label={t('chat.textFormatting')}>
               <button
                 disabled={busy}
                 onClick={() => {
@@ -203,7 +206,7 @@ export function Composer({
                 }}
               >
                 <Asterisk size={16} />
-                행동
+                {t('chat.action')}
               </button>
               <button
                 disabled={busy}
@@ -213,7 +216,7 @@ export function Composer({
                 }}
               >
                 <Quote size={16} />
-                대사
+                {t('chat.dialogue')}
               </button>
               <button
                 disabled={busy}
@@ -223,7 +226,7 @@ export function Composer({
                 }}
               >
                 <Cloud size={16} />
-                속마음
+                {t('chat.thought')}
               </button>
             </div>
             <button
@@ -234,7 +237,7 @@ export function Composer({
               }}
             >
               <PanelRight size={16} />
-              현재 장면
+              {t('chat.currentScene')}
             </button>
             <button
               disabled={panelState === 'busy'}
@@ -244,7 +247,7 @@ export function Composer({
               }}
             >
               <SlidersHorizontal size={16} />
-              채팅방 설정
+              {t('chat.roomSettings')}
             </button>
             <button
               disabled={hasDraft}
@@ -254,7 +257,7 @@ export function Composer({
               }}
             >
               <ReceiptText size={16} />
-              영수증
+              {t('usage.receipts')}
             </button>
             <button
               onClick={() => {
@@ -263,7 +266,7 @@ export function Composer({
               }}
             >
               <Users size={16} />
-              등장인물
+              {t('chat.managePeople')}
             </button>
             <button
               onClick={() => {
@@ -272,7 +275,7 @@ export function Composer({
               }}
             >
               <UserRound size={16} />
-              페르소나
+              {t('common.persona')}
             </button>
             <button
               onClick={() => {
@@ -281,23 +284,23 @@ export function Composer({
               }}
             >
               <NotebookText size={16} />
-              채팅방 노트
+              {t('chat.notes')}
             </button>
-            <button disabled={busy || editing} onClick={() => open('memory')}>
+            <button disabled={toolsLocked} onClick={() => open('memory')}>
               <BookOpen size={16} />
-              기억 관리
+              {t('memory.manage')}
             </button>
-            <button disabled={busy || editing} onClick={() => open('relations')}>
+            <button disabled={toolsLocked} onClick={() => open('relations')}>
               <Network size={16} />
-              관계도
+              {t('relationship.map')}
             </button>
             <button disabled={savingCast || hasDraft} onClick={() => open('context')}>
               <Info size={16} />
-              컨텍스트 미리보기
+              {t('chat.contextPreview')}
             </button>
-            <button disabled={busy || editing || !room.messages.length} onClick={() => open('pdf')}>
+            <button disabled={toolsLocked || !room.messages.length} onClick={() => open('pdf')}>
               <Download size={16} />
-              대화 내보내기
+              {t('chat.exportConversation')}
             </button>
             <button
               disabled={savingCast || hasDraft}
@@ -307,7 +310,7 @@ export function Composer({
               }}
             >
               <Pencil size={16} />
-              작품 편집
+              {t('library.editStory')}
             </button>
           </div>
         </>

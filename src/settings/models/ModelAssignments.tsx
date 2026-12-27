@@ -1,3 +1,4 @@
+import { t, locale } from '../../i18n/index.ts'
 import {
   BrainCircuit,
   CloudUpload,
@@ -13,7 +14,7 @@ import {
   routerOptions,
   type RouterReasoning,
 } from '../../../shared/models/openRouterReasoning.ts'
-import { effortLevels, supportsEffort, type ReasoningEffort } from '../../../shared/models/reasoning.ts'
+import { modelEffortLevels } from '../../../shared/models/reasoning.ts'
 import {
   activeModel,
   assign,
@@ -24,23 +25,26 @@ import {
 } from '../../../shared/models/modelRoutes.ts'
 import { InspectButton, needsKey, type Catalogs } from './ModelConnections.tsx'
 import { ModelPicker } from './ModelPicker.tsx'
-import { cacheModels, limits, modelInfo } from '../../../shared/models/modelCatalog.ts'
+import { cacheModels, catalogModelId, limits, modelInfo } from '../../../shared/models/modelCatalog.ts'
 import { flexQuote } from '../../../shared/models/serviceTier.ts'
 import { FlexRate } from '../../shared/ui/FlexRate.tsx'
 import { selectModel, shareMemory, switchAssignment } from '../../../shared/models/modelChoices.ts'
 import { ModelBudget } from './ModelBudget.tsx'
 import { intervalLabel } from '../../chat/memory/memorySchedule.ts'
-import { reasoningLabels } from '../../shared/ui/reasoningLabels.ts'
+import { googleThinkingLabel, reasoningLabels } from '../../shared/ui/reasoningLabels.ts'
 
 const roles = ['chat', 'memory'] as const
-const names = { chat: '대화 생성', memory: '기억·관계' }
-const presets = [
-  { label: '내 PC만', chat: true, memory: true },
-  { label: '대화만 외부', chat: false, memory: true },
-  { label: '기억만 외부', chat: true, memory: false },
-  { label: '모두 외부', chat: false, memory: false },
+const names = () => ({
+  chat: t('context.preview.chatGeneration'),
+  memory: t('common.memoryAndRelationships'),
+})
+const presets = () => [
+  { label: t('model.preset.localOnly'), chat: true, memory: true },
+  { label: t('model.preset.externalChat'), chat: false, memory: true },
+  { label: t('model.preset.externalMemory'), chat: true, memory: false },
+  { label: t('model.preset.externalOnly'), chat: false, memory: false },
 ]
-const count = (num: number) => num.toLocaleString('ko-KR')
+const count = (num: number) => num.toLocaleString(locale())
 function NumberField({
   label,
   value,
@@ -73,8 +77,13 @@ function NumberField({
 }
 
 function describe(option: ModelOption) {
-  const loaded = option.loaded === true ? '로드됨' : option.loaded === false ? '설치됨 · 로드 필요' : ''
-  const limit = option.contextSize ? count(option.contextSize) + ' 컨텍스트' : ''
+  const loaded =
+    option.loaded === true
+      ? t('model.status.loaded')
+      : option.loaded === false
+        ? t('model.status.loadRequired')
+        : ''
+  const limit = option.contextSize ? t('model.status.contextSize', count(option.contextSize)) : ''
   return [loaded, limit].filter(Boolean).join(' · ')
 }
 
@@ -98,18 +107,12 @@ function RouterReasoningField({
   const max = config.maxTokens - 1
   if (!config.model) return null
   if (choices.length < 2 && !allowBudget)
-    return (
-      <small>
-        {model
-          ? '이 모델에 표시할 추론 옵션이 없습니다.'
-          : '목록을 조회하면 지원하는 추론 옵션이 표시됩니다.'}
-      </small>
-    )
+    return <small>{model ? t('model.reasoning.noOptions') : t('model.reasoning.fetchOptions')}</small>
   return (
     <>
       <div className="ai-interval" style={{ marginTop: 12 }}>
         <label className="field">
-          추론 강도
+          {t('session.reasoning.effort')}
           <select
             value={budget ? 'budget' : selected}
             onChange={(e) =>
@@ -125,20 +128,24 @@ function RouterReasoningField({
                 {reasoningLabels[value]}
               </option>
             ))}
-            {allowBudget && <option value="budget">토큰 지정</option>}
+            {allowBudget && <option value="budget">{t('model.reasoning.setTokens')}</option>}
           </select>
         </label>
         {budget ? (
-          <NumberField label="추론 예산 (토큰)" value={selected} min={1} max={max} change={change} />
+          <NumberField
+            label={t('model.reasoning.tokenBudget')}
+            value={selected}
+            min={1}
+            max={max}
+            change={change}
+          />
         ) : (
-          <small>강도를 낮추면 답변에 더 많은 토큰을 쓸 수 있습니다.</small>
+          <small>{t('model.reasoning.effortHint')}</small>
         )}
       </div>
-      {budget && <small>각 방의 총 출력 한도보다 작게 지정하세요. 모델마다 허용하는 범위가 다릅니다.</small>}
+      {budget && <small>{t('model.reasoning.budgetHint')}</small>}
       {model && (budget ? !model.routerBudget : !supported.includes(selected)) && (
-        <small className="error">
-          저장된 값의 지원 여부를 확인할 수 없습니다. 추론 설정을 다시 선택하세요.
-        </small>
+        <small className="error">{t('model.reasoning.reselect')}</small>
       )}
     </>
   )
@@ -162,7 +169,8 @@ export function ModelAssignments({ saved, draft, edit, connect, registry }: Prop
   const memory = activeModel(draft, 'memory')
   const status = (role: Role) => {
     const item = route(draft, role)
-    return registry.catalogs[item.id]?.options.find((option) => option.id === activeModel(draft, role).model)
+    const id = catalogModelId(activeModel(draft, role))
+    return registry.catalogs[item.id]?.options.find((option) => option.id === id)
   }
   const sameServer =
     chat.provider === 'lmstudio' &&
@@ -221,6 +229,8 @@ export function ModelAssignments({ saved, draft, edit, connect, registry }: Prop
     const catalog = registry.catalogs[item.id]
     const selected = status(role)
     const info = modelInfo(draft, cfg, selected)
+    const levels = modelEffortLevels(cfg, info)
+    const thinking = googleThinkingLabel(cfg, info)
     const flex = flexQuote(cfg, info)
     const { maxInput, maxOutput } = limits(info, cfg.maxTokens)
     const setInput = (n: number) => edit(recording ? { memorySize: n } : { contextSize: n })
@@ -241,10 +251,10 @@ export function ModelAssignments({ saved, draft, edit, connect, registry }: Prop
       <section key={role} className="ai-card stack">
         <div className="ai-line">
           <Icon size={18} />
-          <h2>{names[role]}</h2>
+          <h2>{names()[role]}</h2>
           <span className="spacer" />
           <span className={'ai-tag' + (local(role) ? '' : ' external')}>
-            {local(role) ? '내 PC' : '외부'}
+            {local(role) ? t('model.assignment.local') : t('model.assignment.external')}
           </span>
         </div>
         {recording ? (
@@ -261,45 +271,45 @@ export function ModelAssignments({ saved, draft, edit, connect, registry }: Prop
                 )
               }
             />
-            대화 모델과 동일
+            {t('model.assignment.sameAsChat')}
           </label>
         ) : (
-          <small>모든 채팅방의 답변 작성에 사용합니다.</small>
+          <small>{t('model.assignment.chatScope')}</small>
         )}
         {shared ? (
           <div className="ai-quiet stack">
             <strong>{item.name}</strong>
-            <span>{cfg.model || '대화 모델을 선택하세요.'}</span>
-            <small>대화 모델의 출력 한도로 기억과 관계를 함께 정리합니다.</small>
+            <span>{cfg.model || t('model.assignment.chooseChat')}</span>
+            <small>{t('model.assignment.sharedMemoryLimit')}</small>
           </div>
         ) : (
           <>
             <label className="field">
-              연결
+              {t('setup.step.connection')}
               <select
-                aria-label={names[role] + ' 연결'}
+                aria-label={t('setup.connection.providerTitle', names()[role])}
                 value={item.id}
                 onChange={(e) => choose(draft.connections.find((c) => c.id === e.target.value)!)}
               >
                 {draft.connections.map((c) => (
                   <option key={c.id} value={c.id}>
                     {c.name}
-                    {needsKey(c) ? ' · 키 필요' : ''}
+                    {needsKey(c) ? t('model.assignment.keyRequiredSuffix') : ''}
                   </option>
                 ))}
               </select>
             </label>
             <div className="field">
-              <label htmlFor={modelInput}>모델 ID</label>
+              <label htmlFor={modelInput}>{t('model.assignment.modelId')}</label>
               <div className="row">
                 <input
                   id={modelInput}
                   list={optionList}
                   maxLength={200}
                   value={cfg.model}
-                  aria-label={names[role] + ' 모델 ID'}
+                  aria-label={t('model.assignment.roleModelId', names()[role])}
                   onChange={(e) => changeModel(e.target.value, 'typing')}
-                  placeholder="모델 ID 직접 입력"
+                  placeholder={t('model.assignment.enterModelId')}
                   spellCheck={false}
                   autoComplete="off"
                 />
@@ -315,11 +325,11 @@ export function ModelAssignments({ saved, draft, edit, connect, registry }: Prop
                     ))}
                   </datalist>
                   <select
-                    aria-label={names[role] + ' 조회된 모델'}
+                    aria-label={t('model.assignment.fetchedModels', names()[role])}
                     value={selected?.id ?? ''}
                     onChange={(e) => changeModel(e.target.value, 'selection')}
                   >
-                    <option value="">조회된 모델 {catalog.options.length}개에서 선택</option>
+                    <option value="">{t('model.assignment.selectFromCount', catalog.options.length)}</option>
                     {catalog.options.map((option) => (
                       <option key={option.id} value={option.id}>
                         {[option.id, describe(option)].filter(Boolean).join(' · ')}
@@ -332,16 +342,16 @@ export function ModelAssignments({ saved, draft, edit, connect, registry }: Prop
             <div className="ai-line">
               {needsKey(item) ? (
                 <button type="button" className="secondary" onClick={() => connect(item.id)}>
-                  연결 설정
+                  {t('model.assignment.connectionSettings')}
                 </button>
               ) : (
                 <small>
                   {(selected && describe(selected)) ||
                     (item.provider === 'lmstudio'
                       ? catalog
-                        ? '로드 여부 미확인 · LM Studio에서 확인하세요.'
-                        : '목록을 조회하면 설치 및 로드 상태를 확인할 수 있습니다.'
-                      : '모델의 요금과 사용 조건을 확인하세요.')}
+                        ? t('model.status.unknownLoadState')
+                        : t('model.status.fetchLoadState')
+                      : t('model.status.checkTerms'))}
                 </small>
               )}
               {catalog?.problem && (
@@ -355,17 +365,16 @@ export function ModelAssignments({ saved, draft, edit, connect, registry }: Prop
         {!shared && (flex || info.flex) && (
           <div className="ai-quiet stack">
             <FlexRate quote={flex} checkedAt={info.flex?.checkedAt} />
-            {flex && <small>채팅방 설정의 입출력에서 대화와 기억 등급을 따로 선택할 수 있습니다.</small>}
+            {flex && <small>{t('model.status.tierSelection')}</small>}
           </div>
         )}
         {recording && selected?.structured === false && (
-          <small className="ai-caution">
-            구조화 출력 지원이 확인되지 않아 기억 갱신에 실패할 수 있습니다.
-          </small>
+          <small className="ai-caution">{t('model.status.structuredOutputUnconfirmed')}</small>
         )}
         <details className="ai-tuning">
           <summary>
-            생성 설정 · 입력 {count(inputLimit)} 토큰{flex && ' · 일반 단가'}
+            {t('model.generation.inputTokens', count(inputLimit))}
+            {flex && t('model.generation.standardRates')}
           </summary>
           <ModelBudget
             info={info}
@@ -376,7 +385,7 @@ export function ModelAssignments({ saved, draft, edit, connect, registry }: Prop
           />
           <div className="ai-numbers">
             <NumberField
-              label="입력 한도"
+              label={t('context.budget.inputLimit')}
               value={inputLimit}
               min={1024}
               max={maxInput ?? Number.MAX_SAFE_INTEGER}
@@ -385,7 +394,7 @@ export function ModelAssignments({ saved, draft, edit, connect, registry }: Prop
             {!shared && (
               <>
                 <NumberField
-                  label="총 출력 한도"
+                  label={t('session.output.totalLimit')}
                   value={cfg.maxTokens}
                   min={128}
                   max={maxOutput ?? Number.MAX_SAFE_INTEGER}
@@ -393,7 +402,7 @@ export function ModelAssignments({ saved, draft, edit, connect, registry }: Prop
                 />
                 {!fixedTemperature && (
                   <NumberField
-                    label="온도"
+                    label={t('session.output.temperature')}
                     value={cfg.temperature}
                     min={0}
                     max={2}
@@ -411,7 +420,7 @@ export function ModelAssignments({ saved, draft, edit, connect, registry }: Prop
                 checked={cfg.disableReasoning ?? false}
                 onChange={(e) => change({ disableReasoning: e.target.checked })}
               />
-              추론 끄기 (지원 모델만)
+              {t('model.generation.disableReasoning')}
             </label>
           )}
           {!shared && cfg.provider === 'openrouter' && (
@@ -422,47 +431,51 @@ export function ModelAssignments({ saved, draft, edit, connect, registry }: Prop
               change={(routerReasoning) => change({ routerReasoning })}
             />
           )}
-          {!shared && supportsEffort(cfg) && (
+          {!shared && levels.length > 0 && (
             <div className="ai-interval" style={{ marginTop: 12 }}>
               <label className="field">
-                추론 강도
+                {t('session.reasoning.effort')}
                 <select
-                  value={cfg.reasoningEffort ?? ''}
+                  aria-label={t('model.generation.roleEffort', names()[role])}
+                  value={levels.find((level) => level === cfg.reasoningEffort) ?? ''}
                   onChange={(e) =>
-                    change({ reasoningEffort: (e.target.value || undefined) as ReasoningEffort | undefined })
+                    change({ reasoningEffort: levels.find((level) => level === e.currentTarget.value) })
                   }
                 >
-                  <option value="">제공자 기본값</option>
-                  {effortLevels.map((value) => (
+                  <option value="">{t('common.providerDefault')}</option>
+                  {levels.map((value) => (
                     <option key={value} value={value}>
                       {reasoningLabels[value]}
                     </option>
                   ))}
                 </select>
               </label>
-              <small>강도를 낮추면 답변에 더 많은 토큰을 쓸 수 있습니다.</small>
+              <small>
+                {levels.includes('minimal')
+                  ? t('session.reasoning.minimalHint')
+                  : t('model.reasoning.effortHint')}
+              </small>
             </div>
           )}
-          {!shared && (
-            <small>추론 모델은 총 출력 한도 안에서 추론과 본문에 토큰을 나눠 쓸 수 있습니다.</small>
-          )}
+          {!shared && <small>{thinking ?? t('model.generation.sharedTokenBudget')}</small>}
           {!recording && (
-            <small>총 출력 한도와 온도는 새 방에 적용됩니다. 추론 설정은 기존 방에도 적용됩니다.</small>
+            <small>
+              {t('model.generation.newChatDefaults')}
+              {(cfg.provider !== 'google' || levels.length > 0) &&
+                t('model.generation.existingChatReasoning')}
+            </small>
           )}
         </details>
         {recording && (
           <div className="ai-interval">
             <NumberField
-              label="자동 갱신 주기 (턴)"
+              label={t('model.generation.updateInterval')}
               value={draft.interval}
               min={0}
               max={100}
               change={(interval) => edit({ interval })}
             />
-            <small>
-              기본 주기입니다. 0은 수동, 1은 매 턴, 2~100은 지정한 턴마다 갱신합니다. 채팅방에서 따로 정한
-              주기가 우선합니다. 갱신마다 모델에 한 번 더 요청합니다.
-            </small>
+            <small>{t('model.generation.intervalHint')}</small>
           </div>
         )}
       </section>
@@ -473,16 +486,16 @@ export function ModelAssignments({ saved, draft, edit, connect, registry }: Prop
     <div className="stack pick-workspace">
       <ModelPicker saved={saved} draft={draft} edit={edit} connect={connect} registry={registry}>
         <div className="ai-line ai-applied">
-          <small>현재 설정</small>
+          <small>{t('model.assignment.currentSettings')}</small>
           {roles.map((role) => (
             <span key={role} className="ai-tag neutral">
-              {role === 'chat' ? '대화' : '기억'} · {route(saved, role).name} ·{' '}
-              {activeModel(saved, role).model || '미지정'}
+              {role === 'chat' ? t('common.chat') : t('common.memory')} · {route(saved, role).name} ·{' '}
+              {activeModel(saved, role).model || t('common.unspecified')}
             </span>
           ))}
         </div>
         <div className="ai-presets">
-          {presets.map((p) => {
+          {presets().map((p) => {
             const missing = [p.chat, p.memory].some(
               (isLocal) => !draft.connections.some((item) => runsLocally(item) === isLocal),
             )
@@ -491,11 +504,11 @@ export function ModelAssignments({ saved, draft, edit, connect, registry }: Prop
                 key={p.label}
                 type="button"
                 aria-pressed={p.chat === local('chat') && p.memory === local('memory')}
-                title={missing ? '먼저 연결을 추가하세요.' : p.label}
+                title={missing ? t('model.assignment.addConnectionFirst') : p.label}
                 onClick={() => preset(p.chat, p.memory)}
               >
                 {p.label}
-                {missing && <span aria-label="연결 추가 필요">+</span>}
+                {missing && <span aria-label={t('model.assignment.connectionRequired')}>+</span>}
               </button>
             )
           })}
@@ -504,9 +517,7 @@ export function ModelAssignments({ saved, draft, edit, connect, registry }: Prop
       </ModelPicker>
       <div className="stack pick-notices">
         {status('memory')?.structured === false && (
-          <div className="ai-caution">
-            기억·관계 모델에 구조화 출력 지원 표시가 없습니다. 갱신이 실패할 수 있습니다.
-          </div>
+          <div className="ai-caution">{t('model.assignment.memorySchemaWarning')}</div>
         )}
         {roles.some((r) => {
           const m = activeModel(draft, r)
@@ -515,19 +526,14 @@ export function ModelAssignments({ saved, draft, edit, connect, registry }: Prop
             m.maxTokens > (cap.maxOutput ?? Infinity) ||
             (r === 'chat' ? draft.contextSize : draft.memorySize) > (cap.maxInput ?? Infinity)
           )
-        }) && (
-          <div className="ai-caution">모델 한도를 초과합니다. 세부 설정에서 입력과 출력을 조정하세요.</div>
-        )}
+        }) && <div className="ai-caution">{t('model.assignment.exceedsLimits')}</div>}
         {(twoModels || otherLoaded) && (
           <div className="stack ai-caution">
             <div className="ai-line">
               <TriangleAlert size={17} />
-              <strong>다른 모델과 함께 로드하면 메모리가 부족할 수 있습니다.</strong>
+              <strong>{t('model.assignment.memoryPressureWarning')}</strong>
             </div>
-            <p>
-              여유가 있으면 두 모델을 준비한 후 목록을 다시 조회하세요. 한 번에 하나만 실행하려면 작업 종료 후
-              LM Studio에서 직접 교체하고 기억을 수동 갱신하세요.
-            </p>
+            <p>{t('model.assignment.switchModelsHint')}</p>
             <div className="ai-line">
               {twoModels && (
                 <button
@@ -538,12 +544,12 @@ export function ModelAssignments({ saved, draft, edit, connect, registry }: Prop
                   }
                 >
                   <Layers size={14} />
-                  대화 모델 하나로 처리
+                  {t('model.assignment.shareChatModel')}
                 </button>
               )}
               {draft.interval > 0 && (
                 <button type="button" className="secondary" onClick={() => edit({ interval: 0 })}>
-                  기본 주기를 수동으로 전환
+                  {t('model.assignment.manualUpdates')}
                 </button>
               )}
             </div>
@@ -552,28 +558,25 @@ export function ModelAssignments({ saved, draft, edit, connect, registry }: Prop
         <div className="stack ai-exposure">
           <div className="ai-line">
             {external.length ? <CloudUpload size={18} /> : <ShieldCheck size={18} />}
-            <strong>{external.length ? '외부로 보내는 내용' : '모든 작업을 이 PC에서 처리'}</strong>
+            <strong>{external.length ? t('model.transfer.title') : t('model.transfer.localOnly')}</strong>
             <span className="spacer" />
-            <small>실패 시 다른 연결로 자동 전환하지 않습니다.</small>
+            <small>{t('model.transfer.noFallback')}</small>
           </div>
           {external.map((role) => {
             const item = route(draft, role)
             return (
               <div key={role} className="ai-destination">
                 <strong>
-                  {names[role]} → {item.name} · {activeModel(draft, role).model || '모델 미지정'}
+                  {names()[role]} → {item.name} ·{' '}
+                  {activeModel(draft, role).model || t('model.transfer.missingModel')}
                 </strong>
                 <small>
-                  {item.baseUrl || '제공자 기본 주소'} ·{' '}
+                  {item.baseUrl || t('model.transfer.defaultEndpoint')} ·{' '}
                   {role === 'chat'
-                    ? '메시지 전송·재생성'
-                    : '기본 ' + intervalLabel(draft.interval) + ' · 채팅방별 자동 갱신 또는 직접 갱신 시'}
+                    ? t('model.transfer.chatAndRetry')
+                    : t('model.transfer.updateTrigger', intervalLabel(draft.interval))}
                 </small>
-                <p>
-                  {role === 'chat'
-                    ? '플랫폼·작품 지침, 선택된 로어북, 페르소나, 활성 노트, 최근 원문과 새 입력, 고정한 대화의 입력·답변 원문 전체, 이전 청크 전문과 검색·직접 선택한 청크, 공통 메모와 선택된 사실·관계'
-                    : '기록 지침, 사용자와 참여자 이름, 미처리 대화와 공통 메모, 관련 사실·관계'}
-                </p>
+                <p>{role === 'chat' ? t('model.transfer.chatPayload') : t('model.transfer.memoryPayload')}</p>
               </div>
             )
           })}
@@ -582,10 +585,10 @@ export function ModelAssignments({ saved, draft, edit, connect, registry }: Prop
               {local('memory') && (
                 <span className="ai-line">
                   <Info size={15} />
-                  기억을 이 PC에서 작성해도 대화에 쓰는 기억은 함께 전송됩니다.
+                  {t('model.transfer.localMemoryNotice')}
                 </span>
               )}
-              <p>해당 서비스와 모델 제공사가 내용을 처리하며 계정 요금제에 따라 비용이 발생할 수 있습니다.</p>
+              <p>{t('model.transfer.providerCosts')}</p>
               {scope && (
                 <label className="ai-check">
                   <input
@@ -593,7 +596,7 @@ export function ModelAssignments({ saved, draft, edit, connect, registry }: Prop
                     checked={draft.externalConsent === scope}
                     onChange={(e) => edit({ externalConsent: e.target.checked ? scope : undefined })}
                   />
-                  전체 채팅방의 다음 요청부터 위 외부 전송에 동의합니다.
+                  {t('model.transfer.consent')}
                 </label>
               )}
             </>

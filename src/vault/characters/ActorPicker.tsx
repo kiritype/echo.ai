@@ -1,6 +1,7 @@
+import { t, locale, localizeMessage, useLocale } from '../../i18n/index.ts'
 import { useEffect, useId, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { BookUser, Check, RefreshCw, Search, SlidersHorizontal, Trash2 } from 'lucide-react'
+import { BookUser, Check, RefreshCw, Search, Trash2 } from 'lucide-react'
 import {
   actorProfile,
   matchesActor,
@@ -27,13 +28,16 @@ type PickerProps = {
   userName: string
   room?: Room
   manage?: boolean
+  guestId?: string
   replace?: Character
   locked?: boolean
   save: (next: Bot, id: string) => Promise<void> | void
   close: () => void
 }
 
-export function RoomActors({
+export function RoomActorDialog({
+  close,
+  guestId,
   bot,
   room,
   locked,
@@ -42,42 +46,35 @@ export function RoomActors({
   bot: Bot
   room: Room
   locked: boolean
-  save: (patch: Pick<Prefs, 'guestCharacters' | 'guestImages'>) => Promise<void>
+  close: () => void
+  guestId?: string
+  save: (patch: Pick<Prefs, 'guestCharacters' | 'guestImages'>, original: Prefs) => Promise<void>
 }) {
-  const [mode, open] = useState<'add' | 'manage'>()
-  const { prefs } = room
-  const count = prefs.guestCharacters?.length ?? 0
+  useLocale()
+  // Keep this editor's starting copy while an automatic summary adds other guests.
+  const [prefs] = useState(room.prefs)
   async function apply(next: Bot) {
     const people = new Set(bot.characters.map((c) => c.id))
     const images = new Set(bot.images.map((image) => image.id))
-    await save({
-      guestCharacters: next.characters.filter((c) => !people.has(c.id)),
-      guestImages: next.images.filter((image) => !images.has(image.id)),
-    })
+    await save(
+      {
+        guestCharacters: next.characters.filter((c) => !people.has(c.id)),
+        guestImages: next.images.filter((image) => !images.has(image.id)),
+      },
+      prefs,
+    )
   }
   return (
-    <div className="room-actors">
-      <button type="button" className="secondary" disabled={locked} onClick={() => open('add')}>
-        <BookUser size={15} />
-        보관함에서 추가
-      </button>
-      {count > 0 && (
-        <button type="button" className="secondary" disabled={locked} onClick={() => open('manage')}>
-          <SlidersHorizontal size={15} />방 전용 관리 {count}
-        </button>
-      )}
-      {mode && (
-        <ActorPicker
-          room={room}
-          bot={combinedBot(bot, prefs)}
-          locked={locked}
-          manage={mode === 'manage'}
-          userName={prefs.userName}
-          close={() => open(undefined)}
-          save={apply}
-        />
-      )}
-    </div>
+    <ActorPicker
+      room={{ ...room, prefs }}
+      bot={combinedBot(bot, prefs)}
+      locked={locked}
+      manage={!!guestId}
+      guestId={guestId}
+      userName={prefs.userName}
+      close={close}
+      save={apply}
+    />
   )
 }
 
@@ -114,6 +111,7 @@ function localCard(person: Character, bot: Bot): ActorCard {
 }
 
 export function ActorPicker(props: PickerProps) {
+  useLocale()
   const { room, replace, manage } = props
   const distinguishNamesakes = useLab('namesakes')
   const [library, loaded] = useState<ActorLibrary>()
@@ -138,7 +136,7 @@ export function ActorPicker(props: PickerProps) {
   }, [attempt])
 
   function canLeave() {
-    return !busy && (!edited || confirm('이 창에서 바꾼 내용을 버릴까요?'))
+    return !busy && (!edited || confirm(t('vault.actorPicker.confirmDiscard')))
   }
   function close() {
     if (canLeave()) props.close()
@@ -158,21 +156,25 @@ export function ActorPicker(props: PickerProps) {
     ? (room?.prefs.guestCharacters ?? [])
     : cards.filter((c) => !folder || (c.folderId ?? 'none') === folder)
   const visible = choices.filter((c) => matchesActor(c, labels.get(c.id), term))
-  const selected = replace ?? visible.find((c) => c.id === choice) ?? visible[0]
+  const selected =
+    replace ??
+    (props.guestId
+      ? visible.find((c) => c.id === props.guestId)
+      : (visible.find((c) => c.id === choice) ?? visible[0]))
   const person =
     replace ?? (manage ? room?.prefs.guestCharacters?.find((c) => c.id === selected?.id) : undefined)
   const source = cards.find((c) => c.id === (person ? person.actorSource?.id : selected?.id))
   const title = replace
-    ? '원본 업데이트'
+    ? t('character.refreshFromSource')
     : manage
-      ? '방 전용 캐릭터 관리'
+      ? t('vault.actorPicker.manageRoomTitle')
       : room
-        ? '이 방에 캐릭터 추가'
-        : '작품에 캐릭터 추가'
+        ? t('vault.actorPicker.addToRoomTitle')
+        : t('vault.actorPicker.addToWorkTitle')
   const missing = replace && !source
 
   return createPortal(
-    <Modal title={title} close={close} width={replace ? 550 : 796}>
+    <Modal title={title} close={close} width={replace || props.guestId ? 550 : 796}>
       {!library ? (
         error ? (
           <div className="row">
@@ -180,47 +182,43 @@ export function ActorPicker(props: PickerProps) {
               {error}
             </span>
             <button type="button" className="secondary" onClick={() => retry(attempt + 1)}>
-              다시 읽기
+              {t('vault.actorPicker.reload')}
             </button>
           </div>
         ) : (
-          <small>보관함을 읽는 중…</small>
+          <small>{t('vault.actorPicker.loading')}</small>
         )
       ) : missing || (!choices.length && !folder && !replace) ? (
         <div className="stack actor-empty">
           <BookUser size={32} />
           <b>
             {missing
-              ? '보관함에서 원본을 찾지 못했습니다.'
+              ? t('vault.actorPicker.sourceMissing')
               : manage
-                ? '이 방에만 추가한 인물이 없습니다.'
-                : '보관함에 캐릭터가 없습니다.'}
+                ? t('vault.actorPicker.noRoomCharacters')
+                : t('vault.actorPicker.empty')}
           </b>
           <p className="hint">
-            {missing
-              ? '작품에 저장된 사본은 계속 사용할 수 있습니다.'
-              : 'PC의 캐릭터 메뉴에서 먼저 인물을 만들어 주세요.'}
+            {missing ? t('vault.actorPicker.preservedWorkCopy') : t('vault.actorPicker.createOnDesktop')}
           </p>
           <button type="button" className="secondary" onClick={close}>
-            확인
+            {t('vault.actorPicker.confirm')}
           </button>
         </div>
       ) : (
         <div className="actor-picker">
           <small className="actor-scope">
-            {room
-              ? '이 채팅방에만 저장합니다. 작품과 다른 방, 보관함 원본은 바뀌지 않습니다.'
-              : '작품을 저장하면 모든 채팅방에 적용됩니다. 작품 ZIP에 프로필과 이미지가 포함됩니다.'}
+            {room ? t('vault.actorPicker.roomScope') : t('vault.actorPicker.workScope')}
           </small>
           <div className="actor-cols">
-            {!replace && (
+            {!replace && !props.guestId && (
               <div className="actor-browser">
                 <label className="actor-search">
                   <Search size={15} />
                   <input
                     type="search"
-                    aria-label="캐릭터 검색"
-                    placeholder="이름, 별칭, 키워드, 프로필 검색"
+                    aria-label={t('vault.actorPicker.search')}
+                    placeholder={t('vault.actorPicker.searchPlaceholder')}
                     value={query}
                     disabled={busy}
                     onChange={(e) => {
@@ -232,7 +230,7 @@ export function ActorPicker(props: PickerProps) {
                 </label>
                 {!manage && library.folders.length > 0 && (
                   <select
-                    aria-label="캐릭터 폴더"
+                    aria-label={t('vault.actorPicker.folder')}
                     value={folder}
                     disabled={busy}
                     onChange={(e) => {
@@ -241,8 +239,8 @@ export function ActorPicker(props: PickerProps) {
                       filter(e.target.value)
                     }}
                   >
-                    <option value="">전체 폴더</option>
-                    <option value="none">미분류</option>
+                    <option value="">{t('vault.actorPicker.allFolders')}</option>
+                    <option value="none">{t('common.uncategorized')}</option>
                     {library.folders.map((f) => (
                       <option key={f.id} value={f.id}>
                         {f.name}
@@ -272,9 +270,12 @@ export function ActorPicker(props: PickerProps) {
                         </b>
                         <small>
                           {'expressions' in c
-                            ? '이미지 ' + (c.expressions.length + (c.assets?.length ?? 0)) + '장'
-                            : c.group || '미분류'}{' '}
-                          · {c.always === false ? '키워드' : '항상 포함'}
+                            ? t(
+                                'vault.actorPicker.imageCount',
+                                c.expressions.length + (c.assets?.length ?? 0),
+                              )
+                            : c.group || t('common.uncategorized')}{' '}
+                          · {c.always === false ? t('common.keywords') : t('library.alwaysInclude')}
                         </small>
                       </span>
                       {c === selected && <Check size={16} />}
@@ -298,7 +299,7 @@ export function ActorPicker(props: PickerProps) {
                 dismiss={props.close}
               />
             ) : (
-              <small>검색 결과가 없습니다.</small>
+              <small>{t('common.noSearchResults')}</small>
             )}
           </div>
         </div>
@@ -334,9 +335,14 @@ function ActorForm({
   dirty: () => void
   dismiss: () => void
 }) {
+  useLocale()
   const distinguishNamesakes = useLab('namesakes')
   const groups = useId()
   const [refresh, setRefresh] = useState(!manage)
+  // Promoted room characters have no library original to edit. Keep deleted
+  // library copies on their existing path, even when the source cannot load.
+  const localProfile = !!room && !!manage && !!person && !person.actorSource
+  const [description, setDescription] = useState(person?.description ?? '')
   const [error, fail] = useState('')
   const [options, setOptions] = useState<ActorOptions>({
     name: person?.name ?? source!.name,
@@ -352,7 +358,12 @@ function ActorForm({
   })
   const card = refresh && source ? source : localCard(person!, bot)
   const [speakerAliases, setAliases] = useState(() => (person ?? source!).speakerAliases)
-  const copy = { ...card, ...keys, speakerAliases: cleanAliases(speakerAliases) }
+  const copy = {
+    ...card,
+    ...keys,
+    description: localProfile ? description : card.description,
+    speakerAliases: cleanAliases(speakerAliases),
+  }
   const linked = !!person && bot.lore.some((entry) => entry.characterId === person.id)
   function changeAliases(value: string[]) {
     dirty()
@@ -379,23 +390,20 @@ function ActorForm({
         ...prefs.notes.filter((n) => n.enabled).map((n) => n.content),
       ].join('\n')
     : bot.prompt
-  const { errors, warnings, imagesAllowed } = checkActor(
-    { ...bot, prompt },
-    copy,
-    local,
-    userName,
-    person?.id,
-    distinguishNamesakes,
-  )
-  if (characterNameKey(local.group) === '미분류')
-    errors.push('그룹을 지정하지 않으려면 입력란을 비워 주세요.')
-  if (copy.keywords.some((word) => word.length > 100)) errors.push('각 키워드를 100자 이내로 줄여 주세요.')
-  if (invalidAliases(speakerAliases)) errors.push(speakerAliasesHint)
-  const preview = [local.role, refresh ? actorProfile(copy) : card.description]
+  const {
+    errors: actorErrors,
+    warnings,
+    imagesAllowed,
+  } = checkActor({ ...bot, prompt }, copy, local, userName, person?.id, distinguishNamesakes)
+  const errors = actorErrors.map((item) => localizeMessage(item))
+  if (characterNameKey(local.group) === '미분류') errors.push(t('vault.actorPicker.groupHint'))
+  if (copy.keywords.some((word) => word.length > 100)) errors.push(t('library.keywordLength'))
+  if (invalidAliases(speakerAliases)) errors.push(localizeMessage(speakerAliasesHint))
+  const preview = [local.role, refresh ? actorProfile(copy) : copy.description]
     .filter(Boolean)
     .map((value) => renderNames(value, { title: bot.title, userName, self: local.name }))
     .join('\n\n')
-  const labels = room ? '이 방' : '이 작품'
+
   const count = card.expressions.length + (card.assets?.length ?? 0)
 
   function update(patch: Partial<ActorOptions>) {
@@ -405,8 +413,7 @@ function ActorForm({
   }
   async function commit(remove = false) {
     if (busy || locked || (!remove && errors.length)) return
-    if (remove && !confirm('이 방에서 ‘' + personLabel + '’을 뺄까요? 기존 대화와 이미지는 유지됩니다.'))
-      return
+    if (remove && !confirm(t('vault.actorPicker.confirmRemove', personLabel))) return
     saving(true)
     fail('')
     try {
@@ -420,6 +427,7 @@ function ActorForm({
               ? {
                   ...c,
                   ...local,
+                  description: copy.description,
                   group: local.group || undefined,
                   ...keys,
                   speakerAliases: copy.speakerAliases,
@@ -446,33 +454,41 @@ function ActorForm({
           <span>
             <b>{refresh ? sourceLabel : personLabel}</b>
             <small>
-              {refresh ? '보관함 원본' : '방 전용 사본'} v{card.version}
+              {localProfile
+                ? t('vault.actorPicker.roomOnly')
+                : (refresh ? t('vault.actorPicker.source') : t('vault.actorPicker.roomCopy')) +
+                  ' v' +
+                  card.version}
               {' · '}
-              {linked ? '로어북 연동' : card.always ? '항상 포함' : '최근 ' + card.scanTurns + '턴 검색'}
+              {linked
+                ? t('character.list.linkedLore')
+                : card.always
+                  ? t('library.alwaysInclude')
+                  : t('vault.actorPicker.scanTurns', card.scanTurns)}
             </small>
           </span>
         </div>
         {person && (
           <div className="actor-revision stack">
-            {refresh && personLabel !== person.name && <strong>업데이트할 사본 · {personLabel}</strong>}
+            {refresh && personLabel !== person.name && (
+              <strong>{t('vault.actorPicker.updateTarget', personLabel)}</strong>
+            )}
             {!refresh && source && sourceLabel !== source.name && (
-              <strong>연결된 원본 · {sourceLabel}</strong>
+              <strong>{t('vault.actorPicker.linkedSource', sourceLabel)}</strong>
             )}
             <small>
               {!source
-                ? '보관함 원본이 삭제됐습니다. 이 사본은 계속 수정할 수 있습니다.'
+                ? person?.actorSource
+                  ? t('vault.actorPicker.deletedSourceHint')
+                  : t('vault.actorPicker.registeredHere')
                 : refresh
-                  ? '사본 v' +
-                    person.actorSource?.version +
-                    '의 마크다운, 사진, 활성화 방식, 검색 범위와 연결 이미지를 원본 v' +
-                    source.version +
-                    '으로 교체합니다. 사본의 이름, 대사 인식용 별칭과 호출 키워드는 유지합니다.'
-                  : '보관함 원본 v' + source.version + ' · 원본 변경은 직접 적용할 때만 반영됩니다.'}
+                  ? t('vault.actorPicker.updateSummary', person.actorSource?.version, source.version)
+                  : t('vault.actorPicker.sourceVersion', source.version)}
             </small>
             {manage && source && source.version !== person.actorSource?.version && (
               <button type="button" className="secondary" onClick={() => setRefresh(!refresh)}>
                 <RefreshCw size={14} />
-                {refresh ? '사본 그대로 사용' : '최신 원본 미리보기'}
+                {refresh ? t('vault.actorPicker.keepCopy') : t('vault.actorPicker.previewSource')}
               </button>
             )}
           </div>
@@ -482,20 +498,20 @@ function ActorForm({
         )}
         {warnings.map((text) => (
           <p className="actor-warning" key={text}>
-            {text}
+            {localizeMessage(text)}
           </p>
         ))}
         <div className="fields">
           <label className="field">
-            {labels}의 이름
+            {room ? t('vault.actorPicker.nameInRoom') : t('vault.actorPicker.nameInWork')}
             <input value={options.name} maxLength={100} onChange={(e) => update({ name: e.target.value })} />
           </label>
           <label className="field">
-            소속 그룹
+            {t('character.group.membership')}
             <input
               list={groups}
               value={options.group}
-              placeholder="선택 또는 새 그룹 입력"
+              placeholder={t('vault.actorPicker.groupPlaceholder')}
               maxLength={40}
               onChange={(e) => update({ group: e.target.value })}
             />
@@ -508,12 +524,28 @@ function ActorForm({
             </datalist>
           </label>
         </div>
+        {localProfile && (
+          <label className="field">
+            {t('vault.actorPicker.roomProfile')}
+            <textarea
+              rows={4}
+              value={description}
+              maxLength={70000}
+              placeholder={t('library.profilePlaceholder')}
+              onChange={(e) => {
+                dirty()
+                setDescription(e.target.value)
+                fail('')
+              }}
+            />
+          </label>
+        )}
         <label className="field">
-          {labels}의 배역
+          {room ? t('chat.roomRole') : t('character.role')}
           <textarea
             rows={2}
             value={options.role}
-            placeholder="예) 방송국의 신입 작가. 진행자와는 오랜 친구다."
+            placeholder={t('vault.actorPicker.roleExample')}
             maxLength={3000}
             onChange={(e) => update({ role: e.target.value })}
           />
@@ -525,11 +557,11 @@ function ActorForm({
             className="secondary"
             onClick={() => changeAliases(source.speakerAliases ?? [])}
           >
-            원본의 대사 인식용 별칭 적용
+            {t('vault.actorPicker.useSourceAliases')}
           </button>
         )}
         {linked ? (
-          <small>이 인물은 연결된 로어북의 활성화 조건을 따릅니다.</small>
+          <small>{t('vault.actorPicker.inheritLore')}</small>
         ) : (
           <>
             <ActivationKeys
@@ -545,7 +577,7 @@ function ActorForm({
                 className="secondary"
                 onClick={() => changeKeys({ includeName: source.includeName, keywords: source.keywords })}
               >
-                원본의 호출 키워드 적용
+                {t('vault.actorPicker.useSourceKeywords')}
               </button>
             )}
           </>
@@ -558,12 +590,12 @@ function ActorForm({
                 checked={options.expressionMode !== 'off'}
                 onChange={(e) => update({ expressionMode: e.target.checked ? 'auto' : 'off' })}
               />
-              작품이 허용할 때 이미지 사용 · {count}장
+              {t('vault.actorPicker.allowImages', count)}
             </label>
             {!!card.assets?.length && (
               <small>
-                마크다운에 이미지 {card.assets.length}장이 연결돼 있습니다.
-                {!room && ' 작품 ZIP에 포함되므로 공유 전에 확인하세요.'}
+                {t('vault.actorPicker.markdownImages', card.assets.length)}
+                {!room && ' ' + t('vault.actorPicker.zipHint')}
               </small>
             )}
             {card.expressions.length > 0 && (
@@ -580,25 +612,21 @@ function ActorForm({
               </div>
             )}
             <small>
-              {imagesAllowed
-                ? '모델에는 이미지 경로나 표정 설명을 보내고, 그림은 앱에서 표시합니다.'
-                : '현재 설정에서는 텍스트만 사용합니다.'}
+              {imagesAllowed ? t('vault.actorPicker.modelImageHint') : t('vault.actorPicker.textOnly')}
             </small>
           </div>
         )}
-        {person && local.name !== person.name && (
-          <small>이름을 바꿔도 이 인물의 관계는 유지됩니다. 이전 대화와 요약의 이름은 바뀌지 않습니다.</small>
-        )}
+        {person && local.name !== person.name && <small>{t('vault.actorPicker.renameHint')}</small>}
         <details className="actor-profile" open>
           <summary>
-            인물 설정 미리보기 · 약 {Math.ceil(new Blob([preview]).size / 3).toLocaleString()}토큰
+            {t(
+              'vault.actorPicker.previewTokens',
+              Math.ceil(new Blob([preview]).size / 3).toLocaleString(locale()),
+            )}
           </summary>
-          <p>{preview || '설명이 없습니다.'}</p>
+          <p>{preview || t('vault.actorPicker.emptyProfile')}</p>
         </details>
-        <small>
-          대화와 기억은 가져오지 않습니다. 작품과 충돌하는 내용은 배역에서 조정하고 채팅의 컨텍스트에서 최종
-          입력을 확인하세요.
-        </small>
+        {!localProfile && <small>{t('vault.actorPicker.contextHint')}</small>}
       </fieldset>
       {(error || errors.length > 0) && (
         <div className="error" role="alert">
@@ -614,12 +642,12 @@ function ActorForm({
             onClick={() => commit(true)}
           >
             <Trash2 size={14} />
-            방에서 제외
+            {t('vault.actorPicker.removeFromRoom')}
           </button>
         )}
         <span className="spacer" />
         <button type="button" className="secondary" disabled={busy} onClick={close}>
-          취소
+          {t('common.cancel')}
         </button>
         <button
           type="button"
@@ -628,14 +656,14 @@ function ActorForm({
           onClick={() => commit()}
         >
           {busy
-            ? '저장 중…'
+            ? t('common.saving')
             : person
               ? refresh
-                ? '원본으로 업데이트'
-                : '이 방에 저장'
+                ? t('vault.actorPicker.updateCopy')
+                : t('vault.actorPicker.saveInRoom')
               : room
-                ? '이 방에 추가'
-                : '작품에 추가'}
+                ? t('vault.actorPicker.addToRoom')
+                : t('vault.actorPicker.addToWork')}
         </button>
       </div>
     </div>

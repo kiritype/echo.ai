@@ -140,16 +140,14 @@ export function resolveSettings(s: Settings, saved: Settings): Settings {
   return result
 }
 
+export function connectionUnchanged(current: ModelConnection, next: Settings) {
+  const replacement = connectedSettings(next).connections.find((item) => item.id === current.id)
+  return !!replacement && sameCredentials(current, replacement)
+}
+
 export function checkBusyConnections(saved: Settings, next: Settings, busy: (id: string) => boolean) {
   for (const current of connectedSettings(saved).connections) {
-    if (!busy(current.id)) continue
-    const replacement = connectedSettings(next).connections.find((item) => item.id === current.id)
-    if (
-      !replacement ||
-      current.provider !== replacement.provider ||
-      current.baseUrl !== replacement.baseUrl ||
-      current.apiKey !== replacement.apiKey
-    )
+    if (busy(current.id) && !connectionUnchanged(current, next))
       throw new Error('처리 중인 작업에서 사용 중인 연결입니다. 작업이 끝나면 변경해 주세요.')
   }
 }

@@ -1,3 +1,4 @@
+import { t } from '../../i18n/index.ts'
 import { useMemo, useState } from 'react'
 import { Ban, CirclePlus, Pin, Ellipsis, Pencil, RefreshCw, CheckCheck } from 'lucide-react'
 import type { Bot, Room } from '../../../shared/types.ts'
@@ -151,8 +152,8 @@ export function MessageList({
             {i === messages.length - 1 && lastPair(room) && (
               <button
                 className="icon"
-                title="다시 생성"
-                aria-label="다시 생성"
+                title={t('chat.regenerate')}
+                aria-label={t('chat.regenerate')}
                 aria-expanded={retryInput.guidance !== undefined}
                 onClick={() => retryInput.edit(retryInput.guidance === undefined ? '' : undefined)}
               >
@@ -161,7 +162,7 @@ export function MessageList({
             )}
             <button
               className="icon"
-              title="메시지 수정"
+              title={t('chat.editMessage')}
               onClick={() =>
                 modify({
                   pos: i,
@@ -175,7 +176,8 @@ export function MessageList({
             </button>
             <button
               className="icon"
-              title="더 보기"
+              data-action="more"
+              title={t('common.more')}
               aria-expanded={more?.index === i}
               aria-haspopup="dialog"
               onClick={(e) => {
@@ -196,28 +198,28 @@ export function MessageList({
             {answerId && rule === 'pin' && (
               <button
                 className="turn-flag"
-                title="기억 고정 해제"
-                aria-label="기억 고정 해제"
+                title={t('chat.unpinMemory')}
+                aria-label={t('chat.unpinMemory')}
                 onClick={() => clearRule(answerId)}
               >
                 <Pin size={13} fill="currentColor" />
-                기억 고정
+                {t('chat.pinMemory')}
               </button>
             )}
             {answerId && rule === 'exclude' && (
               <button
                 className="turn-flag excluded"
-                title="검색 제외 해제"
+                title={t('chat.restoreToSearch')}
                 onClick={() => clearRule(answerId)}
               >
                 <Ban size={13} />
-                검색 제외
+                {t('chat.excludeFromSearch')}
               </button>
             )}
             {answerId && selected && (
               <button
                 className="turn-flag"
-                title="이번 응답 선택 해제"
+                title={t('chat.removeOnce')}
                 onClick={() =>
                   setOnceRecall(
                     room,
@@ -226,7 +228,7 @@ export function MessageList({
                 }
               >
                 <CirclePlus size={13} />
-                이번 응답만
+                {t('chat.thisReplyOnly')}
               </button>
             )}
           </div>
@@ -265,7 +267,7 @@ export function DraftAnswer({
           streaming
         />
       ) : (
-        <span className="pending">{activeJob && jobLabel(activeJob)}…</span>
+        <span className="pending">{activeJob && t(jobLabel(activeJob))}…</span>
       )}
     </div>
   )

@@ -5,12 +5,25 @@ import { checkVersion } from '../scripts/check-release.ts'
 import { protection, setup } from '../scripts/setup-github.ts'
 
 test('release tags have a stable version shared by npm and its lockfile', () => {
-  checkVersion('v0.1.0', '0.1.0', '0.1.0', '0.1.0')
+  assert.equal(checkVersion('v0.1.0', '0.1.0', '0.1.0', '0.1.0'), 'main')
   for (const tag of ['v0.1', 'v0.01.0', '0.1.0', 'v0.1.0-rc.1', 'v1.0.0', 'v0.1.0/extra']) {
     assert.throws(() => checkVersion(tag, '0.1.0', '0.1.0', '0.1.0'))
   }
   assert.throws(() => checkVersion('v0.1.0', '0.1.0', '0.1.0', '0.1.1'))
   assert.throws(() => checkVersion('v0.1.0', '0.1.0', '0.1.1', '0.1.0'))
+})
+
+test('only numbered RC tags matching both manifests can publish from staging as prereleases', () => {
+  const rc = '0.1.5-rc.1'
+  assert.equal(checkVersion('v' + rc, rc, rc, rc), 'staging')
+  assert.throws(() => checkVersion('v' + rc, rc, rc, '0.1.5'))
+  assert.throws(() => checkVersion('v0.1.5', rc, rc, rc))
+  for (const suffix of ['rc', 'rc.0', 'rc.01', 'beta.1', 'rc.1.1', 'rc.2+build']) {
+    const version = '0.1.5-' + suffix
+    assert.throws(() => checkVersion('v' + version, version, version, version))
+  }
+  const workflow = readFileSync(new URL('../.github/workflows/ci.yml', import.meta.url), 'utf8')
+  assert.match(workflow, /--prerelease --latest=false/)
 })
 
 const contexts = ['Echo policy', 'Echo Linux', 'Echo Windows']

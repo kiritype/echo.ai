@@ -1,4 +1,5 @@
 import type { ModelConfig, Provider, Turn } from './models/config.ts'
+import type { ModelReference } from './models/reference.ts'
 import type { PromptCache } from './models/promptCache.ts'
 import type { SearchAttribution } from './models/searchChat.ts'
 import type { FlexInfo, FlexTarget, RequestedTier } from './models/serviceTier.ts'
@@ -26,6 +27,8 @@ export type Character = {
   id: string
   name: string
   portable?: boolean
+  // Present only on an automatically discovered, still unedited room guest.
+  firstSeenTurn?: number
   actorSource?: VaultSource
   role?: string
   expressionMode?: 'auto' | 'off'
@@ -176,10 +179,9 @@ export const defaultPrompts = {
 [턴별 기록] summary에 이번 턴의 인물·장소와 행동, 결과, 미해결 단서를 {{length}}자 이내로 압축하세요. 목격과 전언, 소지와 소유, 약속과 실행을 구분하세요.
 
 [장기 사실] facts는 새로 확정된 지속적인 사실만 최대 5개. 추측과 계획은 summary에만 남기세요. previousFacts와 중복은 피하세요. content는 이름을 넣은 독립된 한 문장, keywords는 장소·물건 등 1~4개로 쓰세요.`,
-  relationPrompt: `[관계 기록] turns와 previousRelations를 비교해 새로 확인된 관계나 지속적인 변화만 relations에 기록하세요.
-from은 태도나 입장의 주체, to는 그 대상입니다. participants의 서로 다른 이름을 그대로 쓰세요. user는 userName입니다. 반대 방향은 별도 근거가 있어야 합니다.
-label은 현재 관계나 태도(동료, 신뢰, 경계 등)로 짧게 쓰세요. detail에는 누가 어떤 행동이나 말을 했고 신뢰·애착·반감·동맹·주도권·허용 범위가 어떻게 달라졌는지 적으세요. 결정적 대사는 짧게 그대로 인용하세요.
-방향마다 최종 상태만 한 번 쓰세요. 제안은 제안으로 남기고 일회성 행동·침묵·가정만으로 관계나 동의를 추정하지 마세요.`,
+  relationPrompt: `[관계 기록] turns를 previousRelations와 비교해 새 관계와 지속적 변화만 relations에 쓰세요. 서로 다른 두 인물의 방향별 최종 상태만 한 번 기록하세요. 역방향도 근거가 필요합니다.
+from은 주체, to는 대상입니다. user는 userName, 등록 인물은 participants의 이름, 미등록 인물은 해당 턴에 나온 고유 이름을 그대로 쓰세요. 대명사·직책은 제외하세요.
+label은 관계나 태도(동료, 신뢰, 경계 등), detail은 근거가 된 말·행동과 신뢰·애착·반감·동맹·주도권·허용 범위의 변화입니다. 결정적 대사는 짧게 인용하세요. 제안은 제안으로 남기고 일회성 행동·침묵·가정만으로 관계나 동의를 추정하지 마세요.`,
 }
 export type ModelConnection = Pick<ModelConfig, 'provider' | 'baseUrl' | 'apiKey'> & {
   id: string
@@ -197,6 +199,9 @@ export type Rates = {
   variable?: boolean
 }
 export type ModelInfo = {
+  reference?: ModelReference
+  // Google AI Studio reports support, but does not enumerate thinking levels.
+  thinking?: boolean
   flex?: FlexInfo
   routerOptions?: RouterReasoning[]
   contextWindow?: number
@@ -293,6 +298,8 @@ export function copyNote({ id, version, title, content }: VaultItem): Prefs['not
 
 export type Prefs = {
   searchChat?: boolean
+  autoRegisterCharacters?: boolean
+  useWorkTitle?: boolean
   labs?: RoomLabChoices
   disabledCharacterIds?: string[]
   guestCharacters?: Character[]
@@ -344,6 +351,8 @@ export type TurnChunk = {
   keywords: string[]
   characters: string[]
   participants?: { label: string; id: string }[]
+  // Unregistered speakers have no cast ID, even if a namesake joins later.
+  unregistered?: string[]
   source: 'model' | 'local'
   factIds: string[]
   relations: Pick<Memory['relations'][number], 'from' | 'to' | 'label' | 'detail'>[]

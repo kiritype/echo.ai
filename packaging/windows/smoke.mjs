@@ -218,6 +218,8 @@ async function check(phase) {
     const costDisplay = { currency: 'KRW', exchangeRate: 1412.54, extraPercent: 3.42 }
     if (phase !== 'first') assert.deepEqual(settings.costDisplay, costDisplay)
     assert.equal(settings.labs.namesakes, phase !== 'first')
+    assert.ok(!('illustrations' in settings.labs))
+    assert.ok(!('illustration' in settings))
     assert.ok(!('distinguishNamesakes' in settings))
     if (phase === 'first') {
       assert.equal(bots.length + rooms.length, 0)
@@ -257,6 +259,7 @@ async function check(phase) {
         ],
       })
       const room = await api('bots/' + id + '/rooms', {})
+      assert.ok(!('illustrations' in room.prefs))
       const library = await api('actors')
       const expression = { id: randomUUID(), outfit: '', emotion: '웃음', description: '', url }
       const actor = {

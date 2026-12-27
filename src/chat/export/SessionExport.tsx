@@ -1,3 +1,4 @@
+import { t, locale, localizeMessage, type MessageKey } from '../../i18n/index.ts'
 import { useEffect, useRef, useState } from 'react'
 import { BookOpen, Check, Download, FileText, ImageOff, RotateCw, Share2 } from 'lucide-react'
 import type { Bot, Room } from '../../../shared/types.ts'
@@ -13,8 +14,8 @@ type Props = {
   close: () => void
 }
 const formats = [
-  { id: 'pdf', icon: FileText, description: '고정된 페이지로 읽기' },
-  { id: 'epub', icon: BookOpen, description: '글자 크기를 바꿔 읽기' },
+  { id: 'pdf', icon: FileText, description: 'chat.fixedPagesHint' },
+  { id: 'epub', icon: BookOpen, description: 'chat.reflowableTextHint' },
 ] as const
 
 function SaveFile({ file, format }: { file: File; format: Format }) {
@@ -36,7 +37,7 @@ function SaveFile({ file, format }: { file: File; format: Format }) {
             : (file.size / 1024 ** 2).toFixed(1) + ' MB'}
         </small>
       </div>
-      {error && <small role="alert">공유할 수 없습니다. 저장 버튼을 사용하세요.</small>}
+      {error && <small role="alert">{t('chat.shareFailed')}</small>}
       <div className="book-actions">
         {navigator.canShare?.({ files }) && (
           <button
@@ -50,13 +51,13 @@ function SaveFile({ file, format }: { file: File; format: Format }) {
             }}
           >
             <Share2 size={16} />
-            공유
+            {t('common.share')}
           </button>
         )}
         {url && (
           <a className="primary" download={file.name} href={url}>
             <Download size={17} />
-            {format.toUpperCase()} 저장
+            {t('chat.saveExport', format.toUpperCase())}
           </a>
         )}
       </div>
@@ -71,7 +72,7 @@ export function SessionExport({ room, bot, workUpdated, initial, close }: Props)
   const [progress, report] = useState<Progress>()
   const [file, setFile] = useState<File>()
   const [missing, setMissing] = useState<MissingImage[]>([])
-  const [error, setError] = useState('')
+  const [error, setError] = useState<MessageKey | ''>('')
   const [changed, setChanged] = useState(false)
   const images = useRef(new Map<string, BookImage>())
   const running = useRef<AbortController | undefined>(undefined)
@@ -88,7 +89,7 @@ export function SessionExport({ room, bot, workUpdated, initial, close }: Props)
         if (active) setSource(transcript(snapshot.room, snapshot.bot))
       })
       .catch(() => {
-        if (active) setError('대화를 읽을 수 없습니다. 새로고침한 뒤 다시 시도하세요.')
+        if (active) setError('chat.exportReadFailed')
       })
     return () => {
       active = false
@@ -104,7 +105,7 @@ export function SessionExport({ room, bot, workUpdated, initial, close }: Props)
     const task = new AbortController()
     running.current = task
     setError('')
-    report({ label: '저장된 대화 확인 중' })
+    report({ label: 'chat.checkingSavedChat' })
     try {
       const result = await prepareBook({
         transcript: source,
@@ -126,7 +127,7 @@ export function SessionExport({ room, bot, workUpdated, initial, close }: Props)
       if (task.signal.aborted) return
       task.abort()
       if (e instanceof StaleExport) setChanged(true)
-      else setError('파일을 만들지 못했습니다. PC 연결과 기기의 여유 공간을 확인하고 다시 시도하세요.')
+      else setError('chat.exportCreationFailed')
     } finally {
       if (running.current === task) {
         running.current = undefined
@@ -138,25 +139,27 @@ export function SessionExport({ room, bot, workUpdated, initial, close }: Props)
   if (stale)
     return (
       <div className="stack">
-        <p role="alert">준비 중에 대화나 작품이 바뀌었습니다. 최신 대화를 다시 열고 내보내세요.</p>
+        <p role="alert">{t('chat.exportOutdated')}</p>
         <button className="secondary" onClick={close}>
-          닫기
+          {t('common.close')}
         </button>
       </div>
     )
   const external = source && [...source.sources.values()].some((s) => s.external && s.path)
   const count = source?.sources.size
+  const progressLabel = progress && t(progress.label, format.toUpperCase())
   return (
     <div className="book-export stack">
       <div className="book-info">
         <b>{room.title}</b>
         <small>
-          {room.messages[0]?.role === 'assistant' ? '시작 메시지부터 ' : '첫 입력부터 '}
-          전체 {room.messages.length.toLocaleString('ko-KR')}개 메시지
-          {count !== undefined && ' · 이미지 ' + count + '종'}
+          {room.messages[0]?.role === 'assistant'
+            ? t('chat.exportFromOpening', room.messages.length.toLocaleString(locale()))
+            : t('chat.exportFromFirstInput', room.messages.length.toLocaleString(locale()))}
+          {count !== undefined && t('chat.exportImageCount', count.toLocaleString(locale()))}
         </small>
       </div>
-      <div className="book-formats" role="group" aria-label="파일 형식">
+      <div className="book-formats" role="group" aria-label={t('chat.exportFormat')}>
         {formats.map(({ id, icon: Icon, description }) => (
           <button
             key={id}
@@ -175,33 +178,33 @@ export function SessionExport({ room, bot, workUpdated, initial, close }: Props)
               {id.toUpperCase()}
               {format === id && <Check size={16} />}
             </span>
-            <small>{description}</small>
+            <small>{t(description)}</small>
           </button>
         ))}
       </div>
       <div className="book-note">
-        {external && <p>외부 이미지를 다시 불러올 때 이미지 서버에 PC의 IP와 요청 주소가 전달됩니다.</p>}
-        <p>저장한 파일은 앱 잠금과 암호화로 보호되지 않습니다.</p>
+        {external && <p>{t('chat.exportExternalImagesNotice')}</p>}
+        <p>{t('chat.exportedFilePrivacy')}</p>
       </div>
       {error && (
         <div className="error" role="alert">
-          {error}
+          {t(error)}
         </div>
       )}
       {progress ? (
         <div className="book-progress">
           <div role="status">
-            {progress.label}
+            {progressLabel}
             {!!progress.total && ' · ' + progress.current + ' / ' + progress.total}
           </div>
-          <progress aria-label={progress.label} value={progress.current} max={progress.total || 1} />
+          <progress aria-label={progressLabel} value={progress.current} max={progress.total || 1} />
           <button className="secondary" onClick={close}>
-            취소
+            {t('common.cancel')}
           </button>
         </div>
       ) : file ? (
         <>
-          {!!missing.length && <small>이미지가 빠진 {missing.length}곳에 누락 표시를 넣었습니다.</small>}
+          {!!missing.length && <small>{t('chat.missingImagesMarked', missing.length)}</small>}
           <SaveFile file={file} format={format} />
         </>
       ) : missing.length ? (
@@ -209,39 +212,43 @@ export function SessionExport({ room, bot, workUpdated, initial, close }: Props)
           <div className="book-missing">
             <strong role="alert">
               <ImageOff size={16} />
-              이미지 {missing.length}개를 넣지 못했습니다.
+              {t('chat.missingImageCount', missing.length)}
             </strong>
             <ul>
               {missing.map(({ position, reason }, i) => (
                 <li key={i}>
                   {position === 1 && room.messages[0]?.role === 'assistant'
-                    ? '시작 메시지'
-                    : position + '번째 메시지'}{' '}
-                  · {reason}
+                    ? t('chat.openingMessage')
+                    : t('chat.messageNumber', position)}{' '}
+                  · {localizeMessage(reason)}
                 </li>
               ))}
             </ul>
-            <small>계속하면 해당 위치에 ‘이미지 누락’이 표시됩니다.</small>
+            <small>{t('chat.missingImagesHint')}</small>
           </div>
           <div className="book-actions">
             {missing.some((item) => item.retry) && (
               <button className="secondary" onClick={() => prepare()}>
                 <RotateCw size={15} />
-                다시 시도
+                {t('common.retry')}
               </button>
             )}
             <button className="primary" onClick={() => prepare(true)}>
-              누락 표시 후 계속
+              {t('chat.continueWithPlaceholders')}
             </button>
           </div>
         </>
       ) : (
         <div className="book-actions">
           <button className="secondary" onClick={close}>
-            취소
+            {t('common.cancel')}
           </button>
           <button className="primary" disabled={!source?.messages.length} onClick={() => prepare()}>
-            {source ? format.toUpperCase() + ' 만들기' : error ? '준비 실패' : '대화 확인 중…'}
+            {source
+              ? t('chat.createExport', format.toUpperCase())
+              : error
+                ? t('chat.exportPreparationFailed')
+                : t('chat.checkingConversation')}
           </button>
         </div>
       )}

@@ -1,6 +1,6 @@
 {
   "name": "echo-ai",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "license": "MIT",
   "private": true,
   "type": "module",
@@ -18,11 +18,12 @@
     "check:git": "node scripts/git-policy.mjs",
     "github:setup": "node scripts/setup-github.ts",
     "embeddings:prepare": "node scripts/prepare-embeddings.ts",
-    "package:windows": "npm run embeddings:prepare && npm run build && npm run manual:build && node packaging/windows/build.mjs",
+    "package:windows": "npm run embeddings:prepare && npm run build && npm run manual:check && node packaging/windows/build.mjs",
     "smoke:windows": "node packaging/windows/smoke.mjs",
     "widgets:prepare": "node scripts/prepare-widgets.ts",
     "manual:build": "node manual/build.mjs",
-    "manual:check": "wrangler deploy --dry-run",
+    "catalog:check": "node scripts/check-model-catalog.ts",
+    "manual:check": "npm run catalog:check && npm run manual:build",
     "manual:preview": "npm run manual:build && node manual/preview.mjs",
     "manual:demo": "npm run build && node manual/demo.ts"
   },
@@ -58,7 +59,6 @@
     "esbuild": "^0.28.2",
     "prettier": "^3.10.2",
     "typescript": "5.9",
-    "vite": "^7.3.8",
-    "wrangler": "4.173.1"
+    "vite": "^7.3.8"
   }
 }

@@ -1,23 +1,36 @@
+import { t } from '../../i18n/index.ts'
 import { useState } from 'react'
 import { ArrowRight, Check, Clock3, KeyRound, LockKeyhole, Monitor, ShieldCheck } from 'lucide-react'
 import type { SecurityConfig, SecurityMode, SecurityStatus } from '../../../shared/securityTypes.ts'
-import { errorText } from '../../shared/api/api.ts'
+import { errorFeedback, useFeedback } from '../feedback.ts'
 
 export const protections = {
   windows: {
-    title: '개인 PC',
+    get title() {
+      return t('security.protection.personalPc')
+    },
     icon: Monitor,
-    detail: 'Windows 계정으로 API 키를 보호합니다. 별도 비밀번호 없이 열립니다.',
+    get detail() {
+      return t('security.protection.windowsHint')
+    },
   },
   password: {
-    title: '비밀번호로 보호',
+    get title() {
+      return t('security.protection.password')
+    },
     icon: LockKeyhole,
-    detail: '열 때마다 비밀번호를 입력합니다. 대화와 작품, 이미지도 암호화합니다.',
+    get detail() {
+      return t('security.protection.passwordHint')
+    },
   },
   session: {
-    title: '키를 이번 실행에서만 사용',
+    get title() {
+      return t('security.protection.sessionOnly')
+    },
     icon: Clock3,
-    detail: '서버 종료 시 API 키가 사라집니다. 대화와 작품은 암호화 없이 저장됩니다.',
+    get detail() {
+      return t('security.protection.sessionHint')
+    },
   },
 } as const
 const modes = Object.keys(protections) as SecurityMode[]
@@ -42,7 +55,7 @@ export function ProtectionForm({ status, busy, submit }: FormProps) {
   const [current, setCurrent] = useState('')
   const [password, setPassword] = useState('')
   const [repeat, setRepeat] = useState('')
-  const [error, report] = useState('')
+  const [error, report] = useFeedback()
   const master = mode === 'password'
   const wasProtected = !initial && status.mode === 'password'
   const encryptData = master || (mode === 'windows' && encrypted)
@@ -59,20 +72,16 @@ export function ProtectionForm({ status, busy, submit }: FormProps) {
 
   async function save() {
     if (!change || busy) return
-    if (master && password !== repeat) return report('비밀번호가 일치하지 않습니다.')
+    if (master && password !== repeat) return report('security.protection.passwordsDiffer')
     if (master && (!wasProtected || password) && password.trim().length < 10)
-      return report('비밀번호를 앞뒤 공백 없이 10자 이상 입력하세요.')
-    if (
-      decrypt &&
-      !confirm('암호화를 해제하면 작품·대화·이미지와 관리 중인 백업이 평문으로 저장됩니다. 계속할까요?')
-    )
-      return
+      return report('common.invalidPassword')
+    if (decrypt && !confirm(t('security.protection.confirmDecryption'))) return
     if (
       !initial &&
       status.rememberKeys &&
       !rememberKeys &&
       status.storedKeys > 0 &&
-      !confirm('저장된 인증 정보를 지우고 다음 실행부터 키를 다시 입력할까요?')
+      !confirm(t('security.protection.confirmClearKeys'))
     )
       return
     report('')
@@ -87,7 +96,7 @@ export function ProtectionForm({ status, busy, submit }: FormProps) {
         ...(master && password && { password }),
       })
     } catch (e) {
-      report(errorText(e))
+      report(errorFeedback(e))
       setCurrent('')
     }
   }
@@ -102,7 +111,7 @@ export function ProtectionForm({ status, busy, submit }: FormProps) {
       }}
     >
       <fieldset className="stack secure-fields" disabled={busy}>
-        <div className="secure-options" role="radiogroup" aria-label="보호 방식">
+        <div className="secure-options" role="radiogroup" aria-label={t('security.protection.method')}>
           {modes.map((key) => {
             if (key === 'windows' && !status.windows) return null
             const { title, icon: Icon, detail } = protections[key]
@@ -126,7 +135,9 @@ export function ProtectionForm({ status, busy, submit }: FormProps) {
                 </span>
                 <span>
                   <b>{title}</b>
-                  {initial && key === 'windows' && <span className="secure-label">추천</span>}
+                  {initial && key === 'windows' && (
+                    <span className="secure-label">{t('security.protection.recommended')}</span>
+                  )}
                   <small>{detail}</small>
                 </span>
               </label>
@@ -136,7 +147,7 @@ export function ProtectionForm({ status, busy, submit }: FormProps) {
 
         {wasProtected && (
           <label className="field">
-            현재 비밀번호
+            {t('security.password.current')}
             <input
               type="password"
               autoComplete="current-password"
@@ -151,11 +162,13 @@ export function ProtectionForm({ status, busy, submit }: FormProps) {
           <>
             <div className="fields">
               <label className="field">
-                {wasProtected ? '새 비밀번호' : '비밀번호'}
+                {wasProtected ? t('security.password.newPassword') : t('security.password.label')}
                 <input
                   type="password"
                   autoComplete="new-password"
-                  placeholder={wasProtected ? '비우면 기존 비밀번호 유지' : '10자 이상'}
+                  placeholder={
+                    wasProtected ? t('security.password.keepCurrent') : t('security.password.minimumLength')
+                  }
                   required={!wasProtected}
                   minLength={10}
                   maxLength={256}
@@ -164,11 +177,11 @@ export function ProtectionForm({ status, busy, submit }: FormProps) {
                 />
               </label>
               <label className="field">
-                {wasProtected ? '새 비밀번호 확인' : '비밀번호 확인'}
+                {wasProtected ? t('security.password.confirmNew') : t('security.password.confirm')}
                 <input
                   type="password"
                   autoComplete="new-password"
-                  placeholder="다시 입력"
+                  placeholder={t('setup.connection.reenter')}
                   required={!wasProtected || !!password}
                   maxLength={256}
                   value={repeat}
@@ -176,16 +189,14 @@ export function ProtectionForm({ status, busy, submit }: FormProps) {
                 />
               </label>
             </div>
-            <p className="ai-caution">
-              비밀번호를 잊으면 암호화한 자료를 복구할 수 없습니다. 안전한 곳에 별도로 보관하세요.
-            </p>
+            <p className="ai-caution">{t('security.password.recoveryWarning')}</p>
             <div className="ai-line">
               <label className="secure-idle">
-                자동 잠금
+                {t('security.lock.automatic')}
                 <select value={idleMinutes} onChange={(e) => setMinutes(Number(e.target.value))}>
                   {[0, 5, 15, 30, 60].map((minutes) => (
                     <option value={minutes} key={minutes}>
-                      {minutes ? minutes + '분 후' : '사용 안 함'}
+                      {minutes ? t('security.lock.afterMinutes', minutes) : t('common.disabled')}
                     </option>
                   ))}
                 </select>
@@ -197,20 +208,21 @@ export function ProtectionForm({ status, busy, submit }: FormProps) {
                     checked={lockOnWindows}
                     onChange={(e) => setWindows(e.target.checked)}
                   />
-                  Windows 잠금 시 함께 잠금 (실행 파일)
+                  {t('security.lock.withWindows')}
                 </label>
               )}
             </div>
-            <small>잠기면 열려 있던 화면이 닫히고 저장하지 않은 변경과 입력 중인 글이 사라집니다.</small>
+            <small>{t('security.lock.draftWarning')}</small>
           </>
         )}
         {mode !== 'session' && (
           <div className="secure-checks">
             <label className="ai-check">
               <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />
-              <KeyRound size={15} /> API 키 암호화 저장
+              <KeyRound size={15} />
+              {t('security.protection.encryptKeys')}
             </label>
-            {!remember && <small>서버를 다시 실행하면 키를 다시 입력하거나 승인하세요.</small>}
+            {!remember && <small>{t('security.protection.reauthorizeHint')}</small>}
             {mode === 'windows' && (
               <>
                 <label className="ai-check">
@@ -219,34 +231,27 @@ export function ProtectionForm({ status, busy, submit }: FormProps) {
                     checked={encrypted}
                     onChange={(e) => setEncrypted(e.target.checked)}
                   />
-                  <ShieldCheck size={15} /> 작품·대화·이미지와 앱 백업 암호화
+                  <ShieldCheck size={15} />
+                  {t('security.protection.encryptData')}
                 </label>
-                <small>
-                  암호화한 자료는 이 PC의 현재 Windows 계정에서 열 수 있습니다. 같은 계정을 함께 쓴다면
-                  비밀번호로 보호하세요.
-                </small>
+                <small>{t('security.protection.sharedAccountHint')}</small>
               </>
             )}
           </div>
         )}
-        {decrypt && (
-          <p className="ai-caution">
-            적용하면 데이터 암호화가 해제됩니다. 기존 대화와 이미지, 앱 백업도 일반 파일로 저장됩니다.
-          </p>
-        )}
-        {migrate && encryptData && (
-          <p className="ai-caution">
-            기존 자료가 많으면 암호화에 시간이 걸립니다. 완료 전까지 Echo를 종료하지 마세요. 따로 복사한
-            백업과 내보낸 ZIP은 직접 보호해야 합니다.
-          </p>
-        )}
+        {decrypt && <p className="ai-caution">{t('security.protection.decryptionHint')}</p>}
+        {migrate && encryptData && <p className="ai-caution">{t('security.protection.migrationWarning')}</p>}
         {error && (
           <p className="error" role="alert">
             {error}
           </p>
         )}
         <button type="submit" className="primary" disabled={!change}>
-          {busy ? '적용 중…' : initial ? '계속하기' : '변경 사항 적용'}
+          {busy
+            ? t('security.protection.applying')
+            : initial
+              ? t('security.protection.continue')
+              : t('security.protection.applyChanges')}
           {initial ? <ArrowRight size={17} /> : <Check size={17} />}
         </button>
       </fieldset>

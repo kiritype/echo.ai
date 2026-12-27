@@ -1,3 +1,5 @@
+import { readDevicePreference, saveDevicePreference } from '../shared/devicePreferences.ts'
+import { t, locale } from '../i18n/index.ts'
 import { useEffect, useRef, useState, useCallback } from 'react'
 import {
   Menu,
@@ -35,6 +37,7 @@ import { GalleryPage } from '../vault/gallery/Gallery.tsx'
 import { BotEditor, type EditorHandle, type EditorState } from '../editor/BotEditor.tsx'
 import { Chat } from '../chat/Chat.tsx'
 import { JobList, readChatRoom, useJobFeed } from './jobs.tsx'
+import { latestRoom } from '../chat/roomDraft.ts'
 import { RouterBalance, RouterBalanceProvider } from './RouterBalance.tsx'
 import { running, jobLabel } from '../../shared/jobs.ts'
 import { Modal } from '../shared/ui/Modal.tsx'
@@ -94,7 +97,7 @@ export function App() {
   const [route, setRoute] = useState(() => fromHash(remote).path)
   const path = useRef(route)
   const [drawer, toggle] = useState(false)
-  const [dark, theme] = useState(() => localStorage.getItem('echo-theme') === 'dark')
+  const [dark, theme] = useState(() => readDevicePreference('echo-theme') === 'dark')
   const [detail, show] = useState<string>()
   const [transfer, setTransfer] = useState<Bot | 'import'>()
   const [choosing, choose] = useState<NewChat>()
@@ -111,7 +114,7 @@ export function App() {
   const [savingChat, setSavingChat] = useState(false)
   const search = useRef<HTMLInputElement>(null)
   const editorRef = useRef<EditorHandle>(null)
-  const guard = useRef('')
+  const guard = useRef<'saving' | 'dirty' | ''>('')
   const opened = useRef<Bot | undefined>(undefined)
   const returnTo = useRef('home')
   const conversation = useRef('home')
@@ -141,9 +144,9 @@ export function App() {
   const dirty = (editing && editorState.dirty) || ((configuring || chatMode || resources) && settingsDirty)
   guard.current =
     (editing && editorState.busy) || (chatMode && savingChat) || (configuring && savingSettings)
-      ? '저장하는 중입니다. 잠시 후 이동해 주세요.'
+      ? 'saving'
       : dirty
-        ? '저장하지 않은 변경 사항을 버리고 이동할까요?'
+        ? 'dirty'
         : ''
   const refresh = useCallback(async () => {
     const seq = ++requestSeq.current
@@ -169,7 +172,7 @@ export function App() {
   }
   useEffect(() => {
     document.documentElement.dataset.theme = dark ? 'dark' : 'light'
-    localStorage.setItem('echo-theme', dark ? 'dark' : 'light')
+    saveDevicePreference('echo-theme', dark ? 'dark' : 'light')
   }, [dark])
   useEffect(() => {
     run(refresh)
@@ -181,7 +184,7 @@ export function App() {
       if (next === previous && !dialog) return
       const withinSettings = previous.startsWith('settings/') && next.startsWith('settings/')
       if (!withinSettings && guard.current) {
-        if (guard.current.startsWith('저장하는 중') || !confirm(guard.current)) {
+        if (guard.current === 'saving' || !confirm(t('navigation.confirmDiscard'))) {
           history.replaceState(null, '', '#' + path.current)
           return
         }
@@ -253,7 +256,7 @@ export function App() {
     setRoomError('')
     readChatRoom(id)
       .then((data) => {
-        if (live) setRoom(data)
+        if (live) setRoom((old) => latestRoom(old, data))
       })
       .catch((e) => {
         if (live) setRoomError(errorText(e))
@@ -275,7 +278,7 @@ export function App() {
   if (!library)
     return (
       <div className="empty">
-        <p>{error || 'Echo를 여는 중…'}</p>
+        <p>{error || t('app.opening')}</p>
         {remote && error && (
           <button
             className="secondary"
@@ -284,7 +287,7 @@ export function App() {
               run(refresh)
             }}
           >
-            다시 불러오기
+            {t('common.reload')}
           </button>
         )}
       </div>
@@ -305,7 +308,7 @@ export function App() {
     choose({ initial: b?.id })
   }
   async function createRoom(b: Bot, selection: RoomSelection) {
-    if (settingsDirty) throw new Error('변경한 내용을 저장하거나 되돌린 뒤 새 채팅을 시작하세요.')
+    if (settingsDirty) throw new Error(t('chat.saveBeforeStarting'))
     const created = await request<Room>('bots/' + b.id + '/rooms', selection).catch((error) => {
       if (error instanceof ConflictError) run(refresh)
       throw error
@@ -321,7 +324,7 @@ export function App() {
   }
   async function imported(botId: string) {
     const data = await request<State>('library?view=cards')
-    if (!data.bots.some((b) => b.id === botId)) throw new Error('가져온 작품을 찾을 수 없습니다.')
+    if (!data.bots.some((b) => b.id === botId)) throw new Error(t('library.missingImportedStory'))
     apply(data)
     setQuery('')
     select('')
@@ -331,7 +334,7 @@ export function App() {
     show(botId)
   }
   async function update(next: Settings, baseRevision = settingsRevision) {
-    if (!baseRevision) throw Error('전체 설정의 저장 버전을 확인할 수 없습니다. 화면을 새로고침하세요.')
+    if (!baseRevision) throw Error(t('app.settingsRevisionMissing'))
     try {
       apply(await request<State>('settings?view=cards', { ...next, baseRevision }))
     } catch (err) {
@@ -353,16 +356,9 @@ export function App() {
     if (!target || target.id !== key) return
     const msg =
       'count' in target
-        ? '채팅방 「' +
-          target.title +
-          '」의 문답 ' +
-          Math.floor(target.count / 2) +
-          '쌍과 기억·관계, 영수증을 삭제할까요?'
-        : '작품 「' +
-          target.title +
-          '」과 편집 이력을 삭제할까요?\n마지막 수정 ' +
-          new Date(target.updated).toLocaleString('ko-KR')
-    if (!confirm(msg + '\n삭제 후 복구할 수 없습니다.')) return
+        ? t('library.confirmDeleteRoom', target.title, Math.floor(target.count / 2))
+        : t('library.confirmDeleteStory', target.title, new Date(target.updated).toLocaleString(locale()))
+    if (!confirm(msg + t('common.irreversibleDeleteSuffix'))) return
     run(async () => {
       try {
         apply(await request<State>(what + '/' + key + '/delete?view=cards', { baseUpdated: target.updated }))
@@ -386,15 +382,11 @@ export function App() {
     <button
       type="button"
       className="icon secure-lock"
-      title="지금 잠금"
-      aria-label="지금 잠금"
+      title={t('app.lockNow')}
+      aria-label={t('app.lockNow')}
       disabled={security.busy || editorState.busy || savingSettings || savingChat}
       onClick={() => {
-        if (
-          (dirty || chatMode) &&
-          !confirm('잠그면 저장하지 않은 변경과 입력 중인 글이 지워집니다. 지금 잠글까요?')
-        )
-          return
+        if ((dirty || chatMode) && !confirm(t('app.confirmLock'))) return
         run(() => security.change('lock'))
       }}
     >
@@ -404,11 +396,11 @@ export function App() {
   const back = () => navigate(returnTo.current)
   const jobStatus = pending.length
     ? pending.length > 1
-      ? '진행 중 ' + pending.length
-      : jobLabel(pending[0])
+      ? t('app.inProgressPrefix') + pending.length
+      : t(jobLabel(pending[0]))
     : !connected
-      ? '연결 중'
-      : '처리 현황'
+      ? t('app.connecting')
+      : t('app.activity')
   const compactChat = chatMode && !!room && !!bot
   const shell = (
     <div
@@ -432,12 +424,14 @@ export function App() {
       >
         {editing ? (
           <>
-            <button className="secondary back-link" onClick={back} title="돌아가기">
+            <button className="secondary back-link" onClick={back} title={t('navigation.return')}>
               <ArrowLeft size={17} />
-              <span>{isRoom(returnTo.current) ? '채팅으로' : '대화 목록'}</span>
+              <span>{isRoom(returnTo.current) ? t('navigation.goToChat') : t('navigation.chatList')}</span>
             </button>
-            <strong className="editor-title">{editorState.title || editorBot?.title || '새 작품'}</strong>
-            <small className="wide">작품 편집</small>
+            <strong className="editor-title">
+              {editorState.title || editorBot?.title || t('library.newStory')}
+            </strong>
+            <small className="wide">{t('library.editStory')}</small>
             <span className="spacer" />
             <RouterBalance />
             {!!pending.length && (
@@ -447,7 +441,13 @@ export function App() {
               </span>
             )}
             <small className="edit-signal" role="status">
-              {editorState.busy ? '저장 중…' : editorState.dirty ? '수정 중' : bot ? '저장됨' : ''}
+              {editorState.busy
+                ? t('common.saving')
+                : editorState.dirty
+                  ? t('common.editing')
+                  : bot
+                    ? t('common.saved')
+                    : ''}
             </small>
             {lock}
             <button
@@ -456,32 +456,41 @@ export function App() {
               onClick={() => void editorRef.current?.save()}
             >
               <Check size={16} />
-              저장
+              {t('common.save')}
             </button>
           </>
         ) : (
           <>
             {remote && chatMode ? (
-              <button className="icon" title="대화 목록" aria-label="대화 목록" onClick={homePage}>
+              <button
+                className="icon"
+                title={t('navigation.chatList')}
+                aria-label={t('navigation.chatList')}
+                onClick={homePage}
+              >
                 <ArrowLeft size={19} />
               </button>
             ) : configuring || usage ? (
-              <button className="icon" onClick={back} title="돌아가기">
+              <button className="icon" onClick={back} title={t('navigation.return')}>
                 <ArrowLeft size={19} />
               </button>
             ) : chatMode ? (
-              <button className="icon menu" title="최근 채팅" onClick={() => toggle(!drawer)}>
+              <button
+                className="icon menu"
+                title={t('navigation.recentChats')}
+                onClick={() => toggle(!drawer)}
+              >
                 <Menu size={21} />
               </button>
             ) : null}
-            <button className="brand" onClick={homePage} title="대화 목록">
+            <button className="brand" onClick={homePage} title={t('navigation.chatList')}>
               <img src="/echo.svg" alt="" />
               <span>
                 echo<span>.ai</span>
               </span>
             </button>
             {configuring || usage ? (
-              <b className="top-title">{usage ? '사용 통계' : '전체 설정'}</b>
+              <b className="top-title">{usage ? t('usage.title') : t('navigation.settings')}</b>
             ) : (
               <Navigation
                 page={page}
@@ -497,9 +506,9 @@ export function App() {
                 <input
                   ref={search}
                   type="search"
-                  aria-label="작품과 채팅 검색"
-                  placeholder="작품, 인물, 태그, 방 이름, 최근 메시지 일부"
-                  title="최근 메시지는 미리보기 첫 160자까지 검색합니다. 전체 기록은 방 안의 돋보기에서 찾아보세요."
+                  aria-label={t('navigation.searchLibrary')}
+                  placeholder={t('navigation.searchPlaceholder')}
+                  title={t('navigation.searchScope')}
                   value={query}
                   onChange={(e) => {
                     setQuery(e.target.value)
@@ -512,8 +521,8 @@ export function App() {
             {!compactChat && <RouterBalance />}
             <button
               className={'job-pill ' + (pending.length ? 'running' : '')}
-              title={jobStatus === '처리 현황' ? jobStatus : '처리 현황 · ' + jobStatus}
-              aria-label="처리 현황"
+              title={pending.length || !connected ? t('app.activityPrefix') + jobStatus : jobStatus}
+              aria-label={t('app.activity')}
               aria-haspopup="dialog"
               onClick={() => showJobs(true)}
             >
@@ -523,13 +532,13 @@ export function App() {
             {lock}
             <button
               className="icon theme"
-              title={dark ? '라이트 모드' : '다크 모드'}
+              title={dark ? t('program.lightMode') : t('program.darkMode')}
               onClick={() => theme(!dark)}
             >
               {dark ? <Sun size={19} /> : <Moon size={17} />}
             </button>
             {!configuring && (
-              <button className="icon" title="전체 설정" onClick={() => openSettings()}>
+              <button className="icon" title={t('navigation.settings')} onClick={() => openSettings()}>
                 <SettingsIcon size={19} />
               </button>
             )}
@@ -541,11 +550,7 @@ export function App() {
           logout={
             remote
               ? () => {
-                  if (
-                    !security.busy &&
-                    confirm('이 기기에서 로그아웃할까요? 다시 접속하려면 PC에서 연결해야 합니다.')
-                  )
-                    run(() => security.change('logout'))
+                  if (!security.busy && confirm(t('app.confirmLogout'))) run(() => security.change('logout'))
                 }
               : undefined
           }
@@ -553,15 +558,19 @@ export function App() {
       </header>
       {chatMode && drawer && (
         <>
-          <button className="mobile-shade" aria-label="사이드바 닫기" onClick={() => toggle(false)} />
-          <aside aria-label="바로가기">
+          <button
+            className="mobile-shade"
+            aria-label={t('navigation.closeSidebar')}
+            onClick={() => toggle(false)}
+          />
+          <aside aria-label={t('navigation.shortcuts')}>
             <nav>
               <button onClick={homePage}>
                 <FolderOpen size={18} />
-                대화 목록
+                {t('navigation.chatList')}
               </button>
             </nav>
-            <div className="section-label">최근 채팅</div>
+            <div className="section-label">{t('navigation.recentChats')}</div>
             <div className="recent-list">
               {rooms.map((r) => (
                 <Recent
@@ -609,7 +618,7 @@ export function App() {
                   throw err
                 })
                 const saved = result.bots.find((item) => item.id === b.id)
-                if (!saved || !('prompt' in saved)) throw Error('저장한 작품을 확인할 수 없습니다.')
+                if (!saved || !('prompt' in saved)) throw Error(t('library.savedStoryMissing'))
                 apply(result)
                 if (!bot) {
                   select('')
@@ -623,7 +632,8 @@ export function App() {
             />
           ) : (
             <div className="empty">
-              편집할 작품을 찾을 수 없습니다. <button onClick={homePage}>대화 목록으로</button>
+              {t('library.editStoryMissing')}{' '}
+              <button onClick={homePage}>{t('navigation.backToChats')}</button>
             </div>
           ))
         ) : configuring ? (
@@ -650,7 +660,7 @@ export function App() {
               bot={bot}
               library={library}
               change={(r, localUpdate) => {
-                setRoom((old) => (old?.id === r.id && old.updated <= r.updated ? r : old))
+                setRoom((old) => (old?.id === r.id ? latestRoom(old, r) : old))
                 // The completed job feed already refreshes the library once.
                 if (localUpdate === 'job') return
                 if (localUpdate === 'prefs') {
@@ -688,19 +698,19 @@ export function App() {
             <div className="empty">
               {roomError ? (
                 <div className="stack room-load-error" role="alert">
-                  <strong>대화를 불러오지 못했습니다.</strong>
+                  <strong>{t('chat.loadFailed')}</strong>
                   <span>{roomError}</span>
                   <div className="row">
                     <button className="primary" onClick={() => retryRoom((value) => value + 1)}>
-                      다시 시도
+                      {t('common.retry')}
                     </button>
                     <button className="secondary" onClick={homePage}>
-                      대화 목록으로
+                      {t('navigation.backToChats')}
                     </button>
                   </div>
                 </div>
               ) : room && !card ? (
-                <button onClick={homePage}>대화 목록으로</button>
+                <button onClick={homePage}>{t('navigation.backToChats')}</button>
               ) : (
                 <LoaderCircle size={22} />
               )}
@@ -775,12 +785,12 @@ export function App() {
         />
       )}
       {viewingJobs && (
-        <Modal title="처리 현황" width={720} close={() => showJobs(false)}>
+        <Modal title={t('app.activity')} width={720} close={() => showJobs(false)}>
           <JobList library={library} jobs={jobs} connected={connected} chat={chat} />
         </Modal>
       )}
       {choosing && (
-        <Modal title="새 채팅" width={1140} close={() => choose(undefined)}>
+        <Modal title={t('chat.newChat')} width={1140} close={() => choose(undefined)}>
           <StartRoom library={library} {...choosing} create={createRoom} />
         </Modal>
       )}

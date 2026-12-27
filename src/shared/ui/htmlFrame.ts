@@ -1,3 +1,4 @@
+import { t } from '../../i18n/index.ts'
 import { localFetch } from '../api/api.ts'
 import { imageKeyIssue, isImagePackUrl } from '../../../shared/works/imageKeys.ts'
 
@@ -26,7 +27,7 @@ export function mountHtmlFrame(
 ) {
   const frame = document.createElement('iframe')
   frame.className = 'echo-rich-html'
-  frame.title = '메시지 HTML'
+  frame.title = t('common.messageHtml')
   frame.sandbox.add('allow-same-origin')
   frame.referrerPolicy = 'no-referrer'
   const abort = new AbortController()

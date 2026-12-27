@@ -4,7 +4,15 @@ import { z } from 'zod'
 import { actorProfile, retireExpression, type ActorLibrary } from '../../shared/characters/actors.ts'
 import { combinedBot } from '../../shared/characters/cast.ts'
 import { characterNameKey, type Bot, type Prefs } from '../../shared/types.ts'
-import { asset, bindings, botSchema, portrait, speakerAliases, titleSchema, uuidSchema } from '../storage/schema.ts'
+import {
+  asset,
+  bindings,
+  botSchema,
+  portrait,
+  speakerAliases,
+  titleSchema,
+  uuidSchema,
+} from '../storage/schema.ts'
 import { checkAssetConflicts, resolveAssets } from '../../shared/works/gallery.ts'
 
 const distinct = (rows: { id: string }[]) => new Set(rows.map((row) => row.id)).size === rows.length
@@ -119,8 +127,13 @@ export function withGuests(bot: Bot, prefs: Prefs, change: z.infer<typeof guestC
   }
   const ids = new Set(guestCharacters.map((c) => c.id))
   const guestImages = preserveExpressions(prefs.guestImages ?? [], change.guestImages)
+  // Only explicit NPC registration can introduce a guest without a vault source.
+  // Editing that same guest cannot link it to an unrelated vault card.
+  const local = new Set(prefs.guestCharacters?.filter((c) => !c.actorSource).map((c) => c.id))
   if (
-    guestCharacters.some((c) => !c.portable || !c.actorSource || c.enabled === false) ||
+    guestCharacters.some(
+      (c) => !c.portable || c.enabled === false || (local.has(c.id) ? c.actorSource : !c.actorSource),
+    ) ||
     guestImages.some((i) => (i.retired ? !!i.characterId : !i.characterId || !ids.has(i.characterId)))
   )
     throw Error('이 채팅방에 추가한 캐릭터와 표정 연결을 확인하세요.')

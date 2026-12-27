@@ -414,7 +414,7 @@ export function createSecureApp(
   api.post('/forget', (req, res) => {
     if (busy()) throw Error('진행 중인 작업이 끝나면 인증 정보를 지울 수 있습니다.')
     runtime!.resetApprovals()
-    updateCredentials(active!, forStorage(active!.store.settings))
+    updateCredentials(active!, forStorage(active!.store.settings), true)
     res.json(status(session(req)))
   })
   api.get('/usage', (_, res) => res.json({ entries }))

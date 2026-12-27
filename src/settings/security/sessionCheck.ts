@@ -1,3 +1,4 @@
+import { t } from '../../i18n/index.ts'
 import type { SecurityStatus } from '../../../shared/securityTypes.ts'
 import { request } from '../../shared/api/api.ts'
 
@@ -21,7 +22,7 @@ export function createSessionCheck(remote: boolean) {
       ? setTimeout(() => {
           if (current !== controller) return
           cancel()
-          unavailable(Error('연결 확인 시간이 초과되었습니다.'))
+          unavailable(Error(t('security.status.connectionTimeout')))
         }, 12_000)
       : undefined
     try {
@@ -32,7 +33,7 @@ export function createSessionCheck(remote: boolean) {
       )
       if (current !== controller) return
       if (remote && (!view?.remote || (view.state !== 'ready' && view.state !== 'ticket')))
-        throw Error('모바일 연결 상태를 확인할 수 없습니다.')
+        throw Error(t('security.status.mobileUnavailable'))
       accept(view)
     } catch (error) {
       if (current === controller) unavailable(error)

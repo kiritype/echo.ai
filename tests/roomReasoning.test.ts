@@ -5,9 +5,9 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { createServer } from 'vite'
 import { settingsSchema } from '../server/storage/schema.ts'
 import { Store } from '../server/storage/store.ts'
-import { cacheModels } from '../shared/models/modelCatalog.ts'
+import { cacheModels, modelInfo } from '../shared/models/modelCatalog.ts'
 import { routerOptions, routerParameters } from '../shared/models/openRouterReasoning.ts'
-import { roomLevels, roomReasoning } from '../shared/models/reasoning.ts'
+import { modelEffortLevels, roomLevels, roomReasoning } from '../shared/models/reasoning.ts'
 import type { Prefs, Settings } from '../shared/types.ts'
 
 const route = { connectionId: 'provider1', provider: 'openrouter' as const, model: 'google/gemini-4-carbon' }
@@ -51,6 +51,87 @@ test('Carbon offers levels before catalog lookup, keeps provider defaults and ne
     assert.equal(roomReasoning({ ...s, chat }, { ...choice, level: 'off' }), undefined)
     assert.deepEqual(roomLevels({ ...s, chat: { ...chat, model: 'gemini-2.5-flash' } }), [])
   }
+})
+
+test('Helium levels follow the exact AI Studio model and connection selected in a room', () => {
+  const base = settings()
+  for (const model of ['gemini-helium', 'gemini-4-helium', 'models/gemini-helium']) {
+    const chat = { ...base.chat, provider: 'google' as const, model }
+    const s = { ...base, chat }
+    const levels = ['minimal', 'low', 'medium', 'high', 'xhigh'] as const
+    assert.deepEqual(roomLevels(s), levels)
+    const selection = { connectionId: route.connectionId, provider: chat.provider, model }
+    for (const level of levels)
+      assert.deepEqual(roomReasoning(s, { ...selection, level }), { reasoningEffort: level })
+    for (const level of ['max', 'off'] as const)
+      assert.equal(roomReasoning(s, { ...selection, level }), undefined)
+    const other = model === 'gemini-helium' ? 'gemini-4-helium' : 'gemini-helium'
+    assert.equal(roomReasoning(s, { ...selection, model: other, level: 'minimal' }), undefined)
+    assert.equal(roomReasoning(s, { ...selection, connectionId: 'other', level: 'xhigh' }), undefined)
+    for (const provider of ['vertex', 'custom', 'openrouter'] as const)
+      assert.deepEqual(roomLevels({ ...s, chat: { ...chat, provider } }), [])
+  }
+})
+
+test('Google thinking support alone never implies a particular set of levels', () => {
+  const common = ['low', 'medium', 'high']
+  for (const [id, levels] of [
+    ['gemini-4-carbon', common],
+    ['gemini-4-neon', [...common, 'xhigh']],
+    ['gemini-4-hydrogen', [...common, 'xhigh']],
+    ['gemini-3.8-flash', common],
+    ['gemini-3.6-flash', ['minimal', ...common]],
+    ['gemini-3.5-flash-lite', ['minimal', ...common]],
+    ['gemini-3.1-flash-lite', ['minimal', ...common]],
+    ['gemini-3.1-pro-preview', common],
+    ['gemini-3-flash-preview', ['minimal', ...common]],
+    ['gemini-3-pro-preview', ['low', 'high']],
+    ['gemini-2.5-flash', []],
+    ['gemini-4-helium-preview', []],
+    ['gemini-future', []],
+  ] as const) {
+    const route = { provider: 'google' as const, model: id }
+    assert.deepEqual(modelEffortLevels(route, { thinking: true }), levels, id)
+    assert.deepEqual(modelEffortLevels(route), levels, id)
+    assert.deepEqual(modelEffortLevels(route, { thinking: false }), [], id)
+  }
+  assert.deepEqual(
+    modelEffortLevels({ provider: 'vertex', model: 'gemini-4-neon' }, { thinking: false }),
+    common,
+  )
+})
+
+test('partial and unavailable catalog lookups retain the last flag for the exact Studio connection and ID', () => {
+  const s = settings()
+  const c = { ...s.connections![0], provider: 'google' as const }
+  const second = { ...c, id: 'other' }
+  s.connections = [c, second]
+  const id = 'gemini-helium'
+  s.chat = { ...s.chat, provider: c.provider, model: 'models/' + id }
+  s.modelCatalog = cacheModels(s, {
+    [c.id]: {
+      options: [
+        { id, contextSize: 32768, info: { thinking: false } },
+        { id: 'gemini-4-helium', info: { thinking: true } },
+      ],
+    },
+    [second.id]: { options: [{ id, info: { thinking: true } }] },
+  })
+  const partial = { id, info: { maxOutput: 8192 } }
+  assert.equal(modelInfo(s, s.chat, partial).thinking, false)
+  s.modelCatalog = cacheModels(s, { [c.id]: { options: [partial] } })
+  s.modelCatalog = cacheModels(s, {})
+  const info = modelInfo(s, s.chat)
+  assert.equal(info.thinking, false)
+  assert.equal(info.maxInput, 32768)
+  assert.equal(info.maxOutput, 8192)
+  assert.equal(info.rates?.input, 1.5)
+  assert.deepEqual(roomLevels(s), [])
+  assert.equal(modelInfo(s, { ...s.chat, model: 'gemini-4-helium' }).thinking, true)
+  assert.equal(modelInfo(s, { ...s.chat, connectionId: second.id }).thinking, true)
+  s.modelCatalog = cacheModels(s, { [c.id]: { options: [{ id, info: { thinking: true } }] } })
+  assert.equal(roomLevels(s).length, 5)
+  assert.equal(modelInfo(s, s.chat).maxOutput, 8192)
 })
 
 test('saved OpenRouter capabilities override fallbacks and invalidate unsupported room levels', (t) => {

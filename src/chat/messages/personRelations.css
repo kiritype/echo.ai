@@ -1,0 +1,91 @@
+.person-relations {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  padding-bottom: 20px;
+}
+.person-relations .row {
+  flex-wrap: wrap;
+  gap: 4px 10px;
+}
+.person-relations > .row {
+  justify-content: space-between;
+}
+.person-relations > h3 {
+  margin-top: 10px;
+}
+.person-relations small {
+  font-size: 12px;
+  font-weight: 500;
+}
+.person-relations .secondary {
+  min-height: 34px;
+  padding: 6px 12px;
+  font-size: 13px;
+}
+.person-relations :is(ul, ol) {
+  display: grid;
+  gap: 10px;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+.person-relations li {
+  min-width: 0;
+  display: grid;
+  gap: 5px;
+  font-size: 14px;
+}
+.person-relations ul li {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 12px 14px;
+}
+.person-relations ul strong {
+  margin-left: auto;
+  padding: 3px 10px;
+  border-radius: 8px;
+  background: var(--tint);
+  color: var(--accent);
+  font-size: 13px;
+}
+.person-relations ol {
+  gap: 0;
+  margin-left: 5px;
+}
+.person-relations ol li {
+  position: relative;
+  padding: 0 0 20px 18px;
+  border-left: 1px solid var(--line);
+}
+.person-relations ol li:last-child {
+  padding-bottom: 0;
+  border-color: transparent;
+}
+.person-relations ol li::before {
+  content: '';
+  position: absolute;
+  top: 6px;
+  left: -5px;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 3px var(--surface);
+}
+.person-relation-pair {
+  font-weight: 600;
+}
+.person-relation-pair .selected {
+  color: var(--accent);
+}
+.person-relations :is(del, p) {
+  margin: 0;
+  white-space: pre-wrap;
+  font-size: 13px;
+}
+.person-relations del {
+  color: var(--muted);
+}

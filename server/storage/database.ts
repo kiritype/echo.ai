@@ -238,7 +238,12 @@ function migrateRelationIds(db: DatabaseSync) {
 // Called within the same BEGIN IMMEDIATE as first-run initialization.
 export function initializeDatabase(db: DatabaseSync) {
   const existing = currentVersion(db)
-  if (existing !== version) {
+  // The local v4 preview extended v3 without changing its core tables.
+  // Keep the original version and its extra tables intact, including on the next open.
+  if (existing === 4) {
+    if (!db.prepare("SELECT 1 FROM pragma_table_info('scene_illustrations') WHERE name='scene_id'").get())
+      throw Error('이 시험용 데이터베이스는 호환되지 않습니다. 원래 버전에서 만든 백업을 확인하세요.')
+  } else if (existing !== version) {
     if (existing < 0 || existing > version) throw new Error('더 새로운 Echo에서 만든 데이터베이스입니다.')
     if (existing === 0) {
       if (legacy(db)) migrate(db)

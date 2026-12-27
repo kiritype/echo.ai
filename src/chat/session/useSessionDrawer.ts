@@ -1,3 +1,5 @@
+import { readDevicePreference, saveDevicePreference } from '../../shared/devicePreferences.ts'
+import { t } from '../../i18n/index.ts'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { Bot } from '../../../shared/types.ts'
 import type { SessionState } from './SessionPanel.tsx'
@@ -18,8 +20,8 @@ export function initialTab(bot: Bot, saved: string | null): SessionTab {
 export function useSessionDrawer(savingCast: boolean, bot: Bot) {
   const [full, focus] = useState(false)
   const [wide, setWide] = useState(() => matchMedia(pinWidth).matches)
-  const [pinned, setPinned] = useState(() => localStorage.getItem(pinKey) !== 'false')
-  const [lastTab, remember] = useState<SessionTab>(() => initialTab(bot, localStorage.getItem(tabKey)))
+  const [pinned, setPinned] = useState(() => readDevicePreference(pinKey) !== 'false')
+  const [lastTab, remember] = useState<SessionTab>(() => initialTab(bot, readDevicePreference(tabKey)))
   const [tab, setTab] = useState<SessionTab | undefined>(() => (wide && pinned ? lastTab : undefined))
   const returnTo = useRef<HTMLElement | null>(null)
   const [panelState, setPanelState] = useState<SessionState>('clean')
@@ -38,7 +40,7 @@ export function useSessionDrawer(savingCast: boolean, bot: Bot) {
           composer?.querySelector<HTMLButtonElement>('button[aria-expanded="true"]') ?? origin
       }
       remember(next)
-      if (wide && !full) localStorage.setItem(tabKey, roomSection(next))
+      if (wide && !full) saveDevicePreference(tabKey, roomSection(next))
       if (next === tab && (next === 'searchChat' || next === 'tier')) {
         // Repeating a shortcut doesn't re-run the panel's tab-change effect.
         const option = document.querySelector<HTMLElement>('#session-settings [data-option="' + next + '"]')
@@ -67,11 +69,11 @@ export function useSessionDrawer(savingCast: boolean, bot: Bot) {
   }, [full, pinned, hasDraft, savingCast, lastTab])
   function pin(value: boolean) {
     setPinned(value)
-    localStorage.setItem(pinKey, String(value))
+    saveDevicePreference(pinKey, String(value))
   }
   function closeDrawer() {
     if (panelState === 'busy' || savingCast) return
-    if (hasDraft && !confirm('채팅방 설정에서 저장하지 않은 변경을 버리고 닫을까요?')) return
+    if (hasDraft && !confirm(t('session.panel.confirmDiscard'))) return
     if (docked) pin(false)
     setPanelState('clean')
     setTab(undefined)

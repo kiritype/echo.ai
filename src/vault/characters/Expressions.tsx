@@ -1,3 +1,4 @@
+import { t } from '../../i18n/index.ts'
 import { useRef, useState } from 'react'
 import { Check, ImagePlus, Trash2 } from 'lucide-react'
 import type { ActorCard, Expression } from '../../../shared/characters/actors.ts'
@@ -38,7 +39,7 @@ export function Expressions({ card, edit, images }: { card: ActorCard; edit: Edi
         multiple
         type="file"
         accept={imageAccept}
-        aria-label="표정 이미지 선택"
+        aria-label={t('character.expression.select')}
         onChange={(e) => {
           add(Array.from(e.target.files ?? []))
           e.target.value = ''
@@ -64,20 +65,20 @@ export function Expressions({ card, edit, images }: { card: ActorCard; edit: Edi
       >
         <ImagePlus size={20} />
         <span>
-          {dragging ? '여기에 놓으세요' : '표정 이미지 추가'}
-          <small>여러 장을 선택하거나 끌어 놓으세요. 한 장당 최대 10MB · {expressions.length}/100장</small>
+          {dragging ? t('gallery.dropHere') : t('character.expression.add')}
+          <small>{t('character.expression.dropHint', expressions.length)}</small>
         </span>
       </button>
       {current && (
         <>
           <div className="ci-thumbnails">
             {expressions.map((image, i) => {
-              const label = expressionLabel(image) || '이름 필요'
+              const label = expressionLabel(image) || t('vault.actorPreview.missingName')
               return (
                 <button
                   type="button"
                   key={image.id}
-                  aria-label={`표정 ${i + 1} · ${label}`}
+                  aria-label={t('character.expression.numbered', i + 1, label)}
                   title={label}
                   aria-pressed={image === current}
                   onClick={() => select(image.id)}
@@ -90,34 +91,38 @@ export function Expressions({ card, edit, images }: { card: ActorCard; edit: Edi
             })}
           </div>
           <div className="ci-edit">
-            <img className="ci-preview" src={current.url} alt={expressionLabel(current) || '선택한 표정'} />
+            <img
+              className="ci-preview"
+              src={current.url}
+              alt={expressionLabel(current) || t('character.expression.selected')}
+            />
             <div className="fields">
               <label className="field">
-                표정
+                {t('character.expression.expression')}
                 <input
                   value={current.emotion}
                   maxLength={60}
-                  placeholder="미소"
+                  placeholder={t('character.expression.expressionExample')}
                   onChange={(e) => change({ emotion: e.target.value })}
                 />
               </label>
               <label className="field">
-                의상
+                {t('character.expression.outfit')}
                 <input
                   value={current.outfit}
                   maxLength={60}
-                  placeholder="교복"
+                  placeholder={t('character.expression.outfitExample')}
                   onChange={(e) => change({ outfit: e.target.value })}
                 />
               </label>
             </div>
             <label className="field ci-hint">
-              이미지를 사용할 상황
+              {t('character.expression.usage')}
               <textarea
                 rows={3}
                 value={current.description}
                 maxLength={500}
-                placeholder="오랜 친구를 만나 반갑게 인사할 때"
+                placeholder={t('character.expression.usageExample')}
                 onChange={(e) => change({ description: e.target.value })}
               />
             </label>
@@ -126,12 +131,12 @@ export function Expressions({ card, edit, images }: { card: ActorCard; edit: Edi
             <button
               type="button"
               onClick={() => {
-                if (confirm('이 표정 이미지를 원본에서 뺄까요? 이미 추가한 작품과 채팅방에는 남습니다.'))
+                if (confirm(t('character.expression.confirmRemove')))
                   edit({ expressions: expressions.filter((e) => e !== current) })
               }}
             >
               <Trash2 size={15} />
-              표정 삭제
+              {t('character.expression.delete')}
             </button>
             <button
               type="button"
@@ -139,15 +144,14 @@ export function Expressions({ card, edit, images }: { card: ActorCard; edit: Edi
               disabled={card.avatar === current.url}
               onClick={() => edit({ avatar: current.url })}
             >
-              {card.avatar === current.url ? '현재 프로필 사진' : '프로필 사진으로'}
+              {card.avatar === current.url
+                ? t('character.expression.currentAvatar')
+                : t('character.expression.useAsAvatar')}
             </button>
           </div>
         </>
       )}
-      <small>
-        이미지마다 표정이나 의상을 적어 주세요. 모델에는 이미지 파일을 전송하지 않고, 작품의 출력 형식에 맞을
-        때 참조키와 설명을 전달합니다.
-      </small>
+      <small>{t('character.expression.modelHint')}</small>
     </div>
   )
 }

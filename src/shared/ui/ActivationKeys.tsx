@@ -1,3 +1,4 @@
+import { t } from '../../i18n/index.ts'
 import { useId, useRef, useState } from 'react'
 import { RotateCcw, X } from 'lucide-react'
 import { activationKeywords, characterNameKey } from '../../../shared/types.ts'
@@ -64,7 +65,7 @@ export function ActivationKeys({ name, keywords = [], includeName, always, chang
   return (
     <div className="field activation-keys">
       <div className="activation-head">
-        <label htmlFor={id}>호출 키워드</label>
+        <label htmlFor={id}>{t('library.activationKeywords')}</label>
         {includeName === false && !draft?.editing && (
           <button
             type="button"
@@ -75,7 +76,7 @@ export function ActivationKeys({ name, keywords = [], includeName, always, chang
             }}
           >
             <RotateCcw size={13} />
-            이름 다시 넣기
+            {t('library.restoreName')}
           </button>
         )}
       </div>
@@ -85,17 +86,19 @@ export function ActivationKeys({ name, keywords = [], includeName, always, chang
             <span key={word} className={automatic && i === 0 ? 'activation-name' : ''}>
               <button
                 type="button"
-                title={word + ' 수정'}
-                aria-label={word + ' 수정'}
+                title={word + t('common.editSuffix')}
+                aria-label={word + t('common.editSuffix')}
                 onClick={() => edit(word)}
               >
                 <bdi>{word}</bdi>
-                {automatic && i === 0 && <small>{repeated ? '이름 + 직접 입력' : '이름'}</small>}
+                {automatic && i === 0 && (
+                  <small>{repeated ? t('library.nameAndCustomKeyword') : t('common.name')}</small>
+                )}
               </button>
               <button
                 type="button"
-                title={word + ' 삭제'}
-                aria-label={word + ' 삭제'}
+                title={word + t('common.deleteSuffix')}
+                aria-label={word + t('common.deleteSuffix')}
                 onClick={() => {
                   setDraft(undefined)
                   change(removeActivationKey(name, keys, word))
@@ -111,7 +114,7 @@ export function ActivationKeys({ name, keywords = [], includeName, always, chang
         ref={input}
         id={id}
         value={value}
-        placeholder="쉼표 또는 Enter로 구분"
+        placeholder={t('library.keywordSeparatorHint')}
         aria-invalid={invalid}
         aria-describedby={id + '-tip'}
         onChange={(e) => type(e.target.value)}
@@ -141,18 +144,18 @@ export function ActivationKeys({ name, keywords = [], includeName, always, chang
       />
       <small id={id + '-tip'}>
         {draft?.editing
-          ? '키워드 수정 중 · Enter로 완료, Esc로 취소'
+          ? t('library.editingKeywordHint')
           : always
-            ? '항상 포함 중에는 키워드와 관계없이 설정을 보냅니다.'
+            ? t('library.alwaysActiveHint')
             : !chips.length && !value.trim()
               ? includeName !== false && !name.trim()
-                ? '이름을 입력하면 첫 키워드로 들어갑니다.'
-                : '호출 키워드가 없어 자동으로 불러오지 않습니다.'
+                ? t('library.firstKeywordHint')
+                : t('library.noActivationKeywords')
               : repeated
-                ? '직접 넣은 키워드는 이름을 바꿔도 남습니다. ×를 누르면 겹친 키워드를 함께 지웁니다.'
-                : '키워드를 눌러 수정하세요. 이름 표시가 있는 키워드만 이름 변경을 따릅니다.'}
+                ? t('library.customKeywordRemovalHint')
+                : t('library.keywordEditingHint')}
       </small>
-      {invalid && <small role="alert">각 키워드를 100자 이내로 줄여 주세요.</small>}
+      {invalid && <small role="alert">{t('library.keywordLength')}</small>}
     </div>
   )
 }

@@ -1,3 +1,4 @@
+import { t } from '../../i18n/index.ts'
 import type { RefObject } from 'react'
 import { UserRound, X } from 'lucide-react'
 import type { ActorCard, ActorLibrary } from '../../../shared/characters/actors.ts'
@@ -30,19 +31,19 @@ export function ActorIdentity({ card, folders, nameInput, label, edit, images }:
       <div className="stack">
         <div className="fields">
           <label className="field">
-            이름
+            {t('common.name')}
             <input
               ref={nameInput}
               value={card.name}
               maxLength={100}
               onChange={(e) => edit({ name: e.target.value })}
-              placeholder="캐릭터 이름"
+              placeholder={t('character.name')}
             />
           </label>
           <label className="field">
-            폴더
+            {t('vault.folder.label')}
             <select value={card.folderId ?? ''} onChange={(e) => edit({ folderId: e.target.value || null })}>
-              <option value="">미분류</option>
+              <option value="">{t('common.uncategorized')}</option>
               {folders.map((f) => (
                 <option key={f.id} value={f.id}>
                   {f.name}
@@ -53,16 +54,17 @@ export function ActorIdentity({ card, folders, nameInput, label, edit, images }:
         </div>
         {card.name.trim() && label && label !== card.name && (
           <small>
-            <strong>{label}</strong> · 같은 이름의 캐릭터는 대괄호 안의 코드로 구분합니다.
+            <strong>{label}</strong>
+            {' ' + t('vault.actor.namesakeHint')}
           </small>
         )}
         <div className="row">
-          <Picker label="사진 선택" pick={(file) => images([file])} />
+          <Picker label={t('persona.choosePhoto')} pick={(file) => images([file])} />
           {card.avatar && (
             <button
               type="button"
               className="icon"
-              aria-label="사진 지우기"
+              aria-label={t('vault.actor.clearPhoto')}
               onClick={() => edit({ avatar: '' })}
             >
               <X size={15} />

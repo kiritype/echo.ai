@@ -40,6 +40,9 @@
   padding-bottom: 12px;
   word-break: keep-all;
 }
+.actor-cols:has(> .actor-details:only-child) {
+  grid-template-columns: minmax(0, 1fr);
+}
 .actor-cols {
   display: flex;
   gap: 16px;

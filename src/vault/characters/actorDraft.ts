@@ -1,3 +1,4 @@
+import { t, localizeMessage } from '../../i18n/index.ts'
 import { actorProfile, type ActorCard, type Expression } from '../../../shared/characters/actors.ts'
 import { newActivation } from '../../../shared/types.ts'
 import { cleanAliases, invalidAliases, speakerAliasesHint } from '../../../shared/chat/speakers.ts'
@@ -64,15 +65,18 @@ export function validateDraft(card: ActorCard | undefined, links: Links | undefi
   const keywords = card?.keywords.map((k) => k.trim()).filter(Boolean) ?? []
   const missing = card?.expressions.findIndex((e) => !expressionLabel(e)) ?? -1
   const issue = !card?.name.trim()
-    ? '캐릭터 이름을 입력하세요.'
+    ? t('vault.actorValidation.nameRequired')
     : card.description.length > markdownLimit
-      ? '마크다운을 70,000자 이내로 줄여 주세요.'
+      ? t('vault.actorValidation.markdownTooLong')
       : !links
-        ? '이미지 목록을 확인해 주세요.'
+        ? t('vault.actorValidation.invalidImages')
         : keywords.length > 50 || keywords.some((k) => k.length > 100)
-          ? '키워드는 각 100자, 최대 50개까지 입력하세요.'
+          ? t('vault.actorValidation.keywordLimit')
           : missing >= 0
-            ? `${missing + 1}번째 이미지에 표정이나 의상을 입력하세요.`
+            ? t('vault.actorValidation.expressionRequired', missing + 1)
             : ''
-  return { keywords, issue: issue || (invalidAliases(card?.speakerAliases) ? speakerAliasesHint : '') }
+  return {
+    keywords,
+    issue: issue || (invalidAliases(card?.speakerAliases) ? localizeMessage(speakerAliasesHint) : ''),
+  }
 }

@@ -125,7 +125,7 @@ test('a stale editor cannot replace newer room records or enqueue a summary', as
   const { req, room, path, calls, jobs } = await fixture(t)
   for (const operation of ['edit', 'prefs', 'memory', 'summarize']) {
     const rejected = await req(path + '/' + operation, { baseUpdated: room.updated - 1, background: true })
-    assert.equal(rejected.status, 400)
+    assert.equal(rejected.status, operation === 'prefs' || operation === 'memory' ? 409 : 400)
     assert.match((await rejected.json()).error, /변경되었습니다/)
   }
   assert.deepEqual(await jobs(), [])
@@ -199,9 +199,9 @@ test('leaving a stream and reconnecting during both stages commits one answer an
   await viewer.cancel()
   assert.equal((await req(path + '/send', { count: room.count, retry: false, content: '두 번' })).status, 400)
   assert.equal((await req(path + '/delete', { baseUpdated: room.updated })).status, 400)
-  const cast = await req(path + '/cast', { ids: ['lead'], enabled: false, baseUpdated: room.updated })
-  assert.equal(cast.status, 400)
-  assert.match((await cast.json()).error, /생성 중/)
+  const cast = await req(path + '/cast', { ids: ['second'], enabled: false, baseUpdated: room.updated })
+  assert.equal(cast.status, 200)
+  assert.deepEqual((await cast.json()).disabledCharacterIds, ['second'])
   await read('settings', {
     ...settings,
     memory: { ...settings.memory, model: 'other' },
@@ -224,6 +224,8 @@ test('leaving a stream and reconnecting during both stages commits one answer an
     ['writer', 'recorder'],
   )
   assert.doesNotMatch(calls[1].messages[0].content, /바뀐 지침/)
+  assert.ok(!JSON.parse(calls[1].messages[1].content).participants.includes('제로'))
+  assert.deepEqual(end.prefs.disabledCharacterIds, ['second'])
   assert.equal(end.count, room.count + 2)
   assert.equal(end.processed, end.count)
   assert.equal(end.memory.summary, '첫 기록')
@@ -235,6 +237,86 @@ test('leaving a stream and reconnecting during both stages commits one answer an
     JSON.stringify(db.db.prepare('SELECT body FROM room_jobs').all()),
     /가입력|중간 답변|apiKey|첫 기록/,
   )
+})
+
+for (const changed of [true, false]) {
+  test(
+    'enabling automatic recording mid-answer checks and reserves its connection, changed=' + changed,
+    async (t) => {
+      const { room, settings, read, req, send, path, reply, stage, jobs, calls } = await fixture(t)
+      const initial = {
+        ...settings,
+        interval: 0,
+        memory: { ...settings.memory, baseUrl: settings.memory.baseUrl + '/record' },
+      }
+      const next = { ...initial, memory: { ...initial.memory, baseUrl: initial.memory.baseUrl + '/other' } }
+      await read('settings', initial)
+      await send()
+      await until(() => calls.length === 1)
+      if (changed) await read('settings', next)
+      await read(path + '/prefs', {
+        baseUpdated: room.updated,
+        title: room.title,
+        prefs: { ...room.prefs, memoryInterval: 1 },
+      })
+      await reply(0, '답변')
+      await until(async () => calls.length > 1 || (await jobs())[0].stage === 'done')
+      if (changed) {
+        assert.equal(calls.length, 1)
+        assert.match((await jobs())[0].issue ?? '', /연결/)
+        assert.equal((await read(path)).processed, room.processed)
+      } else {
+        assert.equal((await req('settings', next)).status, 400)
+        await reply(1, recorded)
+        await stage('done')
+        assert.equal((await read(path)).memory.summary, '첫 기록')
+        await read('settings', next)
+      }
+      assert.equal((await read(path)).count, room.count + 2)
+    },
+  )
+}
+
+test('retry discards the superseded record but keeps edits saved while waiting for the new answer', async (t) => {
+  const { room, req, read, send, stage, path, reply } = await fixture(t)
+  await send()
+  await reply(0, '원래 대답')
+  await reply(1, recorded)
+  await stage('done')
+  const before = await read(path)
+  assert.equal(before.memory.facts.length, 1)
+  const retry = await req(path + '/send', {
+    background: true,
+    retry: true,
+    content: '',
+    count: before.count,
+    baseUpdated: before.updated,
+    retryMessageId: before.messageIds!.at(-1),
+  })
+  assert.equal(retry.status, 202)
+  const saved = await read(path + '/memory', {
+    baseUpdated: before.updated,
+    processed: before.processed,
+    memory: {
+      ...before.memory,
+      summary: '다시 생성 중에 쓴 메모',
+      relations: [{ ...before.memory.relations[0], label: '사용자 지정' }],
+    },
+  })
+  await reply(2, '다른 답변')
+  await stage('memory')
+  const committed = await read(path)
+  assert.equal(committed.count, room.count + 2)
+  assert.equal(committed.messages.at(-1)?.content, '중간다른 답변')
+  assert.equal(committed.memory.facts.length, 0)
+  assert.deepEqual(committed.memory.relations, saved.memory.relations)
+  assert.equal(committed.memory.summary, saved.memory.summary)
+  await reply(3, recorded)
+  await stage('done')
+  const after = await read(path)
+  assert.equal(after.memory.summary, saved.memory.summary)
+  assert.deepEqual(after.memory.relations, saved.memory.relations)
+  assert.equal(after.processed, after.count)
 })
 
 test('stopping an old request cannot interrupt another. A cancelled queued room never takes a GPU slot', async (t) => {

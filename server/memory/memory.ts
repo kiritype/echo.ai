@@ -93,6 +93,7 @@ function imageMarkdown({ name }: Bot['images'][number]) {
 }
 
 type ContextOptions = {
+  useWorkTitle?: boolean
   openingNames?: NameRange[]
   emptyDraft?: boolean
   distinguishNamesakes?: boolean
@@ -174,7 +175,7 @@ export function buildContext(bot: Bot, memory: Memory, original: Turn[], options
   })
   const distinguishNamesakes = options.distinguishNamesakes === true
   const internalLabels = characterLabels(bot.characters, userName)
-  const directory = participantDirectory(bot, userName, internalLabels, true)
+  const directory = participantDirectory(bot, userName, internalLabels, true, options)
   const labels = displayNames(bot.characters, distinguishNamesakes, userName, internalLabels)
   const enabled = bot.characters.filter((c) => c.enabled !== false)
   const byId = new Map(enabled.map((c) => [c.id, c]))
@@ -235,7 +236,7 @@ export function buildContext(bot: Bot, memory: Memory, original: Turn[], options
         ? [
             '[등장인물] ' + labels.get(c.id),
             c.role && '[이번 배역] ' + render(profileText(c, c.role), c.name),
-            '[기본 설정] ' + render(profileText(c, c.description), c.name),
+            c.description && '[기본 설정] ' + render(profileText(c, c.description), c.name),
           ]
             .filter(Boolean)
             .join('\n')
@@ -591,7 +592,7 @@ export function buildContext(bot: Bot, memory: Memory, original: Turn[], options
   const sceneNames = new Set(
     enabled.filter((c) => activatedCharacters.has(c.id)).map((c) => normalize(labels.get(c.id)!)),
   )
-  const relations = visibleRelations(bot, memory, userName, internalLabels, distinguishNamesakes, directory)
+  const relations = visibleRelations(bot, memory, userName, internalLabels, distinguishNamesakes, directory, options)
     .filter(
       (r) =>
         !bot.initialRelations?.length ||

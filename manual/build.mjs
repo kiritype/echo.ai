@@ -1,4 +1,4 @@
-import { copyFile, readFile, writeFile, mkdir, readdir } from 'node:fs/promises'
+import { copyFile, readFile, writeFile, mkdir, readdir, lstat, unlink } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
 import { Marked } from 'marked'
@@ -332,6 +332,8 @@ ${pictureGuides(page, index)}
 </body></html>`
 }
 const output = pages.map(renderPage)
+await mkdir(out, { recursive: true })
+if (!(await lstat(out)).isDirectory()) throw Error('manual/dist 경로를 확인하세요.')
 await mkdir(join(out, 'images'), { recursive: true })
 const assets = [
   ['manual.css', 'manual.css'],
@@ -342,7 +344,7 @@ const assets = [
   ['../node_modules/pretendard/dist/LICENSE.txt', 'font-license.txt'],
   ['../node_modules/lucide-react/LICENSE', 'icons-license.txt'],
 ]
-// Fail closed on leftovers so removed chapters cannot be included in a published folder.
+// Fail closed on leftovers so retired chapters cannot enter the offline manual.
 const expected = new Set([
   'images',
   'search-data.js',
@@ -354,6 +356,11 @@ for (const [folder, names] of [
   [join(out, 'images'), images],
 ]) {
   for (const file of await readdir(folder, { withFileTypes: true })) {
+    // Older builds generated this public catalog alongside the HTML.
+    if (folder === out && file.name === 'model-catalog-v1.json' && file.isFile()) {
+      await unlink(join(out, file.name))
+      continue
+    }
     if (
       !names.has(file.name) ||
       !(folder === out && file.name === 'images' ? file.isDirectory() : file.isFile())
