@@ -107,6 +107,20 @@ export function UsageSummary({ total }: { total: UsageTotals }) {
           </strong>
         )}
       </div>
+      {total.routerSearches > 0 && (
+        <p className="hint">
+          {t('usage.routerSearchCount', count(total.routerSearches))}
+          {' · '}
+          {total.routerCounted
+            ? t('context.search.routerQueries', count(total.routerQueries))
+            : t('context.search.unknownQueryCount')}
+          {total.routerCounted > 0 &&
+            total.routerCounted < total.routerSearches &&
+            t('context.receipt.sampleRatio', count(total.routerCounted), count(total.routerSearches))}
+          {' · '}
+          {t('context.search.routerCost')}
+        </p>
+      )}
       {total.searches > 0 && (
         <p className="hint">
           {t('usage.webSearchCount', count(total.searches))}

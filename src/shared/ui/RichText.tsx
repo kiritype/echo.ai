@@ -516,6 +516,7 @@ export const RichText = memo(function RichText({
   nameRanges,
   snapshot,
   replyId,
+  replyVersion,
   streaming = false,
   speakers,
   dialogue = true,
@@ -526,6 +527,7 @@ export const RichText = memo(function RichText({
   nameRanges?: NameRange[]
   snapshot?: AssetBinding[]
   replyId?: string
+  replyVersion?: string
   streaming?: boolean
   speakers?: SpeakerDisplay
   dialogue?: boolean
@@ -539,7 +541,12 @@ export const RichText = memo(function RichText({
       const image = replyId
         ? (href: string) => {
             const ref = 'asset:reply-' + crypto.randomUUID()
-            const path = '/api/reply-images/' + encodeURIComponent(replyId) + '/' + replies.size
+            const path =
+              '/api/reply-images/' +
+              encodeURIComponent(replyId) +
+              '/' +
+              replies.size +
+              (replyVersion ? '?version=' + encodeURIComponent(replyVersion) : '')
             replies.set(ref, { id: replyId, href, path, streaming })
             return ref
           }
@@ -551,7 +558,17 @@ export const RichText = memo(function RichText({
     } catch {
       return null
     }
-  }, [content, bot.title, bot.components, userName, nameRanges, replyId, speakers?.format, streaming])
+  }, [
+    content,
+    bot.title,
+    bot.components,
+    userName,
+    nameRanges,
+    replyId,
+    replyVersion,
+    speakers?.format,
+    streaming,
+  ])
   return (
     <div className="echo-rich">
       {rendered ? (

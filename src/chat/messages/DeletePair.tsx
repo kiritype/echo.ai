@@ -63,6 +63,9 @@ export function DeletePair({
           ))}
         </div>
         <p>{t('chat.deletePairPermanent')}</p>
+        {(room.answerVersions?.[answerId]?.total ?? 0) > 1 && (
+          <p className="error">{t('chat.versions.delete', room.answerVersions![answerId].total)}</p>
+        )}
         {reset && <p className="error">{t('chat.deletePairMemoryEffect')}</p>}
         <p className="hint">{t('chat.deletePairScope')}</p>
         {problem && (

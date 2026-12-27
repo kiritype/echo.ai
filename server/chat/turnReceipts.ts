@@ -44,7 +44,9 @@ const answers = `SELECT a.id, a.position FROM turns a
 export function linkAnswer(db: DatabaseSync, roomId: string, receipt: TokenReceipt): TokenReceipt {
   if (receipt.failed || receipt.kind === 'memory') return receipt
   const row = db.prepare(answers + ' AND a.position=?').get(roomId, receipt.position)
-  return row ? { ...receipt, messageId: String(row.id) } : { ...receipt, detached: true }
+  if (!row) return { ...receipt, detached: true }
+  const version = db.prepare('SELECT id FROM answer_versions WHERE answer_id=? AND selected=1').get(row.id)
+  return { ...receipt, messageId: String(row.id), answerVersionId: String(version?.id ?? row.id) }
 }
 
 // Old releases could only append or replace at the same position. Resolve their

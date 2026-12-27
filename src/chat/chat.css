@@ -312,6 +312,21 @@
   background: var(--soft);
   color: var(--text);
 }
+.composer .send.continue {
+  width: auto;
+  border-radius: 18px;
+  padding: 0 12px;
+  white-space: nowrap;
+  font-size: 0.82rem;
+  font-weight: 600;
+}
+.turn.user .continue-marker {
+  display: block;
+  margin-bottom: 4px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--muted);
+}
 .down {
   position: absolute;
   left: 50%;

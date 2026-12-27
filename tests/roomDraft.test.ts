@@ -6,6 +6,7 @@ import type { MemorySnapshot } from '../shared/types.ts'
 import { ConflictError } from '../src/shared/api/api.ts'
 import { latestRoom, mergeGuests, mergeMemory, mergeSession, saveRoomEdit } from '../src/chat/roomDraft.ts'
 import { sessionDraft } from '../src/chat/session/sessionDraft.ts'
+import { vertexUrl } from '../shared/models/vertexTarget.ts'
 
 function fixture() {
   const store = new Store(':memory:')
@@ -43,6 +44,30 @@ test('a settings draft keeps other notes, title, participants and new defaults a
   assert.ok(off)
   assert.equal(sessionDraft(room, off, { autoRegisterCharacters: true }), undefined)
   assert.equal(sessionDraft(room, undefined, { useWorkTitle: false })?.prefs.useWorkTitle, false)
+})
+
+test('turning Vertex search on then off clears an otherwise unchanged room draft', () => {
+  const room = fixture()
+  room.prefs.searchChat = true
+  const on = sessionDraft(room, undefined, {
+    vertexSearchChat: { connectionId: 'vtx', baseUrl: vertexUrl('echo-example', 'global') },
+  })
+  assert.ok(on)
+  assert.equal(on.prefs.searchChat, true)
+  assert.equal(sessionDraft(room, on, { vertexSearchChat: false }), undefined)
+})
+
+test('OpenRouter search changes stay in the room draft and clearing them preserves Google search', () => {
+  const room = fixture()
+  room.prefs.searchChat = true
+  const on = sessionDraft(room, undefined, { openRouterSearchChat: { connectionId: 'or', engine: 'auto' } })
+  assert.ok(on)
+  const changed = sessionDraft(room, on, { openRouterSearchChat: { connectionId: 'or', engine: 'exa' } })
+  assert.ok(changed)
+  assert.deepEqual(changed.prefs.openRouterSearchChat, { connectionId: 'or', engine: 'exa' })
+  assert.equal(changed.prefs.searchChat, true)
+  assert.equal(room.prefs.openRouterSearchChat, undefined)
+  assert.equal(sessionDraft(room, changed, { openRouterSearchChat: false }), undefined)
 })
 
 test('automatic recording preserves local edits, new evidence, ID binding and the processed position', () => {

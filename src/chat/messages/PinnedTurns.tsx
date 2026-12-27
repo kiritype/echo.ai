@@ -145,7 +145,7 @@ export function PinnedTurnList({
         {total !== undefined && <strong>{t('chat.pinnedTokenEstimate', number(total))}</strong>}
         {context && (
           <small>
-            {input.trim() ? t('chat.currentInputEstimate') : t('chat.nextInputEstimate')} ·{' '}
+            {input.trim() ? t('chat.currentInputEstimate') : t('chat.continueStory')} ·{' '}
             {!shortfall && t('chat.totalInputEstimate', number(context.estimatedTokens))}
             {t('chat.inputTokenLimit', number(context.inputLimit ?? settings.contextSize))}
           </small>

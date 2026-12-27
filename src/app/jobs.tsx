@@ -102,6 +102,7 @@ export function useJobResult(
 // Each room can have one retry target in this tab. Room navigation unmounts
 // Chat, so only discard a draft after seeing its own room's target change.
 type RetryDraft = {
+  versionId?: string
   inputId: string
   answerId: string
   input: string
@@ -119,6 +120,7 @@ export function getRetryDraft(room: Room) {
   if (
     draft &&
     draft.answerId === target?.answerId &&
+    draft.versionId === room.answerVersions?.[target.answerId]?.id &&
     draft.inputId === target.inputId &&
     draft.input === room.messages.at(-2)?.content &&
     draft.answer === room.messages.at(-1)?.content
@@ -131,6 +133,7 @@ export function putRetryDraft(room: Room, text?: string) {
     retryDrafts.set(room.id, {
       inputId: target.inputId,
       answerId: target.answerId,
+      versionId: room.answerVersions?.[target.answerId]?.id,
       input: room.messages[target.pos].content,
       answer: room.messages[target.pos + 1].content,
       text,
@@ -156,7 +159,7 @@ export function useRetryDraft(room: Room) {
 }
 
 // Keep choices in this tab. IDs survive a reroll, so validate both texts as well.
-type OnceChoice = { id: string; input: string; answer: string; turn: number }
+type OnceChoice = { id: string; input: string; answer: string; turn: number; versionId?: string }
 type OnceDraft = { choices: OnceChoice[]; jobId?: string }
 const onceDrafts = new Map<string, OnceDraft>()
 function choicesFor(room: Room, ids: string[]) {
@@ -171,6 +174,7 @@ function choicesFor(room: Room, ids: string[]) {
         id,
         input: room.messages[i].content,
         answer: room.messages[i + 1].content,
+        versionId: room.answerVersions?.[id]?.id,
         turn,
       })
   }
@@ -182,7 +186,10 @@ function validChoices(room: Room, draft: OnceDraft) {
     draft.choices.map((c) => c.id),
   )
   return live.filter((c) =>
-    draft.choices.some((old) => c.id === old.id && c.input === old.input && c.answer === old.answer),
+    draft.choices.some(
+      (old) =>
+        c.id === old.id && c.versionId === old.versionId && c.input === old.input && c.answer === old.answer,
+    ),
   )
 }
 export function setOnceRecall(room: Room, ids: string[]) {
@@ -261,7 +268,7 @@ export function putDraft(id: string, value: string, pending?: string) {
   notify()
   if (memoryOnly) return
   try {
-    if (value) sessionStorage.setItem('echo-input-' + id, JSON.stringify(draft))
+    if (value || pending) sessionStorage.setItem('echo-input-' + id, JSON.stringify(draft))
     else sessionStorage.removeItem('echo-input-' + id)
   } catch {
     /* Still retained during in-app navigation. */
@@ -330,6 +337,7 @@ export function useMessageDraft(roomId: string) {
   }
   return {
     input: id ? '' : draft.value,
+    pending: !!id,
     recovery: unknown ? resolve : undefined,
   }
 }
@@ -439,7 +447,7 @@ export async function submitJob(
   room: Room,
   kind: Job['kind'],
   value = '',
-  options: { retryGuidance?: string; allowNoHistory?: boolean } = {},
+  options: { retryGuidance?: string; allowNoHistory?: boolean; continuation?: boolean } = {},
 ) {
   const jobId = crypto.randomUUID()
   const isSend = kind === 'send'
@@ -447,7 +455,8 @@ export async function submitJob(
   const onceIds = once && validChoices(room, once).map((c) => c.id)
   if (once) once.jobId = jobId
   if (kind !== 'summary') posting.add(jobId)
-  if (isSend) putDraft(room.id, value, jobId)
+  // Keep the recovery token but never replace a draft with an automatic prompt.
+  if (isSend) putDraft(room.id, options.continuation ? getDraft(room.id).value : value, jobId)
   const retryDraft = kind === 'retry' && getRetryDraft(room)
   if (retryDraft) {
     retryDrafts.set(room.id, { ...retryDraft, jobId })
@@ -463,6 +472,7 @@ export async function submitJob(
         isSend ? value.trim() : '',
         kind === 'retry' ? (options.retryGuidance ?? '') : undefined,
         onceIds,
+        isSend && options.continuation,
       ),
       allowNoHistory: kind !== 'summary' && options.allowNoHistory ? true : undefined,
     })

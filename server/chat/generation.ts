@@ -15,6 +15,7 @@ import { requestRates, type PromptCache } from '../../shared/models/promptCache.
 import { tierRates } from '../../shared/models/serviceTier.ts'
 import type { Store } from '../storage/store.ts'
 import { requestBudget } from '../../shared/models/modelCatalog.ts'
+import { searchChatPrice } from '../../shared/models/searchChat.ts'
 import { snapshotSchema } from '../storage/schema.ts'
 import type { Work } from './jobs.ts'
 import { assertModelConsent } from '../models/connections.ts'
@@ -22,6 +23,7 @@ import { generate } from '../models/providers.ts'
 import { SearchChat } from '../models/searchChat.ts'
 import type { RecordingOwners } from '../memory/facts.ts'
 import { extractionSchema, mergeExtraction } from '../memory/extraction.ts'
+import { MemoryOutputError } from '../memory/outputError.ts'
 import { participantDirectory } from '../memory/prompt.ts'
 import { tokens } from './transcript.ts'
 import { recordingContext } from './context.ts'
@@ -54,7 +56,9 @@ export async function generateForRoom(
   const memory = kind === 'memory'
   const at = Date.now()
   const requestedTier = spec.route?.requestedTier
-  const search = !memory && spec.route?.searchChat ? new SearchChat() : undefined
+  const searchPrice = !memory && spec.route?.searchChat ? searchChatPrice(model, budget.info) : undefined
+  const engine = !memory && spec.route?.searchChat ? spec.route.routerSearchEngine : undefined
+  const search = searchPrice || engine ? new SearchChat(engine) : undefined
   const standardRates = requestRates(model, budget.info.rates, memory ? undefined : promptCache, at)
   const receipt: TokenReceipt = {
     kind,
@@ -89,7 +93,15 @@ export async function generateForRoom(
   try {
     const text = await work.run(memory ? 'memory' : 'answer', model, () =>
       generate(
-        { ...model, info: budget.info },
+        {
+          ...model,
+          info: budget.info,
+          onMemoryFinish: memory
+            ? (reason) => {
+                receipt.memoryFinish = reason
+              }
+            : undefined,
+        },
         spec.system,
         spec.messages,
         memory ? () => {} : work.delta,
@@ -118,7 +130,7 @@ export async function generateForRoom(
       ),
     )
     receipt.estimatedVisible = tokens(text)
-    if (search) receipt.searchChat = search.usage(model.model)
+    if (search) receipt.searchChat = search.usage(searchPrice)
     work.signal.throwIfAborted()
     let answerId: string | undefined
     const commit = () => {
@@ -132,8 +144,12 @@ export async function generateForRoom(
   } catch (error) {
     // A provider can charge for an empty reply or an unusable memory update.
     // Never invent a usage record for a call that may not have left the queue.
-    if (search) receipt.searchChat = search.usage(model.model)
-    if (Object.keys(receipt.usage).length || search?.searched)
+    if (search) receipt.searchChat = search.usage(searchPrice)
+    if (memory && error instanceof MemoryOutputError) {
+      receipt.memoryFailure = error.failure
+      error.describe(receipt)
+    }
+    if (Object.keys(receipt.usage).length || search?.searched || receipt.memoryFailure)
       db.saveReceipt(roomId, { ...receipt, memoryUpdate: undefined, failed: true })
     throw error
   }

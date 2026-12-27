@@ -7,7 +7,7 @@ import type { Job } from '../../shared/jobs.ts'
 
 // Only server-side answer text can supply the URL. Keep signed CDN parameters
 // out of request paths, logs and browser image src attributes.
-export function savedImage(db: DatabaseSync, id: string, slot: number) {
+export function savedImage(db: DatabaseSync, id: string, slot: number, version?: string) {
   const row = db
     .prepare(
       `
@@ -18,9 +18,10 @@ export function savedImage(db: DatabaseSync, id: string, slot: number) {
     JOIN rooms r ON r.id=a.room_id
     JOIN bots b ON b.id=r.bot_id
     WHERE a.id=? AND a.role='assistant' AND json_extract(r.prefs,'$.externalImages') IS NOT 0
+      AND (? IS NULL OR ?=coalesce((SELECT id FROM answer_versions WHERE answer_id=a.id AND selected=1),a.id))
   `,
     )
-    .get(id)
+    .get(id, version ?? null, version ?? null)
   if (!row) return
   return markdownImage(String(row.content), String(row.names), slot)
 }
@@ -85,7 +86,10 @@ export function registerReplyImages(
       },
       { once: true },
     )
-    const lookup = () => (live ? draftImage(db, live.job, Number(slot)) : savedImage(db, id, Number(slot)))
+    const version = req.query.version
+    if (version !== undefined && typeof version !== 'string') return res.sendStatus(404)
+    const lookup = () =>
+      live ? draftImage(db, live.job, Number(slot)) : savedImage(db, id, Number(slot), version)
     if (active >= 4) {
       if (queue.size >= 64) return res.sendStatus(429)
       await new Promise<void>((resolve) => {

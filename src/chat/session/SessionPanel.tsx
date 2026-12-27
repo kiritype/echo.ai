@@ -177,6 +177,11 @@ export function SessionPanel({
       setError('library.speakerPatternHint')
       return
     }
+    if (prefs.continuePrompt != null && !prefs.continuePrompt.trim()) {
+      setActive('output')
+      setError('session.validation.emptyContinuePrompt')
+      return
+    }
     if (invalidInput) {
       setActive('output')
       setError('session.validation.invalidInputLimit')

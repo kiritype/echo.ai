@@ -1,7 +1,7 @@
 import type { ModelConfig, Provider, Turn } from './models/config.ts'
 import type { ModelReference } from './models/reference.ts'
 import type { PromptCache } from './models/promptCache.ts'
-import type { SearchAttribution } from './models/searchChat.ts'
+import type { SearchAttribution, RouterSearchEngine } from './models/searchChat.ts'
 import type { FlexInfo, FlexTarget, RequestedTier } from './models/serviceTier.ts'
 import type { CostDisplaySettings } from './models/costDisplay.ts'
 import type { InputParts, LoreReport, MemoryUsage, RecallReport, loreCounts } from './chat/tokenReceipt.ts'
@@ -297,7 +297,11 @@ export function copyNote({ id, version, title, content }: VaultItem): Prefs['not
 }
 
 export type Prefs = {
+  continuePrompt?: string | null
   searchChat?: boolean
+  // Existing searchChat grants apply only to AI Studio. Vertex requires a separate opt-in.
+  vertexSearchChat?: { connectionId: string; baseUrl: string } | false
+  openRouterSearchChat?: { connectionId: string; engine: RouterSearchEngine } | false
   autoRegisterCharacters?: boolean
   useWorkTitle?: boolean
   labs?: RoomLabChoices
@@ -362,7 +366,24 @@ export type ContextChunk = TurnChunk & {
   characterIds?: string[]
   states?: { key: string; subject: string; attribute: string; current: boolean }[]
 }
+export type AnswerSelection = {
+  id: string
+  ordinal: number
+  total: number
+  edited?: boolean
+  priorInput?: boolean
+}
+export type AnswerPreview = {
+  updated: number
+  position: number
+  inputId: string
+  current: AnswerSelection
+  version: AnswerSelection & { content: string; assets: AssetBinding[]; model?: string; at?: number }
+}
 export type Room = RoomInfo & {
+  answerVersions?: Record<string, AnswerSelection>
+  // Explicit continue actions, keyed by absolute user message position.
+  continuations?: Record<number, true>
   searchAttributions?: Record<string, SearchAttribution>
   messages: Turn[]
   messageIds?: string[]
@@ -393,6 +414,7 @@ export type Library<T extends CardSummary = Card> = {
 }
 export type ContextRoute = {
   searchChat?: boolean
+  routerSearchEngine?: RouterSearchEngine
   requestedTier?: RequestedTier
   role: 'chat' | 'memory'
   provider: Provider

@@ -265,6 +265,9 @@
 .sp-tier > small[role='status'] {
   color: var(--sp-ink);
 }
+.sp-search-chat > .field {
+  margin-top: 12px;
+}
 .sp-search-chat > small {
   display: block;
   margin-top: 6px;

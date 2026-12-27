@@ -1,4 +1,6 @@
 import { DatabaseSync } from 'node:sqlite'
+import { isDeepStrictEqual } from 'node:util'
+import { captureAnswer, finishAnswer, pageSelections, manualReplay } from './answerVersions.ts'
 import { randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -313,7 +315,11 @@ function initialMemory(bot?: Bot): MemorySnapshot {
   return { memory: { summary: '', facts: [], relations }, processed: 0 }
 }
 const stringify = JSON.stringify
-type TurnScope = { copied?: Room['turnAssets']; available?: AssetBinding[] }
+type TurnScope = {
+  copied?: Room['turnAssets']
+  available?: AssetBinding[]
+  continuations?: Room['continuations']
+}
 
 export class SaveConflict extends Error {}
 
@@ -645,19 +651,24 @@ export class Store {
   private transcript(id: string, start: number, end: number) {
     const rows = this.db
       .prepare(
-        `SELECT t.id,t.role,t.content,c.body AS chunk,a.body AS assets FROM turns t
+        `SELECT t.id,t.role,t.content,c.body AS chunk,a.body AS assets,k.input_id AS continuation FROM turns t
          LEFT JOIN turn_chunks c ON c.answer_id=t.id LEFT JOIN turn_assets a ON a.turn_id=t.id
+         LEFT JOIN turn_continuations k ON k.input_id=t.id
          WHERE t.room_id=? AND t.position>=? AND t.position<? ORDER BY t.position`,
       )
-      .all(id, start, end) as (ChunkRow & { assets: string | null })[]
+      .all(id, start, end) as (ChunkRow & { assets: string | null; continuation: string | null })[]
+    const continued = rows.flatMap((row, i) => (row.continuation ? [[start + i, true]] : []))
     const snapshots = rows.flatMap((row, i) => (row.assets ? [[start + i, JSON.parse(row.assets)]] : []))
     const stored = this.sources.get(id)
     const sources =
       stored && rows.flatMap((row) => (stored.has(row.id) ? [[row.id, stored.get(row.id)]] : []))
+    const answerVersions = pageSelections(this.db, id, start, end)
     const page = {
+      ...(answerVersions && { answerVersions }),
       messages: rows.map(({ role, content }) => ({ role, content })),
       messageIds: rows.map((row) => row.id),
       ...(snapshots.length ? { turnAssets: Object.fromEntries(snapshots) } : {}),
+      ...(continued.length ? { continuations: Object.fromEntries(continued) } : {}),
       ...(sources?.length ? { searchAttributions: Object.fromEntries(sources) } : {}),
     }
     return { rows, page }
@@ -733,17 +744,19 @@ export class Store {
       .prepare('SELECT pos FROM versions WHERE owner=? AND pos>=0 ORDER BY id DESC LIMIT 1')
       .get('room:' + id)
     const saved = readPrefs(String(prefs))
-    const latest = this.db
+    const last = rows.at(-1)
+    const selected = last && page.answerVersions?.[last.id]
+    const latest = selected?.edited ? undefined : this.db
       .prepare(
         `SELECT body FROM token_receipts
       WHERE room_id=? AND json_extract(body,'$.kind') IN ('chat','retry')
+      AND (? IS NULL OR json_extract(body,'$.answerVersionId')=?)
       AND json_extract(body,'$.detached') IS NOT TRUE
       AND json_extract(body,'$.failed') IS NOT TRUE ORDER BY id DESC LIMIT 1`,
       )
-      .get(id)
+      .get(id, selected?.id ?? null, selected?.id ?? null)
     const receipt: TokenReceipt | undefined = latest && JSON.parse(String(latest.body))
     const visible = receipt?.usage.visible ?? receipt?.estimatedVisible
-    const last = rows.at(-1)
     const memory = readMemory(this.db, id, String(summary))
     const previousScene = start
       ? this.previousScene(id, row.botId, start, page.messages, saved.openingNames)
@@ -794,6 +807,31 @@ export class Store {
       .prepare('SELECT value FROM versions WHERE owner=? AND pos BETWEEN 0 AND ? ORDER BY id DESC LIMIT 1')
       .get('room:' + room.id, count)
     return row ? JSON.parse(String(row.value)) : initialMemory()
+  }
+  beforeAnswer(room: Room, pos: number) {
+    return manualReplay(this.db, room.id, pos)(this.at(room, pos))
+  }
+  // The job commits this together with the receipt. A selection makes no call
+  // and changes the selected row without creating another candidate.
+  replaceAnswer(room: Room, answer: Turn, scope: TurnScope, versionId?: string) {
+    return this.write(() => {
+      const pair = lastPair(room)
+      if (!pair || answer.role !== 'assistant') throw new Error('마지막 답변을 확인하세요.')
+      const pos = pair.pos + 1
+      const current = captureAnswer(this.db, room.id, pair.answerId)
+      if (current.id !== (room.answerVersions?.[pair.answerId]?.id ?? pair.answerId))
+        throw new SaveConflict('대화가 변경되었습니다. 다시 확인해 주세요.')
+      const replay = manualReplay(this.db, room.id, pos)
+      this.replaceAfter(room.id, pos, [answer], scope)
+      finishAnswer(this.db, pair.answerId, versionId)
+      const after = this.room(room.id)
+      // Rebase on the cleaned state so removed guests cannot regain stale IDs.
+      const restored = replay(after)
+      if (!isDeepStrictEqual(restored.memory, after.memory)) {
+        this.saveMemory(after, restored, '답변 변경 시 직접 편집 유지', 'replay')
+        return { base: after.memory, saved: restored.memory }
+      }
+    })
   }
   start(bot: Bot, selection: string | RoomSelection = {}): Room {
     const options = typeof selection === 'string' ? { openingId: selection } : selection
@@ -847,7 +885,12 @@ export class Store {
           excludedAutoNames: source ? [...excludedNames(this.db, source.id)] : undefined,
         }),
       )
-    this.replaceAfter(id, 0, turns, source ? { copied: source.turnAssets ?? {} } : undefined)
+    this.replaceAfter(
+      id,
+      0,
+      turns,
+      source ? { copied: source.turnAssets ?? {}, continuations: source.continuations } : undefined,
+    )
     writeMemory(this.db, id, memory)
     if (source) {
       copyChunks(this.db, id, source, original.memory, memory.memory)
@@ -861,13 +904,20 @@ export class Store {
         )
         .run(id, source.id)
       const history = this.db
-        .prepare('SELECT date,note,value,pos FROM versions WHERE owner=? AND pos BETWEEN 0 AND ? ORDER BY id')
+        .prepare('SELECT id,date,note,value,pos FROM versions WHERE owner=? AND pos BETWEEN 0 AND ? ORDER BY id')
         .all('room:' + source.id, count)
       const put = this.db.prepare('INSERT INTO versions(owner,date,note,value,pos) VALUES(?,?,?,?,?)')
+      const copied = new Map<number, number>()
       for (const v of history) {
         const snapshot = remap(JSON.parse(String(v.value)))
-        put.run('room:' + id, v.date, v.note, stringify(snapshot), v.pos)
+        const row = put.run('room:' + id, v.date, v.note, stringify(snapshot), v.pos)
+        copied.set(Number(v.id), Number(row.lastInsertRowid))
       }
+      const manual = this.db.prepare(`SELECT m.* FROM manual_memory_edits m JOIN versions v ON v.id=m.revision
+        WHERE v.owner=? AND v.pos BETWEEN 0 AND ?`).all('room:'+source.id,count)
+      for (const m of manual)
+        this.db.prepare('INSERT INTO manual_memory_edits(revision,previous) VALUES(?,?)')
+          .run(copied.get(Number(m.revision))!, copied.get(Number(m.previous)) ?? null)
       retainDiscoveries(this.db, { ...source, id }, completedTurns(source.messages, count))
     } else this.version('room:' + id, '첫 장면', memory)
     return this.room(id)
@@ -934,9 +984,13 @@ export class Store {
     )
     const clear = this.db.prepare('DELETE FROM turn_assets WHERE turn_id=?')
     const bind = this.db.prepare('INSERT INTO turn_assets(turn_id,body) VALUES(?,?)')
+    const mark = this.db.prepare('INSERT OR IGNORE INTO turn_continuations(input_id) VALUES(?)')
+    const unmark = this.db.prepare('DELETE FROM turn_continuations WHERE input_id=?')
     let available = scope?.available
     for (const turn of turns) {
       const saved = put.get(randomUUID(), id, pos, turn.role, turn.content)!
+      if (turn.role === 'user' && scope?.continuations?.[pos]) mark.run(saved.id)
+      else if (pos < Number(row.count)) unmark.run(saved.id)
       clear.run(saved.id)
       // Branch and edit operations must not rebind unchanged history to newer uploads.
       let assets = scope?.copied?.[pos]
@@ -995,7 +1049,7 @@ export class Store {
     room: Room,
     snapshot: MemorySnapshot,
     note: string,
-    source: 'manual' | 'model' | 'restore' = 'manual',
+    source: 'manual' | 'model' | 'restore' | 'replay' = 'manual',
     chunks: RecordingChunk[] = [],
   ) {
     if (snapshot.processed > room.count) throw new Error('현재 대화 범위를 벗어난 기억입니다.')
@@ -1009,7 +1063,9 @@ export class Store {
     }
     const owner = 'room:' + room.id
     let position = room.count
-    if (source !== 'manual' && snapshot.processed < room.count) {
+    // Replaying an edit preserves the manual turn boundary even when the
+    // recorder is several turns behind. Earlier branches must not inherit it.
+    if ((source === 'model' || source === 'restore') && snapshot.processed < room.count) {
       // A partial summary depends on its input prefix and the prior snapshot.
       // The latter may contain a manual edit made after the processed cursor.
       const prior = this.db
@@ -1022,7 +1078,11 @@ export class Store {
       recordChunks(this.db, room, chunks.map(({ discoveries: _, ...chunk }) => chunk))
       this.db.prepare('UPDATE rooms SET updated=max(updated+1,?) WHERE id=?').run(Date.now(), room.id)
       const revision = this.version(owner, note, snapshot, position)
-      if (source === 'manual') keepManualLinks(this.db, room, snapshot.memory)
+      if (source === 'manual' || source === 'replay') {
+        this.db.prepare(`INSERT INTO manual_memory_edits(revision,previous)
+          SELECT ?,max(id) FROM versions WHERE owner=? AND pos>=0 AND id<?`).run(revision,owner,revision)
+        if (source === 'manual') keepManualLinks(this.db, room, snapshot.memory)
+      }
       if (source === 'model' && chunks.some((c) => c.discoveries?.length))
         registerDiscoveries(this.db, room, this.bot(room.botId), this.formerPersonaNames(room.id), chunks)
       return revision

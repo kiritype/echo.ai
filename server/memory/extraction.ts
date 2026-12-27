@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
+import { MemoryOutputError } from './outputError.ts'
 import type { Bot, Memory, Prefs, Turn, TurnChunk } from '../../shared/types.ts'
 import { characterNameKey as normalize, currentFact, defaultPrompts } from '../../shared/types.ts'
 import { defaultSummaryLength, memoryDefaults } from '../../shared/defaults.ts'
@@ -246,13 +247,14 @@ export function mergeExtraction(
   },
   onChunk?: (chunk: RecordingChunk) => void,
 ): Memory {
-  const invalid = new Error('기억 모델의 응답이 올바른 JSON 형식이 아닙니다. 기존 기억은 유지됩니다.')
+  const invalid = new MemoryOutputError('shape')
+  if (!raw.trim()) throw new MemoryOutputError('empty')
   let result: unknown
   try {
     const text = raw.trim().replace(/^```(?:json)?\s*([\s\S]*?)\s*```$/i, '$1')
     result = JSON.parse(text)
   } catch {
-    throw invalid
+    throw new MemoryOutputError('json')
   }
   if (!record(result)) throw invalid
   const count = window.firstTurn > 0 ? window.throughTurn - window.firstTurn + 1 : 0
@@ -264,7 +266,8 @@ export function mergeExtraction(
     if (!['summary', 'facts', 'relations'].some((key) => key in result)) throw invalid
     entries.set(count, result)
   } else {
-    if (!Array.isArray(result.chunks) || (count && !result.chunks.length)) throw invalid
+    if (!Array.isArray(result.chunks)) throw invalid
+    if (count && !result.chunks.length) throw new MemoryOutputError('summary')
     for (const entry of result.chunks) {
       if (!record(entry)) throw invalid
       const { turn } = entry
@@ -273,10 +276,10 @@ export function mergeExtraction(
         !Number.isInteger(turn) ||
         turn < 1 ||
         turn > count ||
-        entries.has(turn) ||
-        !field(entry.summary, 2000)
+        entries.has(turn)
       )
-        throw invalid
+        throw new MemoryOutputError('turn')
+      if (!field(entry.summary, 2000)) throw new MemoryOutputError('summary')
       entries.set(turn, entry)
     }
   }
@@ -335,7 +338,7 @@ export function mergeExtraction(
   // for the same direction must be applied in the order of the exchanges.
   for (const [relative, entry] of [...entries].sort(([a], [b]) => a - b)) {
     if ('summary' in entry && (typeof entry.summary !== 'string' || entry.summary.length > 2000))
-      throw invalid
+      throw new MemoryOutputError('summary')
     const factOwners = new Set<string>()
     const bindings = window.distinguishNamesakes ? window.owners?.get(relative) : undefined
     // A valid label can still be the wrong person. The message pair is

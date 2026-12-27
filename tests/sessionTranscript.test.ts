@@ -46,6 +46,28 @@ function sample(): { bot: Bot; room: Room } {
   }
 }
 
+test('continue markers preserve the original prompt and pair ordering in search and export', async () => {
+  const { bot, room } = sample()
+  room.prefs.continuePrompt = '이후 설정'
+  room.continuations = { 2: true }
+  room.messages = [
+    { role: 'user', content: '첫 질문' },
+    { role: 'assistant', content: '이전 답변' },
+    { role: 'user', content: '이어서 계속 진행한다' },
+    { role: 'assistant', content: '다음 장면' },
+  ]
+  const { indexTurns } = await vite.ssrLoadModule('/src/chat/messages/TurnSearch.tsx')
+  const turns = indexTurns(room.messages)
+  assert.equal(turns[0].turn, 2)
+  assert.equal(turns[0].input, room.messages[2].content)
+  assert.equal(turns[0].answer, room.messages[3].content)
+  const book = transcript(room, bot, flatMarkup)
+  assert.deepEqual(
+    book.messages.map(({ role, parts }) => [role, parts]),
+    room.messages.map(({ role, content }) => [role, [{ kind: 'text', text: content }]]),
+  )
+})
+
 test('only saved messages are included, without inventing a greeting before a user-first session', () => {
   const { bot, room } = sample()
   assert.deepEqual(transcript(room, bot).messages, [])

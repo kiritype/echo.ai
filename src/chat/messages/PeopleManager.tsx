@@ -12,6 +12,7 @@ import { useLab } from '../../settings/labs/LabContext.tsx'
 import { PersonRelations } from './PersonRelations.tsx'
 import { PersonProfile } from './PersonProfile.tsx'
 import { saveRoomEdit } from '../roomDraft.ts'
+import { removeRoomGuest } from '../../vault/characters/removeRoomGuest.ts'
 
 export type PeopleState = 'clean' | 'dirty' | 'busy'
 export type PeopleEntry = { subject?: string }
@@ -25,6 +26,7 @@ type Props = {
   editWork: () => void
   editPersona: () => void
   editGuest: (id: string) => void
+  saveGuests: (next: Bot, original: Room['prefs']) => Promise<void>
   addGuest: () => void
   toggle: (ids: string[], enabled: boolean) => Promise<void>
   openGraph: () => void
@@ -64,6 +66,7 @@ export function PeopleManager(props: Props) {
   const [selected, select] = useState(entry.subject ?? '')
   const [saving, setSaving] = useState(false)
   const [error, fail] = useState('')
+  const [listError, setListError] = useState('')
   const [notice, announce] = useState<{ target: 'room' | 'vault'; name: string }>()
   const [reload, refresh] = useState(0)
   const [query, search] = useState('')
@@ -95,14 +98,12 @@ export function PeopleManager(props: Props) {
         // Keep its textarea mounted so the user can still copy their work.
         const missing = draft && !items.some((p) => p.subject === draft.subject)
         setRows(missing ? [...items, draft] : items)
-        if (missing) {
-          fail(t('chat.peopleChanged'))
-          return
-        }
-        fail('')
+        // Refreshing the roster after a conflict must not dismiss a failed edit.
+        setListError('')
+        if (missing) fail(t('chat.peopleChanged'))
       })
       .catch((e) => {
-        if (!ac.signal.aborted) fail(errorText(e))
+        if (!ac.signal.aborted) setListError(errorText(e))
       })
       .finally(() => {
         if (!ac.signal.aborted) setUpdating(false)
@@ -147,6 +148,21 @@ export function PeopleManager(props: Props) {
     announce(undefined)
     fail('')
   }
+  async function removeGuest() {
+    if (locked || !character || !guests.has(subject) || character.actorSource) return
+    const next = removeRoomGuest(bot, room.prefs.userName, character)
+    if (!next) return
+    setSaving(true)
+    fail('')
+    announce(undefined)
+    try {
+      await props.saveGuests(next, room.prefs)
+    } catch (e) {
+      fail(errorText(e))
+    } finally {
+      setSaving(false)
+    }
+  }
   async function promote(data: { target: 'room' | 'vault'; role: string; description: string }) {
     setSaving(true)
     fail('')
@@ -187,15 +203,16 @@ export function PeopleManager(props: Props) {
     close()
     next?.()
   }
-  const warning = error && (
+  const warning = (error || listError) && (
     <div role="alert" className="error people-error">
-      {error}
+      {error || listError}
       <button
         type="button"
         className="secondary"
         disabled={saving}
         onClick={() => {
           fail('')
+          setListError('')
           refresh((n) => n + 1)
         }}
       >
@@ -336,6 +353,7 @@ export function PeopleManager(props: Props) {
                     {props.castError}
                   </span>
                 )}
+                {warning}
                 {tab === 'info' ? (
                   <PersonProfile
                     key={subject}
@@ -346,6 +364,7 @@ export function PeopleManager(props: Props) {
                     onDirty={markProfile}
                     editWork={() => exit(props.editWork)}
                     editGuest={props.editGuest}
+                    removeGuest={removeGuest}
                     editPersona={() => exit(props.editPersona)}
                     promote={props.remote ? undefined : promote}
                   />
@@ -357,7 +376,6 @@ export function PeopleManager(props: Props) {
                     openGraph={() => exit(props.openGraph)}
                   />
                 )}
-                {warning}
                 {notice && (
                   <small role="status" className="person-success">
                     <Check size={15} />

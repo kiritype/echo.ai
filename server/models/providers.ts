@@ -4,9 +4,10 @@ import type { ModelConfig, Provider, Turn } from '../../shared/models/config.ts'
 import type { ModelInfo, ModelOption } from '../../shared/types.ts'
 import { routerInfo, validCap, type RouterListing } from '../../shared/models/catalogSource.ts'
 import type { TokenUsage } from '../../shared/chat/tokenReceipt.ts'
+import { memoryFinishReasons, outputLimitReached, type MemoryFinish } from '../../shared/chat/memoryOutput.ts'
 import { googleStudioUrl, needsStudioReset } from '../../shared/models/modelRoutes.ts'
 import { supportsEffort } from '../../shared/models/reasoning.ts'
-import { supportsSearchChat } from '../../shared/models/searchChat.ts'
+import { routerSearchEngines, supportsSearchChat } from '../../shared/models/searchChat.ts'
 import type { GroundingMetadata, SearchChat } from './searchChat.ts'
 import { roomCacheMode, type PromptCache } from '../../shared/models/promptCache.ts'
 import {
@@ -460,7 +461,7 @@ export async function inspectModels(config: ModelConfig, signal?: AbortSignal): 
 }
 
 type CacheRequest = { preference: PromptCache; prefixLength?: number }
-type GenerationConfig = ModelConfig & { info?: ModelInfo }
+type GenerationConfig = ModelConfig & { info?: ModelInfo; onMemoryFinish?: (reason?: MemoryFinish) => void }
 
 function generationRequest(
   config: GenerationConfig,
@@ -591,8 +592,9 @@ async function* events(response: Response) {
   if (data.length) yield data.join('\n').trim()
 }
 
-type TextPart = { type?: string; text?: string; thought?: boolean }
+type TextPart = { type?: string; text?: string; thought?: boolean; stop_reason?: string }
 type Completion = {
+  annotations?: unknown
   content?: string | null
   reasoning?: string
   reasoning_content?: string
@@ -608,6 +610,7 @@ type ClaudeUsage = {
 }
 type Packet = {
   service_tier?: unknown
+  stop_reason?: string
   error?: ServerError
   type?: string
   delta?: TextPart
@@ -632,6 +635,7 @@ type Packet = {
   usage?: ClaudeUsage & {
     prompt_tokens?: number
     cost?: number
+    server_tool_use_details?: { web_search_requests?: number }
     prompt_tokens_details?: { cached_tokens?: number; cache_write_tokens?: number }
     completion_tokens?: number
     completion_tokens_details?: { reasoning_tokens?: number }
@@ -801,10 +805,15 @@ export async function generate(
   tier?: { requested: RequestedTier; info?: FlexInfo; received: (actual: ServiceTier) => void },
   search?: SearchChat,
 ): Promise<string> {
-  if (search && (schema || !supportsSearchChat(config)))
+  const engine = search?.routerEngine
+  if (search && (schema || !supportsSearchChat(config, config.info) ||
+    (config.provider === 'openrouter' ? !engine || !routerSearchEngines.includes(engine) : !!engine)))
     throw new ProviderError('이 요청에는 서치챗을 사용할 수 없습니다.')
   const { path, body: base } = generationRequest(config, system, messages, schema, !!onUsage, cache)
-  const baseBody = search ? { ...base, tools: [{ google_search: {} }] } : base
+  const tool = engine
+    ? { type: 'openrouter:web_search', parameters: { engine } }
+    : config.provider === 'vertex' ? { googleSearch: {} } : { google_search: {} }
+  const baseBody = search ? { ...base, tools: [tool] } : base
   const flex = tier?.requested === 'flex'
   if (flex && !flexTarget(config, tier?.info))
     throw new ProviderError('현재 모델은 Flex를 지원하지 않습니다.')
@@ -821,7 +830,7 @@ export async function generate(
     let result = ''
     const counts: TokenUsage = {}
     let complete = false
-    let reachedLimit = false
+    let finish: MemoryFinish | undefined
     const router = config.provider === 'openrouter' ? new RouterReply() : undefined
     const json = response.headers.get('Content-Type')?.includes('application/json')
     function report(usage: TokenUsage) {
@@ -834,7 +843,13 @@ export async function generate(
     }
     function consume(packet: Packet) {
       abort.throwIfAborted()
-      search?.observe(packet?.candidates?.[0]?.groundingMetadata)
+      if (search?.routerEngine) {
+        const choice = packet?.choices?.[0]
+        search.observeRouter(
+          choice?.delta?.annotations ?? choice?.message?.annotations,
+          packet?.usage?.server_tool_use_details?.web_search_requests,
+        )
+      } else search?.observe(packet?.candidates?.[0]?.groundingMetadata)
       if (tier) {
         const actual = reportedTier(
           config.provider === 'google' ? packet?.usageMetadata?.serviceTier : packet?.service_tier,
@@ -870,8 +885,14 @@ export async function generate(
       }
       const { text, done } = part
       recordUsage(config.provider, counts, packet)
-      reachedLimit ||= packet.choices?.[0]?.finish_reason === 'length'
-      if (config.provider === 'google') reachedLimit ||= packet.candidates?.[0]?.finishReason === 'MAX_TOKENS'
+      const rawFinish =
+        config.provider === 'google' || config.provider === 'vertex'
+          ? packet.candidates?.[0]?.finishReason
+          : config.provider === 'anthropic'
+            ? packet.delta?.stop_reason ?? packet.stop_reason
+            : packet.choices?.[0]?.finish_reason
+      const reason = memoryFinishReasons.find((item) => item === rawFinish)
+      if (reason && !outputLimitReached(finish)) finish = reason
       complete ||= done
       if (typeof text === 'string' && text.length) {
         result += text
@@ -893,8 +914,15 @@ export async function generate(
     }
     if (!complete) throw new ProviderError('응답이 끝나기 전에 연결이 끊어졌습니다. 다시 시도하세요.')
     report(counts)
+    // Only a completed memory stream reaches the extractor. Even an explicit
+    // output limit can coincide with perfectly valid JSON.
+    if (schema && config.onMemoryFinish) {
+      config.onMemoryFinish(finish)
+      return result
+    }
+    const reachedLimit = outputLimitReached(finish)
     if (!result.trim() && router) throw router.empty(config.maxTokens, reachedLimit, !!schema, counts)
-    if (!result.trim() && reachedLimit && config.provider === 'google')
+    if (!result.trim() && reachedLimit && (config.provider === 'google' || config.provider === 'vertex'))
       throw new ProviderError(
         'Gemini가 답변을 쓰기 전에 출력 한도에 도달했습니다. 총 출력 한도를 늘리거나 추론 수준을 낮춰 보세요.',
       )
