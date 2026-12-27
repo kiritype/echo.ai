@@ -3,19 +3,21 @@ import { useEffect, useState } from 'react'
 import { ReceiptText } from 'lucide-react'
 import { summarizeCache } from '../../../shared/chat/cacheUsage.ts'
 import { searchCostUsd } from '../../../shared/chat/usage.ts'
+import { memoryOutputMessages } from '../../../shared/chat/memoryOutput.ts'
 import {
   inputLabels,
   summarizeReceipts,
   type InputParts,
   type TokenReceipt,
 } from '../../../shared/chat/tokenReceipt.ts'
-import type { MemoryChanges, Rates, Room } from '../../../shared/types.ts'
+import type { AnswerSelection, MemoryChanges, Rates, Room } from '../../../shared/types.ts'
 import { costUsd } from '../../../shared/models/modelCatalog.ts'
 import { request, errorText } from '../../shared/api/api.ts'
 import { useCostDisplay } from '../../shared/ui/CostDisplay.tsx'
 import { Modal } from '../../shared/ui/Modal.tsx'
 import { LoreReportPanel } from './LoreReport.tsx'
 import { HistoryLimitNote, RecallReportPanel } from './RecallReport.tsx'
+import { routerEngineLabel } from '../session/routerEngineLabel.ts'
 
 const number = (value: number) => value.toLocaleString(locale())
 const kinds = () => ({
@@ -305,6 +307,31 @@ function receiptCost(entries: TokenReceipt[], { detail, settings }: ReturnType<t
 }
 
 function SearchUsage({ entries, compact = false }: { entries: TokenReceipt[]; compact?: boolean }) {
+  const router = entries.flatMap((e) => (e.searchChat?.routerEngine ? [e.searchChat] : []))
+  if (!router.length) return <GoogleSearchUsage entries={entries} compact={compact} />
+  const known = router.flatMap((s) => (s.queries === undefined ? [] : [s.queries]))
+  const engines = [...new Set(router.map((s) => routerEngineLabel(s.routerEngine!)))]
+  return (
+    <>
+      <div className={compact ? 'receipt-search compact' : 'receipt-search'}>
+        <div>
+          <b>{t('context.search.routerMethod', engines.join(', '))}</b>
+          {' · '}
+          {known.length
+            ? t('context.search.routerQueries', number(known.reduce((a, b) => a + b, 0)))
+            : t('context.search.unknownQueryCount')}
+          {known.length > 0 &&
+            known.length < router.length &&
+            t('context.receipt.sampleRatio', number(known.length), number(router.length))}
+        </div>
+        {!compact && <div>{t('context.search.routerCost')}</div>}
+      </div>
+      <GoogleSearchUsage entries={entries.filter((e) => !e.searchChat?.routerEngine)} compact={compact} />
+    </>
+  )
+}
+
+function GoogleSearchUsage({ entries, compact }: { entries: TokenReceipt[]; compact: boolean }) {
   const { detail, money } = useCostDisplay()
   const searches = entries.flatMap((entry) => (entry.searchChat ? [entry.searchChat] : []))
   if (!searches.length) return null
@@ -538,7 +565,14 @@ export function ReceiptDetails({
           <>{t('context.receipt.requestsByRole', number(entries.length - memory), number(memory))}</>
         )}
         {!!failed && <span>{t('context.receipt.failedRequests', failed)}</span>}
+        {single?.memoryFinish && <span>{t('context.receipt.memoryFinish', single.memoryFinish)}</span>}
       </div>
+      {single?.memoryFailure && (
+        <div className="error">
+          {t(memoryOutputMessages[single.memoryFailure])}{' '}
+          <a href="#settings/models/memory-output">{t('chat.memoryModelSettings')}</a>
+        </div>
+      )}
       {single && single.kind !== 'memory' && (
         <LoreReportPanel report={single.loreReport} expanded={expandLore} failed={single.failed} />
       )}
@@ -666,11 +700,13 @@ function ReceiptList({
   roomId,
   position,
   messageId,
+  answerVersion,
 }: {
   entries: TokenReceipt[]
   roomId: string
   position?: number
   messageId?: string
+  answerVersion?: AnswerSelection
 }) {
   const original =
     position === undefined
@@ -681,7 +717,8 @@ function ReceiptList({
             !entry.detached &&
             entry.kind !== 'memory' &&
             !!messageId &&
-            entry.messageId === messageId,
+            entry.messageId === messageId &&
+            (!answerVersion || (!answerVersion.edited && entry.answerVersionId === answerVersion.id)),
         )
   const [selection, select] = useState(original)
   if (!entries.length)
@@ -748,11 +785,13 @@ export function ReceiptContent({
   botId,
   position,
   messageId,
+  answerVersion,
 }: {
   roomId: string
   botId?: string
   position?: number
   messageId?: string
+  answerVersion?: AnswerSelection
 }) {
   const [entries, setEntries] = useState<TokenReceipt[]>()
   const [error, setError] = useState('')
@@ -783,7 +822,13 @@ export function ReceiptContent({
           {t('context.receipt.storyUsage')}
         </a>
       )}
-      <ReceiptList entries={entries} roomId={roomId} position={position} messageId={messageId} />
+      <ReceiptList
+        entries={entries}
+        roomId={roomId}
+        position={position}
+        messageId={messageId}
+        answerVersion={answerVersion}
+      />
     </>
   )
 }

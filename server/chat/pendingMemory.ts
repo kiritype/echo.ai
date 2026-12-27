@@ -1,6 +1,13 @@
 import { isDeepStrictEqual } from 'node:util'
 import { relationPair } from '../../shared/characters/characterNames.ts'
-import { characterNameKey, factKey, type Memory, type Prefs, type TurnChunk } from '../../shared/types.ts'
+import {
+  characterNameKey,
+  currentFact,
+  factKey,
+  type Memory,
+  type Prefs,
+  type TurnChunk,
+} from '../../shared/types.ts'
 
 export type SavedEdits = { base: Memory; saved: Memory }
 
@@ -55,10 +62,27 @@ function edits<T extends { id: string }>(base: T[], saved: T[], keys: (entry: T)
   }
   return {
     reserved,
-    apply(proposed: T[], dependsOn?: (entry: T) => string | undefined) {
+    apply(
+      proposed: T[],
+      dependsOn?: (entry: T) => string | undefined,
+      replayKey?: (entry: T) => string | undefined,
+    ) {
       const result: T[] = []
+      // A rewind starts with earlier, valid observations. A deletion by ID
+      // must not also end a different fact that preceded the deleted one.
+      const manual = new Set(
+        replayKey &&
+          saved
+            .filter((e) => touched.has(e.id))
+            .map(replayKey)
+            .filter(Boolean),
+      )
       for (const entry of proposed) {
         if (touched.has(entry.id)) continue
+        if (replayKey) {
+          if (!manual.has(replayKey(entry))) result.push(entry)
+          continue
+        }
         const prior = dependsOn?.(entry)
         if ((prior && touched.has(prior)) || keys(entry).some((key) => reserved.has(key))) {
           const current = after.get(entry.id)
@@ -81,15 +105,24 @@ export function preserveEdits(
   saved: Memory,
   proposed: Memory,
   chunks: TurnChunk[] = [],
+  mode: 'record' | 'rewind' = 'record',
 ): Memory {
   if (isDeepStrictEqual(base, saved)) return proposed
   const facts = edits(base.facts, saved.facts, (f) => {
     const state = factKey(f)
     const text = 'text:' + characterNameKey(f.content)
     return state ? [state, text] : [text]
-  }).apply(proposed.facts, (f) => f.replaces)
+  }).apply(
+    proposed.facts,
+    (f) => f.replaces,
+    mode === 'rewind' ? (f) => (currentFact(f) ? factKey(f) : undefined) : undefined,
+  )
   const changes = edits(base.relations, saved.relations, (r) => [relationPair(r)])
-  const relations = changes.apply(proposed.relations)
+  const relations = changes.apply(
+    proposed.relations,
+    undefined,
+    mode === 'rewind' ? (r) => relationPair(r) : undefined,
+  )
   const validFacts = new Set(facts.map((fact) => fact.id))
   for (const chunk of chunks) {
     chunk.factIds = chunk.factIds.filter((id) => validFacts.has(id))

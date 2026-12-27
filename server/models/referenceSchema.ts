@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { effortLevels } from '../../shared/models/reasoning.ts'
 
-export const referenceFile = 'model-catalog-v1.json'
+export const referenceFile = 'model-catalog-v2.json'
 export const referenceLimit = 512 * 1024
 
 const price = z.number().nonnegative().max(1e12)
@@ -15,6 +15,9 @@ const rates = z.strictObject({
   variable: z.boolean().optional(),
 })
 const fields = {
+  searchChat: z
+    .union([z.literal(false), z.strictObject({ billing: z.enum(['query', 'request']), unitUsd: price })])
+    .optional(),
   levels: z
     .array(z.enum(effortLevels))
     .max(effortLevels.length)
@@ -43,7 +46,12 @@ const entry = z
   })
   .refine(
     (row) =>
-      (row.levels || row.rates || row.maxInput || row.maxOutput || row.contextWindow) &&
+      (row.levels ||
+        row.rates ||
+        row.maxInput ||
+        row.maxOutput ||
+        row.contextWindow ||
+        row.searchChat !== undefined) &&
       (!row.flexRates || row.rates) &&
       (row.validUntil
         ? row.rates && row.nextRates && !!row.nextFlexRates === !!row.flexRates
@@ -57,7 +65,7 @@ const id = z
 const models = z.record(id, entry)
 export const referenceSchema = z
   .strictObject({
-    version: z.literal(1),
+    version: z.literal(2),
     revision,
     asOf: date,
     unit: z.literal('USD per million text tokens, standard streaming'),
@@ -75,7 +83,10 @@ export const referenceSchema = z
       Object.entries(doc.googleAliases).every(
         ([alias, target]) => !Object.hasOwn(doc.google, alias) && Object.hasOwn(doc.google, target),
       ) &&
-      Object.values(doc.anthropic).every((row) => !row.levels && !row.flexRates),
+      Object.values(doc.openai).every((row) => row.searchChat === undefined) &&
+      Object.values(doc.anthropic).every(
+        (row) => !row.levels && !row.flexRates && row.searchChat === undefined,
+      ),
     '모델 목록, 별칭과 제공자별 항목을 확인하세요.',
   )
 export type ReferenceDocument = z.infer<typeof referenceSchema>

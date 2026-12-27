@@ -7,7 +7,6 @@ import {
   matchesActor,
   checkActor,
   insertActor,
-  removeActor,
   type ActorCard,
   type ActorLibrary,
   type ActorOptions,
@@ -22,6 +21,7 @@ import { CharacterLabel, displayNames, NamesakeNotice } from '../../shared/ui/Ch
 import { useLab } from '../../settings/labs/LabContext.tsx'
 import { ActivationKeys, type KeySettings } from '../../shared/ui/ActivationKeys.tsx'
 import { Modal } from '../../shared/ui/Modal.tsx'
+import { removeRoomGuest } from './removeRoomGuest.ts'
 
 type PickerProps = {
   bot: Bot
@@ -48,22 +48,11 @@ export function RoomActorDialog({
   locked: boolean
   close: () => void
   guestId?: string
-  save: (patch: Pick<Prefs, 'guestCharacters' | 'guestImages'>, original: Prefs) => Promise<void>
+  save: (next: Bot, original: Prefs) => Promise<void>
 }) {
   useLocale()
   // Keep this editor's starting copy while an automatic summary adds other guests.
   const [prefs] = useState(room.prefs)
-  async function apply(next: Bot) {
-    const people = new Set(bot.characters.map((c) => c.id))
-    const images = new Set(bot.images.map((image) => image.id))
-    await save(
-      {
-        guestCharacters: next.characters.filter((c) => !people.has(c.id)),
-        guestImages: next.images.filter((image) => !images.has(image.id)),
-      },
-      prefs,
-    )
-  }
   return (
     <ActorPicker
       room={{ ...room, prefs }}
@@ -73,7 +62,7 @@ export function RoomActorDialog({
       guestId={guestId}
       userName={prefs.userName}
       close={close}
-      save={apply}
+      save={(next) => save(next, prefs)}
     />
   )
 }
@@ -413,12 +402,13 @@ function ActorForm({
   }
   async function commit(remove = false) {
     if (busy || locked || (!remove && errors.length)) return
-    if (remove && !confirm(t('vault.actorPicker.confirmRemove', personLabel))) return
+    const removed = remove && person && removeRoomGuest(bot, userName, person)
+    if (remove && !removed) return
     saving(true)
     fail('')
     try {
       let next: Bot
-      if (remove && person) next = removeActor(bot, person.id)
+      if (removed) next = removed
       else if (!refresh && person) {
         next = {
           ...bot,

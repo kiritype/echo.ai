@@ -82,6 +82,29 @@ export function OutputSettings({ room, prefs, settings, edit, link, budget, lore
       </div>
       <RoomTier prefs={prefs} settings={settings} edit={edit} />
       <RoomSearchChat prefs={prefs} settings={settings} edit={edit} />
+      <div className="sp-label">{t('session.input.continuePrompt')}</div>
+      <div className="sp-card sp-stack">
+        <TextBox
+          label={t('session.input.continuePrompt')}
+          value={prefs.continuePrompt ?? t('chat.defaultContinuePrompt')}
+          placeholder={t('chat.defaultContinuePrompt')}
+          rows={2}
+          max={1000}
+          change={(continuePrompt) => edit({ continuePrompt })}
+        />
+        {prefs.continuePrompt != null && !prefs.continuePrompt.trim() && (
+          <small className="error">{t('session.validation.emptyContinuePrompt')}</small>
+        )}
+        <small>{t('session.input.continueHint')}</small>
+        <button
+          type="button"
+          className="secondary"
+          disabled={prefs.continuePrompt == null}
+          onClick={() => edit({ continuePrompt: null })}
+        >
+          {t('session.input.restoreContinuePrompt')}
+        </button>
+      </div>
       <div className="sp-label">{t('session.input.title')}</div>
       <div className="sp-card sp-stack sp-budget">
         <InputBudget

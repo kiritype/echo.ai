@@ -1,4 +1,5 @@
 import { t, useLocale } from '../i18n/index.ts'
+import { continueText } from './continuation.ts'
 import { useState, useEffect, useRef, useLayoutEffect, useMemo } from 'react'
 import { ArrowDown, ArrowUp, BookOpen, BookUser, Users, X } from 'lucide-react'
 import {
@@ -54,6 +55,7 @@ import {
 } from '../app/jobs.tsx'
 import { ChatStatus, chatProgress } from './ChatStatus.tsx'
 import { DraftAnswer, MessageList, useMessageActions } from './messages/MessageList.tsx'
+import { VersionDialog } from './messages/AnswerVersions.tsx'
 import { MessageEditor } from './messages/MessageEditor.tsx'
 import { PeopleManager, type PeopleEntry, type PeopleState } from './messages/PeopleManager.tsx'
 import { editPosition } from './messages/readingPosition.ts'
@@ -169,6 +171,7 @@ export function Chat({
   const [shortfall, confirmShortfall] = useState<{
     tokens: number
     retry: boolean
+    continuation?: string
     updated: number
     model: string
   }>()
@@ -285,6 +288,32 @@ export function Chat({
     const fresh = await request<Room>(path)
     change(fresh)
     return fresh
+  }
+  async function saveGuests(next: Bot, original: Prefs) {
+    if (toolsLocked) throw Error(t('chat.waitForTask'))
+    const people = new Set(bot.characters.map((c) => c.id))
+    const images = new Set(bot.images.map((image) => image.id))
+    const patch = {
+      guestCharacters: next.characters.filter((c) => !people.has(c.id)),
+      guestImages: next.images.filter((image) => !images.has(image.id)),
+    }
+    setCastError('')
+    setSavingGuest(true)
+    try {
+      const rebase = (fresh: Room) => mergeGuests(original, patch, fresh.prefs)
+      const current = rebase(room)
+      if (current.conflict) throw Error(t('chat.personChanged'))
+      await saveRoomEdit(
+        room,
+        current,
+        (target, { guestCharacters, guestImages }) =>
+          update('guests', { guestCharacters, guestImages, baseUpdated: target.updated }),
+        rebase,
+        refreshRoom,
+      )
+    } finally {
+      setSavingGuest(false)
+    }
   }
   async function savePrefs(prefs: Prefs, title: string, baseUpdated: number) {
     if (baseUpdated !== room.updated) throw Error(t('chat.settingsChanged'))
@@ -445,11 +474,12 @@ export function Chat({
       setSending(false)
     }
   }
-  async function send(retry = false, message = input, allowNoHistory = false) {
+  async function send(retry = false, message = input, allowNoHistory = false, continuation = false) {
     if (retry && retryInput.guidance === undefined) return
+    if (continuation && (input.trim() || composer.pending)) return
     if (busy || submitted.current || editing || (!retry && !message.trim())) return
     if (!model) {
-      if (!retry) set(message)
+      if (!retry && !continuation) set(message)
       showSettings()
       return
     }
@@ -463,10 +493,17 @@ export function Chat({
       await submitJob(room, retry ? 'retry' : 'send', retry ? '' : message, {
         retryGuidance: retry ? retryInput.guidance : undefined,
         allowNoHistory,
+        continuation,
       })
     } catch (e) {
       if (e instanceof HistoryShortfallError && !allowNoHistory) {
-        confirmShortfall({ tokens: e.historyShortfall, retry, updated: room.updated, model })
+        confirmShortfall({
+          tokens: e.historyShortfall,
+          retry,
+          continuation: continuation ? message : undefined,
+          updated: room.updated,
+          model,
+        })
       } else if (e instanceof PinShortfallError) {
         warn(e)
       } else {
@@ -496,6 +533,7 @@ export function Chat({
           castError={castError}
           editWork={editCast}
           editGuest={(id) => showActor({ guestId: id })}
+          saveGuests={saveGuests}
           addGuest={() => showActor({})}
           editPersona={() => panel('persona')}
           openGraph={() => open('relations')}
@@ -510,26 +548,7 @@ export function Chat({
           guestId={actorDialog.guestId}
           close={() => showActor(undefined)}
           locked={toolsLocked}
-          save={async (patch, original) => {
-            if (toolsLocked) throw Error(t('chat.waitForTask'))
-            setCastError('')
-            setSavingGuest(true)
-            try {
-              const rebase = (fresh: Room) => mergeGuests(original, patch, fresh.prefs)
-              const current = rebase(room)
-              if (current.conflict) throw Error(t('chat.personChanged'))
-              await saveRoomEdit(
-                room,
-                current,
-                (target, { guestCharacters, guestImages }) =>
-                  update('guests', { guestCharacters, guestImages, baseUpdated: target.updated }),
-                rebase,
-                refreshRoom,
-              )
-            } finally {
-              setSavingGuest(false)
-            }
-          }}
+          save={saveGuests}
         />
       )}
       <div className="reading" inert={!!tab && !docked}>
@@ -719,7 +738,9 @@ export function Chat({
             busy={busy}
             toolsLocked={toolsLocked}
             editing={!!editing}
-            send={() => send()}
+            send={(continuation) =>
+              send(false, continuation ? continueText(room.prefs) : input, false, continuation)
+            }
             stop={(activeJob) =>
               run(async () => {
                 await stopJob(activeJob)
@@ -842,6 +863,7 @@ export function Chat({
           {pendingTranscript || (
             <MemoryPanel
               onState={setMemoryState}
+              updateIssue={job?.memoryFailure && room.processed < room.count ? progress.issue : undefined}
               onCancel={closeMemory}
               room={room}
               bot={forRoom(bot, prefs)}
@@ -860,6 +882,20 @@ export function Chat({
             />
           )}
         </Modal>
+      )}
+      {actions.version && (
+        <VersionDialog
+          room={room}
+          target={actions.version}
+          locked={busy || !!editing}
+          close={() => actions.previewVersion(undefined)}
+          apply={(next) => {
+            bottom.current = true
+            change(next)
+          }}
+          branch={branch}
+          refresh={refreshRoom}
+        />
       )}
       {deleting && (
         <DeletePair
@@ -884,6 +920,9 @@ export function Chat({
           botId={room.botId}
           position={receipt === 'room' ? undefined : receipt}
           messageId={receipt === 'room' ? undefined : room.messageIds?.[receipt]}
+          answerVersion={
+            receipt === 'room' ? undefined : room.answerVersions?.[room.messageIds?.[receipt] ?? '']
+          }
           close={() => actions.showReceipt(undefined)}
         />
       )}
@@ -902,7 +941,7 @@ export function Chat({
               warn(t('chat.requestChanged'))
               return
             }
-            void send(shortfall.retry, input, true)
+            void send(shortfall.retry, shortfall.continuation ?? input, true, !!shortfall.continuation)
           }}
         />
       )}

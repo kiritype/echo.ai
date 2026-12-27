@@ -26,9 +26,10 @@ import { forRoom, toggleCast } from '../shared/characters/cast.ts'
 import { modelInfo, requestBudget, roomInput } from '../shared/models/modelCatalog.ts'
 import { roomReasoning } from '../shared/models/reasoning.ts'
 import { roomCacheMode } from '../shared/models/promptCache.ts'
-import { supportsSearchChat } from '../shared/models/searchChat.ts'
+import { searchChatEnabled } from '../shared/models/searchChat.ts'
 import { setStatusTurn } from './chat/statusTurn.ts'
-import { lastPair } from '../shared/chat/conversationPair.ts'
+import { lastPair, pairAt } from '../shared/chat/conversationPair.ts'
+import { answerPreview, captureAnswer, markEdited } from './storage/answerVersions.ts'
 import { registerOpenRouter } from './models/openRouter.ts'
 import { createOpenRouterCredits } from './models/openRouterCredits.ts'
 import { routerTargets } from '../shared/models/openRouterCredits.ts'
@@ -60,7 +61,7 @@ import { relationTimeline } from './memory/relations.ts'
 import { memoryChanges } from './chat/turnReceipts.ts'
 import { config, roomInstructions, turnSelection, compose, recordingContext } from './chat/context.ts'
 import { generateForRoom, summarize } from './chat/generation.ts'
-import { preserveEdits, type SavedEdits } from './chat/pendingMemory.ts'
+import type { SavedEdits } from './chat/pendingMemory.ts'
 
 function message(error: unknown) {
   if (error instanceof z.ZodError) {
@@ -373,9 +374,26 @@ export function createApp(
     if (prefs.flex === undefined) prefs.flex = room.prefs.flex
     const settings = db.settings
     if (prefs.searchChat === undefined) prefs.searchChat = room.prefs.searchChat
-    if (prefs.searchChat && !room.prefs.searchChat && !supportsSearchChat(settings.chat))
+    if (prefs.continuePrompt === undefined) prefs.continuePrompt = room.prefs.continuePrompt
+    if (prefs.continuePrompt == null) delete prefs.continuePrompt
+    if (prefs.vertexSearchChat === undefined) prefs.vertexSearchChat = room.prefs.vertexSearchChat
+    if (prefs.openRouterSearchChat === undefined) prefs.openRouterSearchChat = room.prefs.openRouterSearchChat
+    const enableStudio = prefs.searchChat && !room.prefs.searchChat
+    const enableVertex =
+      prefs.vertexSearchChat && !isDeepStrictEqual(prefs.vertexSearchChat, room.prefs.vertexSearchChat)
+    const enableRouter =
+      prefs.openRouterSearchChat &&
+      !isDeepStrictEqual(prefs.openRouterSearchChat, room.prefs.openRouterSearchChat)
+    if (
+      (enableStudio && settings.chat.provider !== 'google') ||
+      (enableVertex && settings.chat.provider !== 'vertex') ||
+      (enableRouter && settings.chat.provider !== 'openrouter') ||
+      ((enableStudio || enableVertex || enableRouter) && !searchChatEnabled(settings, prefs))
+    )
       throw new Error('현재 대화 모델에서 서치챗을 사용할 수 없습니다.')
     if (!prefs.searchChat) delete prefs.searchChat
+    if (!prefs.vertexSearchChat) delete prefs.vertexSearchChat
+    if (!prefs.openRouterSearchChat) delete prefs.openRouterSearchChat
     for (const role of ['chat', 'memory'] as const) {
       const target = prefs.flex?.[role]
       const model = activeModel(settings, role)
@@ -477,9 +495,58 @@ export function createApp(
       .parse(req.body)
     res.json(db.transaction(() => db.deletePair(writable(req.params.id, baseUpdated), inputId, answerId)))
   })
+  app.get('/api/rooms/:id/answers/:answerId/versions', (req, res) => {
+    const ordinal = z.coerce.number().int().positive().optional().parse(req.query.ordinal)
+    res.json(
+      answerPreview(db.db, uuidSchema.parse(req.params.id), uuidSchema.parse(req.params.answerId), ordinal),
+    )
+  })
+  const versionTarget = z.object({
+    inputId: uuidSchema,
+    expectedVersionId: uuidSchema,
+    versionId: uuidSchema,
+    baseUpdated: z.int(),
+  })
+  function checkedVersion(room: Room, answerId: string, target: z.infer<typeof versionTarget>) {
+    if (jobs.has(room.id)) throw new Error('이 채팅방에서 응답을 생성 중입니다.')
+    const detail = answerPreview(db.db, room.id, answerId, target.versionId)
+    if (
+      detail.updated !== target.baseUpdated ||
+      detail.inputId !== target.inputId ||
+      detail.current.id !== target.expectedVersionId
+    )
+      throw new SaveConflict('대화 또는 기억이 변경되었습니다. 최신 기록을 확인해 주세요.')
+    return detail
+  }
+  app.post('/api/rooms/:id/answers/:answerId/select', (req, res) => {
+    const target = versionTarget.parse(req.body)
+    const id = uuidSchema.parse(req.params.id)
+    const answerId = uuidSchema.parse(req.params.answerId)
+    const saved = db.transaction(() => {
+      const room = db.room(id)
+      const { position, version, current } = checkedVersion(room, answerId, target)
+      if (position !== room.count - 1 || lastPair(room)?.answerId !== answerId)
+        throw new SaveConflict('마지막 답변만 변경할 수 있습니다. 이전 답변에서는 분기해 주세요.')
+      if (version.id === current.id) return false
+      db.replaceAnswer(
+        room,
+        { role: 'assistant', content: version.content },
+        { copied: { [position]: version.assets } },
+        version.id,
+      )
+      return true
+    })
+    if (saved) db.showSources(id, answerId)
+    res.json(db.room(id))
+  })
   app.post('/api/rooms/:id/branch', (req, res) => {
-    const { count, baseUpdated, answerId } = z
-      .object({ count: z.int().positive(), baseUpdated: z.int().optional(), answerId: uuidSchema.optional() })
+    const { count, baseUpdated, answerId, versionId } = z
+      .object({
+        count: z.int().positive(),
+        baseUpdated: z.int().optional(),
+        answerId: uuidSchema.optional(),
+        versionId: uuidSchema.optional(),
+      })
       .parse(req.body)
     const branch = db.transaction(() => {
       const room = db.room(req.params.id)
@@ -490,6 +557,25 @@ export function createApp(
       )
         throw new SaveConflict('분기할 답변이 변경되었습니다. 채팅방을 다시 열어 최신 답변을 확인하세요.')
       if (room.messages[count - 1]?.role !== 'assistant') throw new Error('답변에서 분기해 주세요.')
+      if (versionId) {
+        const target = versionTarget.parse(req.body)
+        const id = uuidSchema.parse(answerId)
+        const { version, position } = checkedVersion(room, id, target)
+        if (position !== count - 1)
+          throw new SaveConflict('분기할 답변이 변경되었습니다. 채팅방을 다시 열어 최신 답변을 확인하세요.')
+        // Only the prefix has a valid recording. No alternative or receipt
+        // is copied from the parent when the new ending is appended.
+        const prefix = db.create(db.bot(room.botId), room, position)
+        db.replaceAfter(prefix.id, position, [{ role: 'assistant', content: version.content }], {
+          copied: { [position]: version.assets },
+        })
+        const mode = room.turnRecall?.[id]
+        if (mode) {
+          const saved = db.room(prefix.id)
+          db.setTurnRecall(saved, saved.messageIds![position], mode)
+        }
+        return db.room(prefix.id)
+      }
       return db.create(db.bot(room.botId), room, count)
     })
     res.json(branch)
@@ -515,7 +601,15 @@ export function createApp(
           .filter((a) => paths.has(galleryKey(a.path)))
           .map((a) => [galleryKey(a.path), a]),
       )
-      db.replaceAfter(room.id, pos, turns, { copied: { ...room.turnAssets, [pos]: [...matched.values()] } })
+      const continuations = { ...room.continuations }
+      delete continuations[pos]
+      const pair = pairAt(room, pos)
+      if (pair) captureAnswer(db.db, room.id, pair.answerId)
+      db.replaceAfter(room.id, pos, turns, {
+        copied: { ...room.turnAssets, [pos]: [...matched.values()] },
+        continuations,
+      })
+      if (pair) markEdited(db.db, pair.answerId, pos === pair.pos)
     })
     const edited = room.messageIds?.[pos]
     if (edited) db.showSources(room.id, edited)
@@ -558,9 +652,11 @@ export function createApp(
   })
   const contextRequest = z.object({
     content: z.string().trim().max(100000),
+    continuation: z.literal(true).optional(),
     retry: z.boolean().default(false),
     retryGuidance: z.string().max(1000, '추가 지침은 1,000자까지 입력할 수 있습니다.').trim().optional(),
     retryMessageId: uuidSchema.optional(),
+    retryVersionId: uuidSchema.optional(),
     onceIds: z.array(uuidSchema).max(maxOnceTurns).optional(),
     baseUpdated: z.int().optional(),
   })
@@ -572,20 +668,32 @@ export function createApp(
   })
   async function prepareChat(room: Room, s: Settings, request: z.infer<typeof contextRequest>) {
     const { retry, retryGuidance, retryMessageId, baseUpdated } = request
+    if (
+      request.continuation &&
+      (retry ||
+        !request.content ||
+        request.content.length > 1000 ||
+        (room.prefs.continuePrompt && room.prefs.continuePrompt !== request.content))
+    )
+      throw new Error('채팅방이 변경되었습니다. 다시 열어 주세요.')
     if ((baseUpdated !== undefined || request.onceIds?.length) && room.updated !== baseUpdated)
       throw new Error('채팅방이 변경되었습니다. 다시 열어 주세요.')
     if (retry) {
       const pair = lastPair(room)
       if (!pair) throw new Error('다시 생성할 답변이 없습니다.')
-      if (retryMessageId !== undefined && retryMessageId !== pair.answerId)
+      if (
+        (retryMessageId !== undefined && retryMessageId !== pair.answerId) ||
+        (request.retryVersionId &&
+          request.retryVersionId !== (room.answerVersions?.[pair.answerId]?.id ?? pair.answerId))
+      )
         throw new Error('다시 생성할 답변이 변경되었습니다. 채팅방을 다시 열어 주세요.')
-    } else if (retryGuidance !== undefined || retryMessageId !== undefined) {
+    } else if (retryGuidance !== undefined || retryMessageId !== undefined || request.retryVersionId) {
       throw new Error('추가 지침과 대상 답변은 다시 생성할 때만 지정할 수 있습니다.')
     }
     // Rewind both the transcript and its memory for the preview and the call.
     // The existing answer stays in storage until a replacement succeeds.
     const pos = room.count - (retry ? 1 : 0)
-    const source = retry ? { ...room, ...db.at(room, pos) } : room
+    const source = retry ? { ...room, ...db.beforeAnswer(room, pos) } : room
     const turns: Turn[] = !retry && request.content ? [{ role: 'user', content: request.content }] : []
     const bot = roomBot(source)
     const selection = turnSelection(room, pos, request.onceIds)
@@ -679,25 +787,20 @@ export function createApp(
                 prompt: [bot.prompt || bot.title, roomInstructions(room)].filter(Boolean).join('\n\n'),
               }),
             )
+            if (retry) {
+              // Only changes that survived the rewind may override the new recording.
+              edited = db.replaceAnswer(room, turns[0], { available })
+              return
+            }
             if (!db.roomUnchanged(room)) {
               const current = db.room(room.id)
               if (!isDeepStrictEqual(room.memory, current.memory))
                 edited = { base: room.memory, saved: current.memory }
             }
-            db.replaceAfter(room.id, pos, turns, { available })
-            // A retry rewinds the previous answer's memory. Reapply just the
-            // concurrent edits in the same transaction, retaining the rewound cursor.
-            if (retry && edited) {
-              const restored = db.room(room.id)
-              const memory = preserveEdits(edited.base, edited.saved, restored.memory)
-              if (!isDeepStrictEqual(memory, restored.memory))
-                db.saveMemory(
-                  restored,
-                  { memory, processed: restored.processed },
-                  '다시 생성 중 직접 편집',
-                  'restore',
-                )
-            }
+            db.replaceAfter(room.id, pos, turns, {
+              available,
+              continuations: request.continuation ? { [pos]: true } : undefined,
+            })
           },
         )
         const saved = db.room(room.id)
@@ -712,6 +815,7 @@ export function createApp(
         : (event) => {
             if (!res.destroyed) res.write(JSON.stringify(event) + '\n')
           },
+      request.continuation,
     )
     if (background) res.status(202).json(job)
     await finished

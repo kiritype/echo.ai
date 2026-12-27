@@ -21,6 +21,9 @@ export function emptyUsage() {
     searches: 0,
     pricedSearches: 0,
     searchUsd: 0,
+    routerSearches: 0,
+    routerQueries: 0,
+    routerCounted: 0,
   }
 }
 

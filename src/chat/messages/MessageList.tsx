@@ -11,6 +11,7 @@ import { speakerDisplay } from '../../../shared/chat/speakers.ts'
 import { setOnceRecall, type useRetryDraft } from '../../app/jobs.tsx'
 import { AnswerReceiptButton } from '../context/TokenReceipts.tsx'
 import { SearchChatSources } from './SearchChatSources.tsx'
+import { VersionControls, type VersionTarget } from './AnswerVersions.tsx'
 import type { MenuAnchor } from './TurnMenu.tsx'
 import type { PairSelection } from './DeletePair.tsx'
 import type { useTranscriptScroll } from './useTranscriptScroll.ts'
@@ -21,6 +22,7 @@ const noAssets: AssetBinding[] = []
 export type MessageEdit = { pos: number; content: string; baseUpdated: number; offset: number }
 
 export function useMessageActions() {
+  const [version, previewVersion] = useState<VersionTarget>()
   const [receipt, showReceipt] = useState<number | 'room'>()
   const [more, menu] = useState<MenuAnchor>()
   const [deleting, confirmPair] = useState<PairSelection>()
@@ -28,6 +30,8 @@ export function useMessageActions() {
   const [editing, modify] = useState<MessageEdit>()
   const [copied, copy] = useState(-1)
   return {
+    version,
+    previewVersion,
     receipt,
     showReceipt,
     more,
@@ -87,6 +91,7 @@ export function MessageList({
       editing?.pos !== i &&
       room.searchAttributions?.[answerId]
     const rule = answerId && room.turnRecall?.[answerId]
+    const continuing = progress.draft && progress.job?.continuation && i === progress.job.baseCount
     const selected = answerId && onceIds.includes(answerId)
     return (
       <article
@@ -132,7 +137,11 @@ export function MessageList({
         ) : (
           <SpeakerLabel kind="work" name={bot.title} image={bot.cover} />
         )}
+        {m.role === 'user' && (room.continuations?.[i] || continuing) && (
+          <small className="continue-marker">{t('chat.continueStory')}</small>
+        )}
         <RichText
+          replyVersion={answerId ? room.answerVersions?.[answerId]?.id : undefined}
           bot={bot}
           replyId={
             prefs.externalImages !== false && m.role === 'assistant' && messages[i - 1]?.role === 'user'
@@ -147,6 +156,12 @@ export function MessageList({
           speakers={m.role === 'assistant' ? speakers : undefined}
         />
         {attribution && <SearchChatSources data={attribution} />}
+        {answerId && m.role === 'assistant' && !replacing && (
+          <VersionControls room={room} answerId={answerId} open={actions.previewVersion} />
+        )}
+        {answerId && m.role === 'user' && i === messages.length - 2 && progress.draft?.retry && (
+          <VersionControls room={room} answerId={answerId} open={actions.previewVersion} retrying />
+        )}
         {!generating && (
           <div className="turn-actions row" inert={busy || !!editing}>
             {i === messages.length - 1 && lastPair(room) && (

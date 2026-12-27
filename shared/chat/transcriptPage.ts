@@ -7,7 +7,14 @@ export const pageMessages = pageTurns * 2
 export type MessageRange = { start: number; end: number }
 export type TranscriptPage = Pick<
   Room,
-  'id' | 'updated' | 'messages' | 'messageIds' | 'turnAssets' | 'searchAttributions'
+  | 'id'
+  | 'updated'
+  | 'messages'
+  | 'messageIds'
+  | 'turnAssets'
+  | 'searchAttributions'
+  | 'continuations'
+  | 'answerVersions'
 > & { start: number }
 export type RecentRoom = Room & { earlierRoles?: string; previousScene?: { index: number; content: string } }
 
@@ -53,6 +60,8 @@ export function withPage(room: ReadingRoom, page: TranscriptPage): ReadingRoom {
   next.messages.splice(start, messages.length, ...messages)
   next.messageIds.splice(start, messages.length, ...messageIds)
   if (page.turnAssets) next.turnAssets = { ...room.turnAssets, ...page.turnAssets }
+  if (page.answerVersions) next.answerVersions = { ...room.answerVersions, ...page.answerVersions }
+  if (page.continuations) next.continuations = { ...room.continuations, ...page.continuations }
   if (page.searchAttributions)
     next.searchAttributions = { ...room.searchAttributions, ...page.searchAttributions }
   return next

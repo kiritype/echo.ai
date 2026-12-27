@@ -1,4 +1,4 @@
-import { t, providerName } from '../../i18n/index.ts'
+import { localizeMessage, t, providerName } from '../../i18n/index.ts'
 import { useLayoutEffect, useMemo, useState } from 'react'
 import { Plus, Sparkles } from 'lucide-react'
 import {
@@ -38,6 +38,7 @@ type Props = {
   settings: Settings
   onSave: (snapshot: MemorySnapshot, restore?: boolean) => Promise<void>
   onSummarize: () => Promise<void>
+  updateIssue?: string
   onClose: () => void
   onCancel?: () => void
   onState?: (state: 'clean' | 'dirty' | 'busy') => void
@@ -56,6 +57,7 @@ export function MemoryPanel({
   generating,
   onSave,
   onSummarize,
+  updateIssue,
   onClose,
   onCancel,
   onState,
@@ -200,10 +202,17 @@ export function MemoryPanel({
         ))}
       </nav>
       {generating && <small role="status">{t('memory.editDuringGeneration')}</small>}
-      {notice && (
-        <div role="status" className="hint">
-          {notice === 'summary' ? t('memory.updateRequested') : t('history.memoryVersionLoaded')}
+      {updateIssue && !generating ? (
+        <div className="error" role="alert">
+          {localizeMessage(updateIssue)}{' '}
+          <a href="#settings/models/memory-output">{t('chat.memoryModelSettings')}</a>
         </div>
+      ) : (
+        notice && (
+          <div role="status" className="hint">
+            {notice === 'summary' ? t('memory.updateRequested') : t('history.memoryVersionLoaded')}
+          </div>
+        )
       )}
       {error && (
         <div role="alert" className="error">
