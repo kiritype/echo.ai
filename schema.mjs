@@ -2,7 +2,8 @@ import { z } from 'zod'
 
 const effortLevels = ['minimal', 'low', 'medium', 'high', 'xhigh']
 
-export const referenceFile = 'model-catalog-v1.json'
+export const referenceFile = 'model-catalog-v2.json'
+export const legacyFile = 'model-catalog-v1.json'
 export const referenceLimit = 512 * 1024
 
 const price = z.number().nonnegative().max(1e12)
@@ -16,6 +17,9 @@ const rates = z.strictObject({
   variable: z.boolean().optional(),
 })
 const fields = {
+  searchChat: z
+    .union([z.literal(false), z.strictObject({ billing: z.enum(['query', 'request']), unitUsd: price })])
+    .optional(),
   levels: z
     .array(z.enum(effortLevels))
     .max(effortLevels.length)
@@ -44,7 +48,12 @@ const entry = z
   })
   .refine(
     (row) =>
-      (row.levels || row.rates || row.maxInput || row.maxOutput || row.contextWindow) &&
+      (row.levels ||
+        row.rates ||
+        row.maxInput ||
+        row.maxOutput ||
+        row.contextWindow ||
+        row.searchChat !== undefined) &&
       (!row.flexRates || row.rates) &&
       (row.validUntil
         ? row.rates && row.nextRates && !!row.nextFlexRates === !!row.flexRates
@@ -56,9 +65,9 @@ const id = z
   .max(200)
   .regex(/^[a-zA-Z0-9][\w.@-]*$/)
 const models = z.record(id, entry)
-export const referenceSchema = z
+const catalog = z
   .strictObject({
-    version: z.literal(1),
+    version: z.union([z.literal(1), z.literal(2)]),
     revision,
     asOf: date,
     unit: z.literal('USD per million text tokens, standard streaming'),
@@ -76,6 +85,13 @@ export const referenceSchema = z
       Object.entries(doc.googleAliases).every(
         ([alias, target]) => !Object.hasOwn(doc.google, alias) && Object.hasOwn(doc.google, target),
       ) &&
-      Object.values(doc.anthropic).every((row) => !row.levels && !row.flexRates),
+      Object.values(doc.anthropic).every((row) => !row.levels && !row.flexRates) &&
+      [
+        doc.openai,
+        doc.anthropic,
+        ...(doc.version === 1 ? [doc.google, doc.vertex, doc.vertexRegional] : []),
+      ].every((group) => Object.values(group).every((row) => row.searchChat === undefined)),
     '모델 목록, 별칭과 제공자별 항목을 확인하세요.',
   )
+export const referenceSchema = catalog.refine((doc) => doc.version === 2, '형식 2 카탈로그가 필요합니다.')
+export const legacySchema = catalog.refine((doc) => doc.version === 1, '형식 1 카탈로그가 필요합니다.')
