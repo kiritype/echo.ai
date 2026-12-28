@@ -153,7 +153,7 @@ export function RoomCast({
     return members.length ? [{ ...g, members }] : []
   })
   return (
-    <div className="room-cast">
+    <div className="room-cast" data-scope-target="cast">
       <div className="cast-heading">
         <strong>{t('session.cast.participants')}</strong>
         <span className="cast-total" aria-live="polite">

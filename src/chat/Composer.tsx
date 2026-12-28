@@ -302,7 +302,7 @@ export function Composer({
               disabled={panelState === 'busy'}
               onClick={() => {
                 pop(undefined)
-                panel('reading')
+                panel('resume')
               }}
             >
               <SlidersHorizontal size={16} />

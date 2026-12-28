@@ -50,6 +50,7 @@ export function ChatHeader({
 }: Props) {
   const { tab, panel, panelState, full, toggleFocus, savingCast, hasDraft, closeDrawer } = drawer
   const { onCount, total } = cast
+  const settingsOpen = !!tab && tab !== 'scene' && tab !== 'receipts'
   return (
     <div className="chat-head row">
       <button
@@ -78,7 +79,7 @@ export function ChatHeader({
         className="room-title"
         title={t('chat.openRoomSettings')}
         disabled={panelState === 'busy'}
-        onClick={() => panel('reading')}
+        onClick={() => panel(settingsOpen ? 'quick' : 'resume')}
       >
         {title}
       </button>
@@ -169,10 +170,10 @@ export function ChatHeader({
         className="icon"
         title={t('chat.roomSettings')}
         aria-label={t('chat.roomSettings')}
-        aria-expanded={tab === 'reading'}
+        aria-expanded={settingsOpen}
         aria-controls={tab ? 'session-settings' : undefined}
         disabled={panelState === 'busy'}
-        onClick={() => (tab === 'reading' ? closeDrawer() : panel('reading'))}
+        onClick={() => (settingsOpen ? closeDrawer() : panel('resume'))}
       >
         <SlidersHorizontal size={18} />
       </button>

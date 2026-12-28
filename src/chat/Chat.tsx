@@ -64,7 +64,7 @@ import { useFullTranscript, useTranscriptData } from './messages/useTranscriptDa
 import { useTranscriptScroll } from './messages/useTranscriptScroll.ts'
 import { useReadAnswer } from './messages/useReadAnswer.ts'
 import { useSessionDrawer } from './session/useSessionDrawer.ts'
-import type { Panel } from './session/sessionTypes.ts'
+import { settingsTarget, type Panel } from './session/sessionTypes.ts'
 
 type Props = {
   pendingJobs?: number
@@ -77,7 +77,7 @@ type Props = {
   onDirty?: (dirty: boolean) => void
   onSaving?: (saving: boolean) => void
   change: (room: Room, localUpdate?: 'prefs' | 'job') => void
-  showSettings: (section?: 'connections' | 'prompts' | 'labs') => void
+  showSettings: (section: NonNullable<ReturnType<typeof settingsTarget>>) => void
   edit: () => void
   editCast: () => void
   list: () => void
@@ -214,7 +214,9 @@ export function Chat({
     loadError,
     editLocation,
   } = useTranscriptScroll(data, !!editing, draft, remote, initialMessage)
-  useReadAnswer(log, room, atLatest && !editing && !draft?.retry && !!room.unreadVersion)
+  // Closing a drawer uncovers the reply without moving it or firing a scroll event.
+  const covered = !!tab && !docked
+  useReadAnswer(log, room, atLatest && !covered && !renaming && !editing && !draft?.retry)
   const needHistory = !!(search || memory || exportFormat)
   const pending = useFullTranscript(!!room.partial && needHistory, data.loadAll)
   useLayoutEffect(() => {
@@ -452,8 +454,8 @@ export function Chat({
   function open(which: Panel) {
     pop(undefined)
     warn('')
-    if (which === 'settings') showSettings()
-    if (which === 'connections' || which === 'prompts' || which === 'labs') showSettings(which)
+    const target = settingsTarget(which)
+    if (target) showSettings(target)
     if (which === 'memory' || which === 'relations') {
       // A "save and open" link still sees the previous render's drawer draft.
       if (saving || editing) {
@@ -567,7 +569,7 @@ export function Chat({
           save={saveGuests}
         />
       )}
-      <div className="reading" inert={!!tab && !docked}>
+      <div className="reading" inert={covered}>
         {renaming ? (
           <RoomNameEditor
             room={room}

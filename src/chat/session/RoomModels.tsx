@@ -1,18 +1,13 @@
 import { ChevronDown, Copy, Cpu } from 'lucide-react'
 import type { ModelConfig, Settings } from '../../../shared/types.ts'
 import { memoryDefaults } from '../../../shared/defaults.ts'
-import {
-  modelRef,
-  needKey,
-  selectModel,
-  shareMemory,
-  uniqueChoices,
-} from '../../../shared/models/modelChoices.ts'
-import { modelInfo, publicModels } from '../../../shared/models/modelCatalog.ts'
+import { needKey, selectModel, shareMemory } from '../../../shared/models/modelChoices.ts'
+import { modelInfo } from '../../../shared/models/modelCatalog.ts'
 import {
   activeModel,
   connectedSettings,
   consentScope,
+  type ConnectedSettings,
   type Role,
 } from '../../../shared/models/modelRoutes.ts'
 import { defaultRoomModels, roomModelsValid } from '../../../shared/models/roomModels.ts'
@@ -22,8 +17,39 @@ import { reasoningLabels } from '../../shared/ui/reasoningLabels.ts'
 import { RouterReasoningField } from '../../settings/models/ModelAssignments.tsx'
 import { RouteReview } from '../QuickModels.tsx'
 import { Disclosure, Slider, Toggle } from './SessionControls.tsx'
-import { copyRoomModels } from './roomModelEdits.ts'
+import { copyRoomModels, modelTemperature, roomChoices } from './roomModelEdits.ts'
 import type { RoomSettingsEditor } from './sessionTypes.ts'
+import { ScopeBadge } from './ScopeBadge.tsx'
+
+export function RoomApproval({
+  settings: s,
+  assign,
+  pendingOnly,
+}: {
+  settings: ConnectedSettings
+  assign: (next: Settings) => void
+  pendingOnly?: boolean
+}) {
+  const scope = consentScope(s)
+  const approved = s.externalConsent === scope
+  if (!scope || (pendingOnly && approved)) return null
+  return (
+    <Disclosure
+      key={scope}
+      expanded={!approved}
+      title={t('model.transfer.title')}
+      value={approved ? undefined : t('session.shortcuts.checkRequired')}
+    >
+      <RouteReview settings={s} />
+      <Toggle
+        target="externalConsent"
+        label={t('scope.consent')}
+        checked={approved}
+        change={(allowed) => assign({ ...s, externalConsent: allowed ? scope : undefined })}
+      />
+    </Disclosure>
+  )
+}
 
 export function RoomModels({
   settings,
@@ -35,15 +61,12 @@ export function RoomModels({
   const s = connectedSettings(settings)
   const base = connectedSettings(defaults)
   const memory = activeModel(s, 'memory')
-  const scope = consentScope(s)
   const valid = roomModelsValid(s, prefs.models ?? defaultRoomModels(s))
   const missing = needKey(s)
   const unbound = !!(prefs.models?.chat.model && !s.chat.model)
   const info = modelInfo(s, memory)
   const levels = modelEffortLevels(memory, info)
-  const fixedTemperature =
-    memory.provider === 'anthropic' ||
-    (memory.provider === 'openai' && /^(?:o\d|gpt-(?:[5-9]|sol))/i.test(memory.model))
+  const fixedTemperature = modelTemperature(memory)
   const assign = (next: Settings) => edit({ models: defaultRoomModels(next) })
   function changeMemory(patch: Partial<ModelConfig>) {
     const role = s.separate ? 'memory' : 'chat'
@@ -54,25 +77,20 @@ export function RoomModels({
     const model = s[role]
     const connection = s.connections.find((c) => c.id === model.connectionId)
     const label = role === 'chat' ? t('model.picker.chatModel') : t('common.memoryAndRelationships')
-    const choices = connection
-      ? uniqueChoices(
-          [connection],
-          s.modelFavorites ?? [],
-          s.recentModels ?? [],
-          modelRef(base.chat),
-          modelRef(base.memory),
-          (s.modelCatalog ?? []).map(({ connectionId, model }) => ({ connectionId, model })),
-          publicModels(connection).map((model) => ({ connectionId: connection.id, model })),
-        )
-      : []
+    const choices = connection ? roomChoices(s, base, [connection]) : []
     return (
-      <div className="sp-stack room-model-fields">
+      <div className="sp-stack room-model-fields" data-scope-target={role + 'Model'}>
         <label className="field">
           {label}
           <select
             value={connection?.id ?? ''}
             onChange={(event) =>
-              assign(selectModel(s, role, { connectionId: event.target.value, model: '' }))
+              assign(
+                selectModel(s, role, {
+                  connectionId: event.target.value,
+                  model: '',
+                }),
+              )
             }
           >
             {!connection && (
@@ -100,7 +118,10 @@ export function RoomModels({
                 selectModel(
                   s,
                   role,
-                  { connectionId: connection!.id, model: event.target.value.trim() },
+                  {
+                    connectionId: connection!.id,
+                    model: event.target.value.trim(),
+                  },
                   'typing',
                 ),
               )
@@ -113,7 +134,12 @@ export function RoomModels({
                 aria-label={label + ' · ' + t('common.allModels')}
                 value={choices.some((c) => c.model === model.model) ? model.model : ''}
                 onChange={(event) =>
-                  assign(selectModel(s, role, { connectionId: connection.id, model: event.target.value }))
+                  assign(
+                    selectModel(s, role, {
+                      connectionId: connection.id,
+                      model: event.target.value,
+                    }),
+                  )
                 }
               >
                 <option value="" disabled>
@@ -133,11 +159,15 @@ export function RoomModels({
   }
   return (
     <>
-      <div className="sp-label">{t('scope.fixedModels')}</div>
+      <div className="sp-label">
+        {t('scope.fixedModels')} <ScopeBadge />
+      </div>
       <div className="sp-card sp-stack room-models">
         {unbound && (
-          <small role="alert" className="error">
-            {t('scope.changedConnection', prefs.models?.chat.model ?? '')}
+          <small role="alert" className="error" data-scope-target="chatModel">
+            <span data-scope-target="memoryModel">
+              {t('scope.changedConnection', prefs.models?.chat.model ?? '')}
+            </span>
           </small>
         )}
         {!unbound && (
@@ -158,6 +188,7 @@ export function RoomModels({
               />
             )}
             <Toggle
+              target={s.separate ? undefined : 'memoryModel'}
               label={t('scope.shareMemory')}
               checked={!s.separate}
               change={(shared) => assign(shareMemory(s, shared))}
@@ -165,7 +196,7 @@ export function RoomModels({
             {s.separate && picker('memory')}
           </>
         )}
-        <div className="room-model-defaults">
+        <div className="room-model-defaults" data-scope-target={valid ? undefined : 'memoryOutput'}>
           <strong>{t('scope.newRoom')}</strong>
           <small>
             {t('common.chat')} · {base.chat.model || t('common.modelNotSet')}
@@ -202,6 +233,7 @@ export function RoomModels({
               {t('settings.fields.memoryOutputLimit')}
               <input
                 data-option="memoryOutput"
+                data-scope-target="memoryOutput"
                 type="number"
                 min="128"
                 value={memory.maxTokens || ''}
@@ -236,7 +268,9 @@ export function RoomModels({
                     <select
                       value={memory.reasoningEffort ?? ''}
                       onChange={(e) =>
-                        changeMemory({ reasoningEffort: levels.find((v) => v === e.target.value) })
+                        changeMemory({
+                          reasoningEffort: levels.find((v) => v === e.target.value),
+                        })
                       }
                     >
                       <option value="">{reasoningLabels.provider}</option>
@@ -264,21 +298,7 @@ export function RoomModels({
             {missing.name} · {t('model.picker.authRequired')}
           </small>
         )}
-        {valid && scope && (
-          <Disclosure
-            key={scope}
-            expanded={s.externalConsent !== scope}
-            title={t('model.transfer.title')}
-            value={s.externalConsent !== scope ? t('session.shortcuts.checkRequired') : undefined}
-          >
-            <RouteReview settings={s} />
-            <Toggle
-              label={t('scope.consent')}
-              checked={s.externalConsent === scope}
-              change={(approved) => assign({ ...s, externalConsent: approved ? scope : undefined })}
-            />
-          </Disclosure>
-        )}
+        {valid && <RoomApproval settings={s} assign={assign} />}
         {link('settings', t('navigation.settings'), <Cpu size={18} />, t('scope.sharedSettings'))}
       </div>
     </>

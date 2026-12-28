@@ -160,7 +160,9 @@ test('paired mobile chat shares work, vault, model and room controls without cre
     [...(html.match(/<nav[^>]+>.*?<\/nav>/s)?.[0] ?? '').matchAll(/<button[^>]+aria-label="([^"]+)"/g)].map(
       (m) => m[1],
     )
-  assert.deepEqual(nav(reading), [
+  const quick = render('quick')
+  assert.deepEqual(nav(quick), [
+    '모델 설정',
     '읽기·표시',
     '입출력',
     '인물 관리',
@@ -169,7 +171,18 @@ test('paired mobile chat shares work, vault, model and room controls without cre
     '노트',
     '방 관리',
   ])
-  assert.deepEqual(nav(render('memory')), nav(reading))
+  assert.ok(quick.indexOf('class="sp-tools"') < quick.indexOf('class="sp-body'))
+  assert.deepEqual(nav(render('scene')), [])
+  assert.deepEqual(nav(render('receipts')), [])
+  assert.match(quick, /입출력 세부 설정/)
+  assert.match(quick, /기본값 비교/)
+  assert.match(quick, /data-scope-jump="maxTokens"/)
+  assert.doesNotMatch(quick, /test-mask|API 키|type="password"|sp-footer/)
+  for (const tab of ['reading', 'output', 'memory', 'cast', 'persona', 'notes', 'general'] as const) {
+    const panel = render(tab)
+    assert.deepEqual(nav(panel), nav(quick))
+    assert.equal(panel.match(/<nav.*?<\/nav>/s)?.[0].match(/aria-pressed="true"/g)?.length, 1)
+  }
   assert.match(render('scene'), /기억 관리/)
   assert.match(render('receipts'), /불러오는 중/)
   const output = render('output')
@@ -235,19 +248,33 @@ test('paired mobile chat shares work, vault, model and room controls without cre
   assert.equal(budget({ maxTokens: 2048 }).invalidOutput, false)
 })
 
-test('room settings keep the last section while a new work with no status widget opens reading first', async () => {
+test('room settings keep the last section while a new work with no status widget opens quick edit first', async () => {
   const { initialTab } = await import('../src/chat/session/useSessionDrawer.ts')
   const plain = { ...seeds[0], components: [], stateWidget: undefined }
   const status = {
     ...plain,
     components: [{ id: 'state', name: 'Status', description: '', code: '' }],
   }
-  assert.equal(initialTab(plain, null), 'reading')
+  assert.equal(initialTab(plain, null), 'quick')
   assert.equal(initialTab(status, null), 'scene')
   assert.equal(initialTab(plain, 'scene'), 'scene')
-  assert.equal(initialTab(status, 'quick'), 'reading')
+  assert.equal(initialTab(status, 'quick'), 'quick')
   assert.equal(initialTab(status, 'notes'), 'notes')
-  assert.equal(initialTab(plain, 'toString'), 'reading')
+  assert.equal(initialTab(plain, 'toString'), 'quick')
+})
+
+test('room settings restore only an editor, valid scroll offset and expansion flags', async () => {
+  const { readPanelPosition } = await import('../src/chat/session/panelPosition.ts')
+  const saved = { tab: 'output', top: 186.5, expanded: [false, true] }
+  const read = (patch: object) => readPanelPosition(JSON.stringify({ ...saved, ...patch }))
+  assert.deepEqual(read({ title: 'ignore' }), saved)
+  assert.equal(read({ tab: 'quick' })?.tab, 'quick')
+  for (const tab of ['scene', 'receipts', 'searchChat', 'constructor', 3])
+    assert.equal(read({ tab }), undefined)
+  for (const top of [-1, null, '14', 1e9]) assert.equal(read({ top }), undefined)
+  for (const expanded of [['private'], [1], {}, Array(51).fill(false)])
+    assert.equal(read({ expanded }), undefined)
+  for (const raw of [null, '', 'null', '<bad>']) assert.equal(readPanelPosition(raw), undefined)
 })
 
 test('text exports fetch full pages only if needed and reject stale or incomplete transcripts', async (t) => {

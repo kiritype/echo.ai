@@ -12,6 +12,8 @@ import { RoomSearchChat } from './RoomSearchChat.tsx'
 import { RoomTier } from './RoomTier.tsx'
 import { InputCache } from './InputCache.tsx'
 import { Disclosure, Slider, TextBox, Toggle } from './SessionControls.tsx'
+import { modelSource, ScopeBadge } from './ScopeBadge.tsx'
+import { modelTemperature } from './roomModelEdits.ts'
 import type { RoomSettingsEditor } from './sessionTypes.ts'
 
 export function outputLimits(room: Room, prefs: Prefs, settings: Settings) {
@@ -66,17 +68,19 @@ export function OutputSettings({ room, prefs, settings, edit, budget, lore = [],
     !roomReasoning(settings, prefs.reasoning)
       ? settings.chat.routerReasoning
       : undefined
-  const fixedTemperature =
-    settings.chat.provider === 'anthropic' ||
-    (settings.chat.provider === 'openai' && /^(?:o\d|gpt-(?:[5-9]|sol))/i.test(model))
+  const fixedTemperature = modelTemperature(settings.chat)
   return (
     <>
       <RoomTier prefs={prefs} settings={settings} edit={edit} />
       <RoomSearchChat prefs={prefs} settings={settings} edit={edit} />
-      <div className="sp-label">{t('session.input.continuePrompt')}</div>
+      <div className="sp-label">
+        {t('session.input.continuePrompt')}
+        <ScopeBadge source={prefs.continuePrompt == null ? 'default' : 'room'} />
+      </div>
       <div className="sp-card sp-stack">
         <TextBox
           label={t('session.input.continuePrompt')}
+          target="continuePrompt"
           value={prefs.continuePrompt ?? t('chat.defaultContinuePrompt')}
           placeholder={t('chat.defaultContinuePrompt')}
           rows={2}
@@ -96,7 +100,10 @@ export function OutputSettings({ room, prefs, settings, edit, budget, lore = [],
           {t('session.input.restoreContinuePrompt')}
         </button>
       </div>
-      <div className="sp-label">{t('session.input.title')}</div>
+      <div className="sp-label">
+        {t('session.input.title')}
+        <ScopeBadge source={modelSource(customInput != null, !!prefs.inputLimit)} />
+      </div>
       <div className="sp-card sp-stack sp-budget">
         <InputBudget
           info={info}
@@ -106,7 +113,7 @@ export function OutputSettings({ room, prefs, settings, edit, budget, lore = [],
           disabled={!model}
           change={setInput}
         />
-        <label className="field">
+        <label className="field" data-scope-target="inputLimit">
           {t('session.input.manualTokens')}
           <input
             className="room-output-limit"
@@ -146,13 +153,14 @@ export function OutputSettings({ room, prefs, settings, edit, budget, lore = [],
       <div className="sp-card sp-stack sp-budget">
         <Slider
           label={t('session.output.totalLimit')}
+          source="room"
           value={prefs.maxTokens}
           min={128}
           max={roomOutputMax}
           unit={t('common.tokens')}
           change={(maxTokens) => edit({ maxTokens })}
         />
-        <label className="field">
+        <label className="field" data-scope-target="maxTokens">
           {t('session.output.manualTokens')}
           <input
             className="room-output-limit"
@@ -202,10 +210,12 @@ export function OutputSettings({ room, prefs, settings, edit, budget, lore = [],
           </div>
         )}
         {fixedTemperature ? (
-          <small>{t('session.output.useModelTemperature')}</small>
+          <small data-scope-target="temperature">{t('session.output.useModelTemperature')}</small>
         ) : (
           <Slider
             label={t('session.output.temperature')}
+            target="temperature"
+            source="room"
             value={prefs.temperature}
             max={2}
             step={0.01}
@@ -214,15 +224,22 @@ export function OutputSettings({ room, prefs, settings, edit, budget, lore = [],
         )}
         <Slider
           label={t('session.output.loreBudget')}
+          target="loreBudget"
+          source="workCopy"
           value={prefs.loreBudget}
           max={32000}
           unit={t('session.output.characterUnit')}
           change={(loreBudget) => edit({ loreBudget })}
         />
         <ConditionalSettings lore={lore} prompt={prompt} prefs={prefs} edit={edit} />
-        <Disclosure title={t('session.output.guidance')} icon={<FilePenLine size={15} />}>
+        <Disclosure
+          title={t('session.output.guidance')}
+          icon={<FilePenLine size={15} />}
+          value={t('session.shortcuts.thisChat')}
+        >
           <TextBox
             label={t('session.output.guidance')}
+            target="guidance"
             rows={6}
             placeholder={t('session.output.guidancePlaceholder')}
             value={prefs.guidance}
@@ -234,6 +251,8 @@ export function OutputSettings({ room, prefs, settings, edit, budget, lore = [],
       <div className="sp-card">
         <Toggle
           label={t('session.output.preventImpersonation')}
+          target="noImpersonation"
+          source="room"
           hint={t('session.output.impersonationHint')}
           checked={prefs.noImpersonation}
           change={(noImpersonation) => edit({ noImpersonation })}

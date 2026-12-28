@@ -10,6 +10,8 @@ import {
 } from '../../../shared/models/serviceTier.ts'
 import { FlexRate } from '../../shared/ui/FlexRate.tsx'
 import type { RoomSettingsEditor } from './sessionTypes.ts'
+import { ModelUnavailable } from './ModelUnavailable.tsx'
+import { ScopeBadge } from './ScopeBadge.tsx'
 
 export function RoomTier({ prefs, settings, edit }: Pick<RoomSettingsEditor, 'prefs' | 'settings' | 'edit'>) {
   const choices = (['chat', 'memory'] as const).map((role) => {
@@ -27,16 +29,24 @@ export function RoomTier({ prefs, settings, edit }: Pick<RoomSettingsEditor, 'pr
       unavailable: flexUnavailable(route, preference, info.flex),
     }
   })
-  if (choices.every(({ route, unavailable }) => !unavailable && (!route.model || runsLocally(route))))
-    return null
   const available = choices.filter(({ target }) => target)
+  if (choices.every(({ route, unavailable }) => !unavailable && (!route.model || runsLocally(route)))) {
+    return (
+      <ModelUnavailable label="Flex" target="tier">
+        <small>{t('quickSettings.noFlex')}</small>
+      </ModelUnavailable>
+    )
+  }
 
   return (
     <>
-      <div className="sp-label">{t('session.tier.title')}</div>
+      <div className="sp-label">
+        {t('session.tier.title')} <ScopeBadge />
+      </div>
       <div
         className="sp-card sp-tier"
         data-option="tier"
+        data-scope-target="tier"
         tabIndex={-1}
         role="group"
         aria-label={t('session.tier.settings')}
@@ -49,7 +59,7 @@ export function RoomTier({ prefs, settings, edit }: Pick<RoomSettingsEditor, 'pr
             else delete flex[role]
             edit({ flex })
           }
-          return (
+          const fields = (
             <div className="sp-tier-row" key={role}>
               <div>
                 <strong>{label}</strong>
@@ -63,7 +73,7 @@ export function RoomTier({ prefs, settings, edit }: Pick<RoomSettingsEditor, 'pr
                   Flex
                 </button>
               </div>
-              {(settings.separate || role === 'memory') &&
+              {(settings.separate || role === 'memory' || !target) &&
                 (!quote && !checkedAt && flexProvider(route) ? (
                   <small>{t('session.tier.unknownFlexSupport')}</small>
                 ) : (
@@ -75,6 +85,14 @@ export function RoomTier({ prefs, settings, edit }: Pick<RoomSettingsEditor, 'pr
                 </small>
               )}
             </div>
+          )
+          // If the saved Flex selection lost support, keep the reset action visible.
+          return target || unavailable ? (
+            fields
+          ) : (
+            <ModelUnavailable key={role} label={label + ' · Flex'}>
+              {fields}
+            </ModelUnavailable>
           )
         })}
         {available.length > 0 && (

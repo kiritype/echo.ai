@@ -70,7 +70,9 @@ test('room tier controls default to standard and keep independent roles on share
   assert.deepEqual(tiers(mixed), allStandard)
   assert.match(mixed, /Flex 미지원/)
   assert.match(mixed, /<button[^>]*disabled[^>]*>Flex<\/button>/)
-  assert.equal(render(undefined, { ...settings, chat: local, memory: local }), '')
+  const localOnly = render(undefined, { ...settings, chat: local, memory: local })
+  assert.match(localOnly, /<details [^>]*data-scope-target="tier"[^>]*><summary><strong>Flex<\/strong>/)
+  assert.doesNotMatch(localOnly, /<details[^>]*open|<button/)
 })
 
 test('room input price follows the pending chat tier without changing limits or billing it for memory', async (t) => {
