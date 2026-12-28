@@ -201,6 +201,20 @@
   text-decoration: underline;
   text-underline-offset: 3px;
 }
+.retained-drafts {
+  font-size: 13px;
+  max-height: 22dvh;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+}
+.retained-drafts summary {
+  color: var(--accent);
+  cursor: pointer;
+  padding: 5px 0;
+}
+.retained-drafts p {
+  white-space: pre-wrap;
+}
 .once-recall {
   max-width: 100%;
   width: fit-content;
@@ -385,7 +399,7 @@
   overflow: auto;
 }
 
-.popover button,
+.popover :is(button, .route-link),
 .popover strong,
 .popover small {
   display: flex;
@@ -405,10 +419,10 @@
   font-size: 12px;
   color: var(--accent);
 }
-.popover button:hover {
+.popover :is(button, .route-link):hover {
   background: var(--soft);
 }
-.popover button svg {
+.popover :is(button, .route-link) svg {
   color: var(--accent);
 }
 @media (max-width: 1160px) {

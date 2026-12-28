@@ -23,6 +23,7 @@ import {
 } from '../shared/api/api.ts'
 import { lastPair } from '../../shared/chat/conversationPair.ts'
 import { indexRecent, type RecentRoom } from '../../shared/chat/transcriptPage.ts'
+import { RouteLink } from '../shared/ui/RouteLink.tsx'
 
 export async function readChatRoom(id: string, keepHistory = false) {
   // A saved one-shot choice must be revalidated against both original texts.
@@ -222,7 +223,9 @@ export function useOnceRecall(room: Room) {
 }
 
 // An encrypted library must not leave unencrypted drafts in browser storage.
-type Draft = { value: string; pending?: string }
+// While the POST is unresolved, value is its immutable recovery copy. next
+// tracks edits separately, including an intentional edit back to an empty string.
+type Draft = { value: string; pending?: string; next?: string; retained?: string[] }
 const emptyDraft: Draft = { value: '' }
 const fallback = new Map<string, Draft>()
 const posting = new Set<string>()
@@ -253,7 +256,13 @@ export function getDraft(roomId: string): Draft {
   if (memoryOnly) return emptyDraft
   try {
     const draft = JSON.parse(sessionStorage.getItem('echo-input-' + roomId) ?? 'null')
-    if (typeof draft?.value === 'string') {
+    if (
+      typeof draft?.value === 'string' &&
+      (draft.pending === undefined || typeof draft.pending === 'string') &&
+      (draft.next === undefined || typeof draft.next === 'string') &&
+      (draft.retained === undefined ||
+        (Array.isArray(draft.retained) && draft.retained.every((text: unknown) => typeof text === 'string')))
+    ) {
       fallback.set(roomId, draft)
       return draft
     }
@@ -262,21 +271,45 @@ export function getDraft(roomId: string): Draft {
   }
   return emptyDraft
 }
-export function putDraft(id: string, value: string, pending?: string) {
-  const draft = { value, pending }
+function writeDraft(id: string, draft: Draft) {
   fallback.set(id, draft)
   notify()
   if (memoryOnly) return
   try {
-    if (value || pending) sessionStorage.setItem('echo-input-' + id, JSON.stringify(draft))
+    if (draft.value || draft.pending || draft.retained?.length)
+      sessionStorage.setItem('echo-input-' + id, JSON.stringify(draft))
     else sessionStorage.removeItem('echo-input-' + id)
   } catch {
     /* Still retained during in-app navigation. */
   }
 }
 
-// Typing or clearing a draft removes its pending ID, even if the user
-// intentionally retyped exactly the same text. Ignore late results then.
+export function putDraft(id: string, value: string, pending?: string) {
+  const draft = getDraft(id)
+  writeDraft(
+    id,
+    draft.pending && !pending ? { ...draft, next: value } : { value, pending, retained: draft.retained },
+  )
+}
+
+export function resolveDraft(id: string, text: string, restore: boolean) {
+  const draft = getDraft(id)
+  if (draft.pending || !draft.retained?.includes(text)) return
+  const retained = draft.retained.filter((s) => s !== text)
+  if (restore && draft.value.trim() && draft.value !== text && !retained.includes(draft.value))
+    retained.unshift(draft.value)
+  writeDraft(id, { value: restore ? text : draft.value, retained })
+}
+
+function finishDraft(roomId: string, id: string, saved: boolean) {
+  const draft = getDraft(roomId)
+  if (draft.pending !== id) return
+  const value = draft.next ?? (saved ? '' : draft.value)
+  const retained = draft.retained ?? []
+  const keep = !saved && draft.value.trim() && draft.value !== value && !retained.includes(draft.value)
+  writeDraft(roomId, { value, retained: keep ? [draft.value, ...retained] : retained })
+}
+
 function settleAnswer(roomId: string, id: string, saved: boolean) {
   if (saved && id === onceDrafts.get(roomId)?.jobId) onceDrafts.delete(roomId)
   const retry = retryDrafts.get(roomId)
@@ -284,8 +317,7 @@ function settleAnswer(roomId: string, id: string, saved: boolean) {
     if (saved) retryDrafts.delete(roomId)
     else retryDrafts.set(roomId, { ...retry, jobId: undefined })
   }
-  const draft = getDraft(roomId)
-  if (draft.pending === id) putDraft(roomId, saved ? '' : draft.value)
+  finishDraft(roomId, id, saved)
 }
 function settle(job: Job) {
   if (job.saved || !running(job)) settleAnswer(job.roomId, job.id, job.saved)
@@ -333,10 +365,11 @@ export function useMessageDraft(roomId: string) {
   const id = draft.pending
   const unknown = useAnswerRecovery(roomId, id)
   function resolve(restore: boolean) {
-    if (id && getDraft(roomId).pending === id) putDraft(roomId, restore ? draft.value : '')
+    if (id) finishDraft(roomId, id, !restore)
   }
   return {
-    input: id ? '' : draft.value,
+    input: id ? (draft.next ?? '') : draft.value,
+    retained: draft.retained,
     pending: !!id,
     recovery: unknown ? resolve : undefined,
   }
@@ -358,7 +391,7 @@ function accept(event: JobEvent) {
       active.delete(event.removed)
       onceDrafts.delete(event.removed)
       retryDrafts.delete(event.removed)
-      putDraft(event.removed, '')
+      writeDraft(event.removed, emptyDraft)
     } else {
       const job = event.job
       const old = active.get(job.roomId)
@@ -541,10 +574,10 @@ export function JobList({
         .map((job) => (
           <div className="job-item" key={job.id}>
             <div className="row">
-              <button onClick={() => chat(job.roomId)} className="job-link">
+              <RouteLink to={'chat/' + job.roomId} activate={() => chat(job.roomId)} className="job-link">
                 {rooms.get(job.roomId)?.title || t('chat.open')}
                 <ArrowUpRight size={15} />
-              </button>
+              </RouteLink>
               <span className="spacer" />
               <span className="job-state">{t(jobLabel(job))}</span>
               {running(job) && (

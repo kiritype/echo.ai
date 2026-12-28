@@ -36,7 +36,7 @@ git worktree add --track -b catalog ../echo-catalog origin/catalog
 2. [매뉴얼](https://github.com/kiritype/echo.ai/blob/manual/README.md)은 `npm run manual:check`와 `npm run manual:preview`로 검사합니다. [카탈로그](https://github.com/kiritype/echo.ai/blob/catalog/README.md)는 제공사 자료를 확인하고 `revision`을 올린 뒤 `npm test`와 `npm run catalog:check`로 검사합니다. 수정 전 공개본보다 기준일이 빨라지면 안 됩니다.
 3. 공개할 변경만 검토해 커밋합니다. **운영 브랜치 푸시는 즉시 배포를 시작합니다.** 매뉴얼은 `git push origin manual`, 카탈로그는 `git push origin catalog`를 사용합니다.
 4. Cloudflare에서 해당 커밋의 배포 성공을 확인합니다. 매뉴얼은 변경한 장과 검색·캡처 확대를 확인합니다. 카탈로그는 같은 원본으로 만든 v2와 v1의 `revision`과 `asOf`가 일치하고 기존 앱용 v1에서 `searchChat`이 빠졌는지 확인합니다.
-5. 앱에서 **모델 목록 새로고침** 후 **원격 확인**과 버전을 확인하고 **설정 적용**을 누릅니다. 추론 단계와 단가를 대조하고, v2를 사용하는 앱은 방 설정의 서치챗 지원 여부와 영수증의 검색료 계산도 점검합니다.
+5. 앱에서 **모델 목록 새로고침** 후 **원격 확인**과 버전을 확인하고 **전체 설정 저장**을 누릅니다. 추론 단계와 단가를 대조하고, v2를 사용하는 앱은 방 설정의 서치챗 지원 여부와 영수증의 검색료 계산도 점검합니다.
 
 [Workers Builds](https://developers.cloudflare.com/workers/ci-cd/builds/build-branches/)의 **설정 → 빌드 → 브랜치 제어**에서 `echo-ai-manual`은 `manual`, `echo-ai-catalog`는 `catalog`만 운영 브랜치로 선택합니다. 양쪽 모두 미리보기 빌드를 끕니다. 루트는 `/`, 빌드 명령은 공란, 배포 명령은 `npx wrangler deploy`입니다. 각 브랜치의 Wrangler 설정이 빌드와 게시 범위를 지정합니다.
 
@@ -71,7 +71,7 @@ git diff origin/catalog -- model-catalog.json
 | [채팅방 설정](pages/session.md) | `mobile-settings` · `speaker-format` · `speaker-bubbles` · `people-room` · `people-relations` · `people-register` · `output` · `output-options` · `persona` · `chunk-memory` · `pinned-turns` · `recall` · `prompt-override` · `notes` · `room` · `export-settings` · `session-export` · `export-ready` |
 | [기억과 관계](pages/memory.md) | `context` · `extraction` · `memory-empty` · `memory` · `facts` · `fact-new` · `relations-empty` · `relations` · `timeline` · `memory-history` |
 | [작품 편집](pages/studio.md) | `studio` · `studio-new` · `mobile-editor` · `menu-basic` · `menu-cast` · `cast-groups` · `gallery` · `menu-opening` · `menu-prompt` · `menu-lore` · `lore-test` · `menu-assets` · `menu-jsx` · `menu-versions` · `work-export` · `work-import` |
-| [전체 설정](pages/settings.md) | `menu-models` · `model-limits` · `model-cost` · `menu-connect` · `menu-defaults` · `usage-overview` · `usage-models` · `program` · `menu-security-settings` · `security-lock` · `security-remote` · `mobile-login` · `labs` · `settings-transfer` |
+| [전체 설정](pages/settings.md) | `mobile-global` · `menu-models` · `model-limits` · `menu-connect` · `model-cost` · `menu-defaults` · `usage-overview` · `usage-models` · `program` · `menu-security-settings` · `security-lock` · `security-remote` · `mobile-login` · `labs` · `settings-transfer` |
 | [문제 해결](pages/troubleshooting.md) | `menu-connect` · `room-retry` · `menu-jobs` · `program` · `studio-card` |
 
 **그림으로 따라하기**의 순서는 각 장의 그림 배치 순서를 따릅니다. 첫 화면에서 시작해 이전·다음 버튼과 좌우 방향키로 끝까지 이동하고, 각 단계의 설명만 읽어도 어느 버튼을 눌러야 하는지 확인하세요. 그림을 다시 누르면 원본 크기로 볼 수 있습니다. 사진을 공유하는 장에서는 그 장의 작업에 맞게 설명을 따로 적으세요.

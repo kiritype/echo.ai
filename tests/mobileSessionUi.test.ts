@@ -6,6 +6,7 @@ import { createServer } from 'vite'
 import { seeds } from '../server/storage/seeds.ts'
 import { Store } from '../server/storage/store.ts'
 import type { SessionTab } from '../src/chat/session/SessionPanel.tsx'
+import { defaultRoomModels } from '../shared/models/roomModels.ts'
 
 test('paired mobile chat shares work, vault, model and room controls without credential inputs', async (t) => {
   const vite = await createServer({
@@ -31,7 +32,7 @@ test('paired mobile chat shares work, vault, model and room controls without cre
   const connection = {
     id: route.connectionId,
     name: '저장된 연결',
-    provider: 'openai',
+    provider: 'openai' as const,
     apiKey: 'test-mask',
     baseUrl: 'https://external.invalid',
   }
@@ -42,6 +43,7 @@ test('paired mobile chat shares work, vault, model and room controls without cre
     memory: { ...store.settings.memory, ...connection, ...route },
     modelCatalog: [{ ...route, info: { maxInput: 8192, maxOutput: 2048 } }],
   }
+  room.prefs.models = defaultRoomModels(phone)
   const renderHeader = (locked: boolean) =>
     renderToStaticMarkup(
       createElement(ChatHeader, {
@@ -91,12 +93,14 @@ test('paired mobile chat shares work, vault, model and room controls without cre
   assert.match(menu, /이 방의 처리 등급/)
   assert.match(menu, /현재 장면/)
   assert.doesNotMatch(menu, /data-target="searchChat"/)
-  assert.match(menu, /대화 모델 빠른 전환 · 모든 방 · sample/)
+  assert.match(menu, /대화 모델 빠른 전환 · 이 방 · sample/)
+  assert.doesNotMatch(menu, /모든 방/)
   assert.match(menu, /저장된 연결/)
   assert.doesNotMatch(menu, /test-mask|API 키|type="password"/)
   for (const remote of [true, false]) {
-    for (const phase of ['sending', 'answer', 'memory', 'ready']) {
+    for (const phase of ['sending', 'answer', 'retry', 'memory', 'ready']) {
       const generating = phase !== 'ready'
+      const active = phase === 'answer' || phase === 'retry' || phase === 'memory'
       const composer = renderToStaticMarkup(
         createElement(Composer, {
           room,
@@ -107,12 +111,21 @@ test('paired mobile chat shares work, vault, model and room controls without cre
           busy: generating,
           toolsLocked: false,
           progress: {
+            generating,
             sending: phase === 'sending',
-            activeJob: phase === 'answer' || phase === 'memory' ? { kind: 'send', stage: phase } : undefined,
+            activeJob: active
+              ? {
+                  kind: phase === 'retry' ? 'retry' : 'send',
+                  stage: phase === 'memory' ? 'memory' : 'answer',
+                }
+              : undefined,
           },
         }),
       )
-      assert.equal(/<textarea[^>]*disabled/.test(composer), phase === 'sending' || phase === 'answer')
+      assert.doesNotMatch(composer, /<textarea[^>]*disabled/)
+      assert.match(composer, /<textarea[^>]*>메시지<\/textarea>/)
+      assert.equal(composer.includes('title="생성 중지"'), active)
+      assert.equal(/<button[^>]*class="send"[^>]*disabled/.test(composer), phase === 'sending')
       for (const label of ['인물 관리', '기억 관리', '관계도']) {
         const button = composer.match(/<button\b[^>]*>.*?<\/button>/gs)?.find((s) => s.includes(label))
         assert.ok(button)
@@ -147,7 +160,9 @@ test('paired mobile chat shares work, vault, model and room controls without cre
     [...(html.match(/<nav[^>]+>.*?<\/nav>/s)?.[0] ?? '').matchAll(/<button[^>]+aria-label="([^"]+)"/g)].map(
       (m) => m[1],
     )
-  assert.deepEqual(nav(reading), [
+  const quick = render('quick')
+  assert.deepEqual(nav(quick), [
+    '모델 설정',
     '읽기·표시',
     '입출력',
     '인물 관리',
@@ -156,12 +171,25 @@ test('paired mobile chat shares work, vault, model and room controls without cre
     '노트',
     '방 관리',
   ])
-  assert.deepEqual(nav(render('memory')), nav(reading))
+  assert.ok(quick.indexOf('class="sp-tools"') < quick.indexOf('class="sp-body'))
+  assert.deepEqual(nav(render('scene')), [])
+  assert.deepEqual(nav(render('receipts')), [])
+  assert.match(quick, /입출력 세부 설정/)
+  assert.match(quick, /기본값 비교/)
+  assert.match(quick, /data-scope-jump="maxTokens"/)
+  assert.doesNotMatch(quick, /test-mask|API 키|type="password"|sp-footer/)
+  for (const tab of ['reading', 'output', 'memory', 'cast', 'persona', 'notes', 'general'] as const) {
+    const panel = render(tab)
+    assert.deepEqual(nav(panel), nav(quick))
+    assert.equal(panel.match(/<nav.*?<\/nav>/s)?.[0].match(/aria-pressed="true"/g)?.length, 1)
+  }
   assert.match(render('scene'), /기억 관리/)
   assert.match(render('receipts'), /불러오는 중/)
   const output = render('output')
   assert.match(output, /aria-label="입력 한도"[^>]*max="8192"[^>]*value="4096"/)
   assert.match(output, /<strong>전체 설정<\/strong>/)
+  assert.match(output, /현재 기본값 복사/)
+  assert.match(output, /기억 모델 생성 설정/)
   assert.doesNotMatch(output, /test-mask|API 키|type="password"/)
   const cast = render('cast')
   assert.match(cast, /aria-label="나래 인물 관리"/)
@@ -220,19 +248,33 @@ test('paired mobile chat shares work, vault, model and room controls without cre
   assert.equal(budget({ maxTokens: 2048 }).invalidOutput, false)
 })
 
-test('room settings keep the last section while a new work with no status widget opens reading first', async () => {
+test('room settings keep the last section while a new work with no status widget opens quick edit first', async () => {
   const { initialTab } = await import('../src/chat/session/useSessionDrawer.ts')
   const plain = { ...seeds[0], components: [], stateWidget: undefined }
   const status = {
     ...plain,
     components: [{ id: 'state', name: 'Status', description: '', code: '' }],
   }
-  assert.equal(initialTab(plain, null), 'reading')
+  assert.equal(initialTab(plain, null), 'quick')
   assert.equal(initialTab(status, null), 'scene')
   assert.equal(initialTab(plain, 'scene'), 'scene')
-  assert.equal(initialTab(status, 'quick'), 'reading')
+  assert.equal(initialTab(status, 'quick'), 'quick')
   assert.equal(initialTab(status, 'notes'), 'notes')
-  assert.equal(initialTab(plain, 'toString'), 'reading')
+  assert.equal(initialTab(plain, 'toString'), 'quick')
+})
+
+test('room settings restore only an editor, valid scroll offset and expansion flags', async () => {
+  const { readPanelPosition } = await import('../src/chat/session/panelPosition.ts')
+  const saved = { tab: 'output', top: 186.5, expanded: [false, true] }
+  const read = (patch: object) => readPanelPosition(JSON.stringify({ ...saved, ...patch }))
+  assert.deepEqual(read({ title: 'ignore' }), saved)
+  assert.equal(read({ tab: 'quick' })?.tab, 'quick')
+  for (const tab of ['scene', 'receipts', 'searchChat', 'constructor', 3])
+    assert.equal(read({ tab }), undefined)
+  for (const top of [-1, null, '14', 1e9]) assert.equal(read({ top }), undefined)
+  for (const expanded of [['private'], [1], {}, Array(51).fill(false)])
+    assert.equal(read({ expanded }), undefined)
+  for (const raw of [null, '', 'null', '<bad>']) assert.equal(readPanelPosition(raw), undefined)
 })
 
 test('text exports fetch full pages only if needed and reject stale or incomplete transcripts', async (t) => {

@@ -149,6 +149,17 @@ export function globalValues(settings: Settings, reset = false): SettingsValues 
   }
 }
 
+// Saving the shared draft from another section bypasses native validation on unmounted fields.
+export function generationIssue(settings: Settings) {
+  for (const role of ['chat', 'memory'] as const) {
+    const size = role === 'chat' ? settings.contextSize : settings.memorySize
+    if (!input.safeParse(size).success || !output.safeParse(settings[role].maxTokens).success)
+      return t('model.limits.invalidLimits')
+    if (!temperature.safeParse(settings[role].temperature).success)
+      return t('settings.file.invalidValue', t('session.output.temperature'))
+  }
+}
+
 export function roomValues(
   settings: Settings,
   prefs: Prefs,

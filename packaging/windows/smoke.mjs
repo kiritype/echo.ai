@@ -12,6 +12,7 @@ import { pipeline } from 'node:stream/promises'
 import { setTimeout as delay } from 'node:timers/promises'
 import { openPromise } from 'yauzl'
 import { defaultPrompts } from '../../shared/types.ts'
+import { defaultRoomModels } from '../../shared/models/roomModels.ts'
 import { platformPromptV010 } from '../../tests/platformPromptFixture.ts'
 
 const name = 'Echo-AI-windows-x64.zip'
@@ -361,7 +362,17 @@ async function check(phase) {
           baseUrl: `http://127.0.0.1:${mock.address().port}/v1`,
           model: 'mock',
         }
-        await api('settings', { ...settings, chat, interval: 1 })
+        const defaults = await api('settings', { ...settings, chat, interval: 1 })
+        // The room predates model setup. Changing new-chat defaults cannot assign it a destination.
+        const previous = await api('rooms/' + room.id)
+        assert.deepEqual(previous.prefs.models, room.prefs.models)
+        const selected = defaultRoomModels(defaults.settings)
+        assert.equal(selected.chat.model, 'mock')
+        await api('rooms/' + room.id + '/prefs', {
+          title: previous.title,
+          baseUpdated: previous.updated,
+          prefs: { ...previous.prefs, models: selected },
+        })
         await api('rooms/' + room.id + '/send', {
           count: room.count,
           retry: false,
@@ -381,6 +392,7 @@ async function check(phase) {
         assert.equal(requests, 2)
         // Exercise the bundled server against a separate fixture in smoke-data.
         const sample = await api('bots/' + id + '/rooms', {})
+        assert.deepEqual(sample.prefs.models, selected)
         const path = 'rooms/' + sample.id
         assert.equal(sample.prefs.maxTokens, 8000)
         assert.equal(sample.prefs.historyTurns, 6)
@@ -512,6 +524,7 @@ async function check(phase) {
       assert.equal(bots.length, 1)
       assert.equal(rooms.length, 1)
       const room = await api('rooms/' + rooms[0].id)
+      assert.equal(room.prefs.models.chat.model, 'mock')
       assert.deepEqual(room.turnRecall, { [room.messageIds.at(-1)]: 'pin' })
       const allReceipts = await api('rooms/' + room.id + '/receipts')
       assert.equal(allReceipts[0].memoryUpdate.throughTurn, 2)

@@ -1,4 +1,5 @@
 import { t } from '../i18n/index.ts'
+import { RouteLink } from '../shared/ui/RouteLink.tsx'
 import { useEffect, useRef, useState, useLayoutEffect, useMemo, type CSSProperties } from 'react'
 import {
   Asterisk,
@@ -26,14 +27,14 @@ import type { Room, Settings } from '../../shared/types.ts'
 import type { Job } from '../../shared/jobs.ts'
 import { QuickModels } from './QuickModels.tsx'
 import { RoomShortcuts } from './session/RoomQuick.tsx'
-import { putDraft, useMessageDraft } from '../app/jobs.tsx'
+import { putDraft, resolveDraft, useMessageDraft } from '../app/jobs.tsx'
 import { PinShortfallError } from '../shared/api/api.ts'
 import type { SessionDrawer } from './session/useSessionDrawer.ts'
 import type { Panel } from './session/sessionTypes.ts'
 import type { ChatProgress } from './ChatStatus.tsx'
 
 export function useChatInput(room: Room) {
-  const { input, recovery, pending } = useMessageDraft(room.id)
+  const { input, recovery, pending, retained } = useMessageDraft(room.id)
   const [popup, pop] = useState<'plus'>()
   const area = useRef<HTMLTextAreaElement>(null)
   function set(text: string) {
@@ -55,7 +56,7 @@ export function useChatInput(room: Room) {
       el.setSelectionRange(i + 1, j + 1)
     })
   }
-  return { input, recovery, pending, set, area, popup, pop, wrap, error, warn }
+  return { input, recovery, pending, retained, set, area, popup, pop, wrap, error, warn }
 }
 
 type Props = {
@@ -91,13 +92,13 @@ export function Composer({
   stop,
   open,
 }: Props) {
-  const { input, set, area, popup, pop, wrap } = draft
+  const { input: value, set, area, popup, pop, wrap } = draft
   const { panelState, panel, savingCast, hasDraft } = drawer
-  const { activeJob, sending } = progress
+  const { activeJob, generating } = progress
   const recording = activeJob?.stage === 'memory'
-  const value = activeJob?.kind === 'send' && !recording ? '' : input
   const { prefs } = room
-  const empty = !input.trim()
+  const empty = !value.trim()
+  const editedSinceClick = useRef(false)
   const [composing, setComposing] = useState(false)
   const mirror = useRef<HTMLDivElement>(null)
   const runs = useMemo(() => composerRuns(value, prefs.dialogue), [value, prefs.dialogue])
@@ -127,6 +128,30 @@ export function Composer({
   }, [area])
   return (
     <div className="composer">
+      {!!draft.retained?.length && (
+        <details className="retained-drafts">
+          <summary>{t('chat.retainedDrafts', draft.retained.length)}</summary>
+          {draft.retained.map((text, index) => (
+            <div key={index}>
+              <p>{text}</p>
+              <div className="row pin-recovery">
+                <button
+                  disabled={draft.pending || composing}
+                  onClick={() => {
+                    resolveDraft(room.id, text, true)
+                    area.current?.focus()
+                  }}
+                >
+                  {empty ? t('chat.restoreDraft') : t('chat.swapDraft')}
+                </button>
+                <button disabled={draft.pending} onClick={() => resolveDraft(room.id, text, false)}>
+                  {t('chat.discardDraft')}
+                </button>
+              </div>
+            </div>
+          ))}
+        </details>
+      )}
       <div className="row">
         <button
           className="icon"
@@ -161,9 +186,17 @@ export function Composer({
             onScroll={sync}
             onCompositionStart={() => setComposing(true)}
             onCompositionEnd={() => setComposing(false)}
-            placeholder={recording ? t('chat.draftWhileRecording') : t('chat.messagePlaceholder')}
-            onChange={(e) => set(e.target.value)}
-            disabled={sending || activeJob?.stage === 'answer'}
+            placeholder={
+              recording
+                ? t('chat.draftWhileRecording')
+                : generating || draft.pending
+                  ? t('chat.draftNextHint')
+                  : t('chat.messagePlaceholder')
+            }
+            onChange={(e) => {
+              editedSinceClick.current = true
+              set(e.target.value)
+            }}
             onKeyDown={(e) => {
               if (e.key !== 'Enter') return
               const mobile =
@@ -171,7 +204,7 @@ export function Composer({
                 (!!remote && matchMedia('(max-width: 780px)').matches)
               if (enterSends(e.nativeEvent, mobile)) {
                 e.preventDefault()
-                if (!empty && !composing && !e.repeat) send(false)
+                if (!busy && !draft.pending && !editing && !empty && !composing && !e.repeat) send(false)
               }
             }}
           />
@@ -182,7 +215,10 @@ export function Composer({
             title={t('chat.stopGeneration')}
             onClick={(e) => {
               // A second click on the old send button must not stop the new answer.
-              if (e.detail < 2) stop(activeJob)
+              if (e.detail < 2) {
+                editedSinceClick.current = false
+                stop(activeJob)
+              }
             }}
           >
             <Square size={14} fill="currentColor" />
@@ -197,7 +233,9 @@ export function Composer({
             onClick={(e) => {
               // On touchscreens a quick second tap can still count as a double
               // click even after the user entered a different message.
-              if (!empty || e.detail < 2) send(empty)
+              if (e.detail >= 2 && (empty || !editedSinceClick.current)) return
+              editedSinceClick.current = false
+              send(empty)
             }}
           >
             {empty ? t('chat.continueStory') : <ArrowUp size={18} />}
@@ -205,7 +243,13 @@ export function Composer({
         )}
       </div>
       <div className="quick row">
-        <QuickModels settings={settings} open={() => open('settings')} save={saveSettings} remote={remote} />
+        <QuickModels
+          settings={settings}
+          open={() => panel('output')}
+          save={saveSettings}
+          remote={remote}
+          draftOpen={hasDraft}
+        />
         <RoomShortcuts room={room} settings={settings} show={panel} />
       </div>
       {popup && (
@@ -214,7 +258,7 @@ export function Composer({
           <div className={'popover ' + popup}>
             <div className="composer-format" role="group" aria-label={t('chat.textFormatting')}>
               <button
-                disabled={busy}
+                disabled={composing}
                 onClick={() => {
                   pop(undefined)
                   wrap('*')
@@ -224,7 +268,7 @@ export function Composer({
                 {t('chat.action')}
               </button>
               <button
-                disabled={busy}
+                disabled={composing}
                 onClick={() => {
                   pop(undefined)
                   wrap('"')
@@ -234,7 +278,7 @@ export function Composer({
                 {t('chat.dialogue')}
               </button>
               <button
-                disabled={busy}
+                disabled={composing}
                 onClick={() => {
                   pop(undefined)
                   wrap("'")
@@ -258,7 +302,7 @@ export function Composer({
               disabled={panelState === 'busy'}
               onClick={() => {
                 pop(undefined)
-                panel('reading')
+                panel('resume')
               }}
             >
               <SlidersHorizontal size={16} />
@@ -317,16 +361,17 @@ export function Composer({
               <Download size={16} />
               {t('chat.exportConversation')}
             </button>
-            <button
+            <RouteLink
+              to={'edit/' + room.botId}
               disabled={savingCast || hasDraft}
-              onClick={() => {
+              activate={() => {
                 pop(undefined)
                 editWork()
               }}
             >
               <Pencil size={16} />
               {t('library.editStory')}
-            </button>
+            </RouteLink>
           </div>
         </>
       )}

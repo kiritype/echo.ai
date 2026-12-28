@@ -23,6 +23,46 @@ test('preview and send distinguish a new message from retries with or without in
   assert.deepEqual(payload('  자세히  '), { ...payload(''), retryGuidance: '자세히' })
 })
 
+test('version controls appear only below a saved reply with multiple versions', async (t) => {
+  const vite = await createServer({
+    configFile: false,
+    server: { middlewareMode: true, hmr: false, ws: false, watch: null },
+    optimizeDeps: { noDiscovery: true },
+  })
+  t.after(() => vite.close())
+  const { MessageList, DraftAnswer } = await vite.ssrLoadModule('/src/chat/messages/MessageList.tsx')
+  const { chatProgress } = await vite.ssrLoadModule('/src/chat/ChatStatus.tsx')
+  const bot = { title: '작품', components: [], images: [] }
+  function render(total: number, draft?: string) {
+    const saved = {
+      ...room,
+      answerVersions: { target: { id: 'version', ordinal: total, total } },
+    }
+    const job =
+      draft === undefined ? undefined : { kind: 'retry', baseCount: room.count, stage: 'answer', text: draft }
+    const progress = chatProgress(saved, job, {}, false, '')
+    const list = renderToStaticMarkup(
+      createElement(MessageList, {
+        room: saved,
+        bot,
+        progress,
+        actions: {},
+        highlight: {},
+        retryInput: {},
+        onceIds: [],
+      }),
+    )
+    return list + renderToStaticMarkup(createElement(DraftAnswer, { progress, bot, prefs: saved.prefs }))
+  }
+  for (const html of [render(1), render(1, ''), render(2, ''), render(2, '작성 중')]) {
+    assert.doesNotMatch(html, /answer-pager|answer-prior/)
+  }
+  const saved = render(2)
+  assert.equal(saved.match(/class="answer-pager"/g)?.length, 1)
+  const last = saved.slice(saved.lastIndexOf('<article'))
+  assert.match(last, /class="turn assistant".*echo-rich.*answer-pager.*2 \/ 2/s)
+})
+
 test('retry form, estimates, and one-request history confirmation stay separate from the next draft', async (t) => {
   const vite = await createServer({
     configFile: false,
@@ -199,7 +239,7 @@ test('draft recovery follows the same room and request without replacing subsequ
     optimizeDeps: { noDiscovery: true },
   })
   t.after(() => vite.close())
-  const { submitJob, getDraft, putDraft, getRetryDraft, putRetryDraft, protectDrafts, checkAnswer } =
+  const { submitJob, getDraft, putDraft, resolveDraft, getRetryDraft, putRetryDraft, protectDrafts, checkAnswer } =
     await vite.ssrLoadModule('/src/app/jobs.tsx')
   const oldFetch = globalThis.fetch
   t.after(() => {
@@ -208,6 +248,40 @@ test('draft recovery follows the same room and request without replacing subsequ
   })
   protectDrafts(true, false)
   const original = '  전송한 문장\n'
+  await t.test('a second draft survives stop, retry, reconnect and lock transitions for its own room', async () => {
+    let status = 'failed'
+    globalThis.fetch = async (_, options) => {
+      assert.equal(options?.body, undefined)
+      return Response.json({ status })
+    }
+    putDraft('room-a', original, 'stopped')
+    putDraft('room-a', '다음')
+    putDraft('room-b', '별개')
+    assert.equal(getDraft('room-a').value, original)
+    assert.equal(getDraft('room-a').next, '다음')
+    assert.equal(getDraft('room-a').pending, 'stopped')
+    await checkAnswer('room-a', 'stopped')
+    assert.equal(getDraft('room-a').value, '다음')
+    assert.deepEqual(getDraft('room-a').retained, [original])
+    resolveDraft('room-a', original, true)
+    assert.equal(getDraft('room-a').value, original)
+    assert.deepEqual(getDraft('room-a').retained, ['다음'])
+    putDraft('room-a', original, 'new')
+    putDraft('room-a', '새로운 초안')
+    status = 'saved'
+    await checkAnswer('room-a', 'new')
+    assert.equal(getDraft('room-a').value, '새로운 초안')
+    assert.deepEqual(getDraft('room-a').retained, ['다음'])
+    resolveDraft('room-a', '다음', false)
+    assert.deepEqual(getDraft('room-a').retained, [])
+    assert.equal(getDraft('room-b').value, '별개')
+    putDraft('room-a', '메시지', 'before-lock')
+    putDraft('room-a', '작성 중')
+    protectDrafts(true, true)
+    await checkAnswer('room-a', 'before-lock')
+    assert.deepEqual(getDraft('room-a'), { value: '' })
+    assert.deepEqual(getDraft('room-b'), { value: '' })
+  })
   await t.test(
     'a continued turn never replaces an empty or subsequently edited draft with generated input',
     async () => {

@@ -1,6 +1,8 @@
 import { t } from '../../i18n/index.ts'
 import { cacheOption, googlePaidWritesFrom, roomCacheMode } from '../../../shared/models/promptCache.ts'
 import type { RoomSettingsEditor } from './sessionTypes.ts'
+import { ModelUnavailable } from './ModelUnavailable.tsx'
+import { ScopeBadge } from './ScopeBadge.tsx'
 
 export function InputCache({
   prefs,
@@ -10,19 +12,20 @@ export function InputCache({
   const { chat } = settings
   const option = cacheOption(chat)
   if (!option) {
-    if (!chat.model || !['google', 'vertex', 'openai', 'openrouter'].includes(chat.provider)) return null
+    const automatic = chat.model && ['google', 'vertex', 'openai', 'openrouter'].includes(chat.provider)
     return (
-      <div className="sp-stack sp-cache">
-        <strong>{t('session.cache.title')}</strong>
-        <small>{t('session.cache.providerReuseHint')}</small>
-      </div>
+      <ModelUnavailable label={t('session.cache.title')} target="cache">
+        <small>{automatic ? t('session.cache.providerReuseHint') : t('quickSettings.noCache')}</small>
+      </ModelUnavailable>
     )
   }
   const active = !!roomCacheMode(chat, prefs.promptCache)
   const google = option.mode === 'no-write'
   return (
-    <div className="sp-stack sp-cache">
-      <strong>{t('session.cache.title')}</strong>
+    <div className="sp-stack sp-cache" data-scope-target="cache">
+      <strong>
+        {t('session.cache.title')} <ScopeBadge source={prefs.promptCache && !active ? 'inactive' : 'room'} />
+      </strong>
       <div className="sp-options" role="group" aria-label={t('session.cache.title')}>
         <button
           type="button"

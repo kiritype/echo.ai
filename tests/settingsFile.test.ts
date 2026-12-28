@@ -7,6 +7,7 @@ import { Store } from '../server/storage/store.ts'
 import { chatDefaults, defaultRecall, memoryDefaults, readingDefaults } from '../shared/defaults.ts'
 import { connectedSettings } from '../shared/models/modelRoutes.ts'
 import {
+  generationIssue,
   globalPatch,
   globalValues,
   parseSettingsFile,
@@ -26,6 +27,14 @@ function fixture(t: TestContext) {
   const room = store.start(bot)
   return { store, settings, room, bot }
 }
+
+test('saving from another section rechecks input, output and temperature for both models', (t) => {
+  const { settings } = fixture(t)
+  assert.equal(generationIssue(settings), undefined)
+  assert.ok(generationIssue({ ...settings, memorySize: 0 }))
+  assert.ok(generationIssue({ ...settings, chat: { ...settings.chat, maxTokens: NaN } }))
+  assert.ok(generationIssue({ ...settings, memory: { ...settings.memory, temperature: 2.01 } }))
+})
 
 test('settings files contain only the selected portable fields even with personal content and secrets in the draft', (t) => {
   const { settings, room, bot } = fixture(t)

@@ -1,4 +1,5 @@
 import { t } from '../../i18n/index.ts'
+import { RouteLink } from '../../shared/ui/RouteLink.tsx'
 import { useLayoutEffect, useState } from 'react'
 import { BookMarked, Pencil, Trash2, UserRoundPlus } from 'lucide-react'
 import type { RoomPerson } from '../../../shared/characters/people.ts'
@@ -128,11 +129,23 @@ export function PersonProfile(props: Props) {
       <div className="person-profile-heading">
         <h3>{cast ? t('chat.characterProfile') : t('chat.myPersona')}</h3>
         <div className="person-profile-actions">
-          {edit && (
-            <button type="button" className="secondary" disabled={locked} onClick={edit}>
+          {edit && cast && !guest ? (
+            <RouteLink
+              to={'edit/' + room.botId + '/cast'}
+              className="secondary"
+              disabled={locked}
+              activate={edit}
+            >
               <Pencil size={14} />
-              {!cast ? t('chat.editPersona') : guest ? t('chat.manageRoomCharacter') : t('chat.editInStory')}
-            </button>
+              {t('chat.editInStory')}
+            </RouteLink>
+          ) : (
+            edit && (
+              <button type="button" className="secondary" disabled={locked} onClick={edit}>
+                <Pencil size={14} />
+                {!cast ? t('chat.editPersona') : t('chat.manageRoomCharacter')}
+              </button>
+            )
           )}
           {guest && !cast.actorSource && props.removeGuest && (
             <button type="button" className="actor-remove" disabled={locked} onClick={props.removeGuest}>

@@ -2,7 +2,6 @@ import { readDevicePreference, saveDevicePreference } from '../shared/devicePref
 import { t, locale } from '../i18n/index.ts'
 import { useEffect, useRef, useState, useCallback } from 'react'
 import {
-  Menu,
   Search,
   Moon,
   Sun,
@@ -13,19 +12,24 @@ import {
   Check,
   LoaderCircle,
   LockKeyhole,
-  FolderOpen,
 } from 'lucide-react'
 import type { Bot, CardSummary, Catalog as State, Room, Settings, RoomSelection } from '../../shared/types.ts'
 import { useWork } from '../library/useWork.tsx'
 import { lastPreview } from '../../shared/chat/preview.ts'
-import { Library, Recent, Details } from '../library/Library.tsx'
+import { Library, Details } from '../library/Library.tsx'
+import { RecentSessions } from './RecentSessions.tsx'
+import { TranscriptSearch } from '../library/TranscriptSearch.tsx'
+import { searchLimit } from '../../shared/chat/transcriptSearch.ts'
+import { RouteLink } from '../shared/ui/RouteLink.tsx'
+import { isRoom, readTarget } from '../chat/messages/messageLink.ts'
+import { readChannel } from '../chat/messages/useReadAnswer.ts'
 import type { LibraryTab } from '../library/libraryView.ts'
 import { WorkTransfer } from '../library/WorkTransfer.tsx'
 import { quickProviders } from '../settings/models/ProviderMark.tsx'
 import { ConflictError, request, errorText } from '../shared/api/api.ts'
 import { CostDisplayProvider } from '../shared/ui/CostDisplay.tsx'
 import { Navigation, isResource, resolveHash } from './Navigation.tsx'
-import { isSettingsTab, type SettingsTab } from '../settings/SettingsNavigation.tsx'
+import { isSettingsTab, type SettingsLocation } from '../settings/SettingsNavigation.tsx'
 import { SettingsPanel } from '../settings/SettingsPanel.tsx'
 import { LabProvider } from '../settings/labs/LabContext.tsx'
 import { AppMenu } from './Program.tsx'
@@ -39,11 +43,11 @@ import { Chat } from '../chat/Chat.tsx'
 import { JobList, readChatRoom, useJobFeed } from './jobs.tsx'
 import { latestRoom } from '../chat/roomDraft.ts'
 import { RouterBalance, RouterBalanceProvider } from './RouterBalance.tsx'
+import { roomSettings } from '../../shared/models/roomModels.ts'
 import { running, jobLabel } from '../../shared/jobs.ts'
 import { Modal } from '../shared/ui/Modal.tsx'
 import { useSecurity } from '../settings/security/Security.tsx'
 
-const isRoom = (path: string) => /^chat\/[\w-]+$/.test(path)
 function fromHash(remote?: boolean) {
   const route = resolveHash(location.hash)
   if (remote && /^settings\/security(?:\/|$)/.test(route.path)) return { path: 'settings/models' }
@@ -95,6 +99,7 @@ export function App() {
   const [roomError, setRoomError] = useState('')
   const [roomAttempt, retryRoom] = useState(0)
   const [route, setRoute] = useState(() => fromHash(remote).path)
+  const [resumeSettings, setResumeSettings] = useState(() => location.hash === '#settings')
   const path = useRef(route)
   const [drawer, toggle] = useState(false)
   const [dark, theme] = useState(() => readDevicePreference('echo-theme') === 'dark')
@@ -103,6 +108,7 @@ export function App() {
   const [choosing, choose] = useState<NewChat>()
   const [viewingJobs, showJobs] = useState(false)
   const [query, setQuery] = useState('')
+  const [fullSearch, setFullSearch] = useState(false)
   const [group, select] = useState('')
   const [libraryTab, setLibraryTab] = useState<LibraryTab>(route === 'rooms' ? 'rooms' : 'works')
   const listPosition = useRef({ works: 0, rooms: 0 })
@@ -128,7 +134,7 @@ export function App() {
   const chatMode = isRoom(route)
   const resources = isResource(page)
   const home = !chatMode && !configuring && !usage && !editing && !resources
-  const tab = isSettingsTab(id) ? id : 'models'
+  const tab = id === 'list' || isSettingsTab(id) ? id : 'models'
   const card = library?.bots.find((b) => b.id === (editing ? id : room?.botId))
   const { work: bot, pending: loadingWork, refreshError } = useWork(card, editing ? 'edit' : 'chat')
   const editorBot = editing
@@ -161,7 +167,7 @@ export function App() {
     fn().catch((e) => report(errorText(e)))
   }
   function navigate(next: string) {
-    toggle(false)
+    document.querySelector<HTMLElement>('#echo-navigation:popover-open')?.hidePopover()
     if (next === path.current) {
       show(undefined)
       choose(undefined)
@@ -178,6 +184,7 @@ export function App() {
     run(refresh)
     const refreshSettings = () => run(refresh)
     const move = () => {
+      const resume = location.hash === '#settings'
       const { path: next, dialog } = fromHash(remote)
       const previous = path.current
       if (location.hash && location.hash !== '#' + next) history.replaceState(null, '', '#' + next)
@@ -189,6 +196,7 @@ export function App() {
           return
         }
       }
+      if (next.startsWith('settings/')) setResumeSettings(resume)
       if (withinSettings) {
         // Keep the settings component and its draft mounted across tabs, including browser back/forward.
         path.current = next
@@ -227,7 +235,6 @@ export function App() {
       }
     }
     const keys = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') toggle(false)
       if (
         (e.metaKey || e.ctrlKey) &&
         e.key.toLowerCase() === 'k' &&
@@ -243,7 +250,10 @@ export function App() {
     window.addEventListener('beforeunload', leave)
     window.addEventListener('keydown', keys)
     window.addEventListener('echo-refresh-library', refreshSettings)
+    const channel = typeof BroadcastChannel !== 'undefined' && new BroadcastChannel(readChannel)
+    if (channel) channel.onmessage = refreshSettings
     return () => {
+      if (channel) channel.close()
       window.removeEventListener('hashchange', move)
       window.removeEventListener('beforeunload', leave)
       window.removeEventListener('keydown', keys)
@@ -252,17 +262,25 @@ export function App() {
   }, [refresh, remote])
   useEffect(() => {
     if (!isRoom(route)) return
-    let live = true
+    const controller = new AbortController()
     setRoomError('')
     readChatRoom(id)
+      .then((data) => readTarget(data, route, controller.signal))
       .then((data) => {
-        if (live) setRoom((old) => latestRoom(old, data))
+        if (!controller.signal.aborted) {
+          setRoom((old) => latestRoom(old, data))
+          if (route.includes('/message/') && location.hash === '#' + route) {
+            // A search hit is a one-time destination. Refresh and return links should open the room normally.
+            path.current = 'chat/' + id
+            history.replaceState(null, '', '#' + path.current)
+          }
+        }
       })
       .catch((e) => {
-        if (live) setRoomError(errorText(e))
+        if (!controller.signal.aborted) setRoomError(errorText(e))
       })
     return () => {
-      live = false
+      controller.abort()
     }
   }, [route, id, roomAttempt])
   const completed = jobs
@@ -294,18 +312,18 @@ export function App() {
     )
   const { bots, rooms, settings, settingsRevision } = library
   function chat(roomId: string) {
-    navigate('chat/' + roomId)
+    navigate(chatMode && room?.id === roomId ? path.current : 'chat/' + roomId)
   }
   function homePage() {
     navigate('home')
   }
-  function openSettings(section: SettingsTab = 'models') {
-    navigate('settings/' + section)
+  function openSettings(section?: SettingsLocation) {
+    navigate(section ? 'settings/' + section : 'settings')
   }
   function start(b?: Pick<Bot, 'id'>) {
     show(undefined)
     toggle(false)
-    choose({ initial: b?.id })
+    choose({ initial: b?.id, fixed: !!b })
   }
   async function createRoom(b: Bot, selection: RoomSelection) {
     if (settingsDirty) throw new Error(t('chat.saveBeforeStarting'))
@@ -319,6 +337,7 @@ export function App() {
     listPosition.current.rooms = 0
     filter(false)
     setQuery('')
+    setFullSearch(false)
     chat(created.id)
     run(refresh)
   }
@@ -327,6 +346,7 @@ export function App() {
     if (!data.bots.some((b) => b.id === botId)) throw new Error(t('library.missingImportedStory'))
     apply(data)
     setQuery('')
+    setFullSearch(false)
     select('')
     setLibraryTab('works')
     listPosition.current.works = 0
@@ -407,7 +427,7 @@ export function App() {
       className={
         'shell workspace ' +
         (remote ? 'remote-session ' : '') +
-        (drawer ? '' : 'collapsed ') +
+        'collapsed ' +
         (chatMode ? 'chat-mode ' : '') +
         (editing ? 'editing ' : '') +
         (configuring ? 'configuring' : '')
@@ -417,17 +437,22 @@ export function App() {
         id="echo-navigation"
         className="top"
         popover={compactChat ? 'auto' : undefined}
+        onToggle={(e) => toggle(e.currentTarget.matches(':popover-open'))}
         onClick={(e) => {
-          if (compactChat && (e.target as Element).closest('button.menu,button.job-pill'))
-            e.currentTarget.hidePopover()
+          if (compactChat && (e.target as Element).closest('button.job-pill')) e.currentTarget.hidePopover()
         }}
       >
         {editing ? (
           <>
-            <button className="secondary back-link" onClick={back} title={t('navigation.return')}>
+            <RouteLink
+              to={returnTo.current}
+              className="secondary back-link"
+              activate={back}
+              title={t('navigation.return')}
+            >
               <ArrowLeft size={17} />
               <span>{isRoom(returnTo.current) ? t('navigation.goToChat') : t('navigation.chatList')}</span>
-            </button>
+            </RouteLink>
             <strong className="editor-title">
               {editorState.title || editorBot?.title || t('library.newStory')}
             </strong>
@@ -461,34 +486,31 @@ export function App() {
           </>
         ) : (
           <>
-            {remote && chatMode ? (
+            {configuring || usage ? (
+              <RouteLink
+                to={returnTo.current}
+                className="icon"
+                activate={back}
+                title={t('navigation.return')}
+              >
+                <ArrowLeft size={19} />
+              </RouteLink>
+            ) : compactChat ? (
               <button
                 className="icon"
-                title={t('navigation.chatList')}
-                aria-label={t('navigation.chatList')}
-                onClick={homePage}
+                popoverTarget="echo-navigation"
+                popoverTargetAction="hide"
+                aria-label={t('navigation.closeSidebar')}
               >
-                <ArrowLeft size={19} />
-              </button>
-            ) : configuring || usage ? (
-              <button className="icon" onClick={back} title={t('navigation.return')}>
-                <ArrowLeft size={19} />
-              </button>
-            ) : chatMode ? (
-              <button
-                className="icon menu"
-                title={t('navigation.recentChats')}
-                onClick={() => toggle(!drawer)}
-              >
-                <Menu size={21} />
+                <X size={19} />
               </button>
             ) : null}
-            <button className="brand" onClick={homePage} title={t('navigation.chatList')}>
+            <RouteLink to="home" className="brand" activate={homePage} title={t('navigation.chatList')}>
               <img src="/echo.svg" alt="" />
               <span>
                 echo<span>.ai</span>
               </span>
-            </button>
+            </RouteLink>
             {configuring || usage ? (
               <b className="top-title">{usage ? t('usage.title') : t('navigation.settings')}</b>
             ) : (
@@ -496,19 +518,34 @@ export function App() {
                 page={page}
                 navigate={navigate}
                 returning={returning}
-                conversation={returning ? () => navigate(conversation.current) : homePage}
+                conversation={returning ? conversation.current : 'home'}
               />
             )}
             <span className="spacer" />
             {home && (
-              <label className="search">
+              <div className="search">
                 <Search size={16} />
+                <select
+                  aria-label={t('nav.scope')}
+                  value={fullSearch ? 'full' : 'quick'}
+                  onChange={(e) => {
+                    const full = e.target.value === 'full'
+                    setFullSearch(full)
+                    if (full) setQuery(query.slice(0, searchLimit))
+                    search.current?.focus()
+                  }}
+                >
+                  <option value="quick">{t('nav.quick')}</option>
+                  <option value="full">{t('nav.full')}</option>
+                </select>
                 <input
                   ref={search}
                   type="search"
-                  aria-label={t('navigation.searchLibrary')}
-                  placeholder={t('navigation.searchPlaceholder')}
-                  title={t('navigation.searchScope')}
+                  maxLength={fullSearch ? searchLimit : undefined}
+                  autoComplete="off"
+                  aria-label={fullSearch ? t('nav.full') : t('navigation.searchLibrary')}
+                  placeholder={fullSearch ? t('nav.searchText') : t('navigation.searchPlaceholder')}
+                  title={fullSearch ? t('nav.searchHint') : t('navigation.searchScope')}
                   value={query}
                   onChange={(e) => {
                     setQuery(e.target.value)
@@ -516,7 +553,7 @@ export function App() {
                   }}
                 />
                 <kbd>Ctrl K</kbd>
-              </label>
+              </div>
             )}
             {!compactChat && <RouterBalance />}
             <button
@@ -538,9 +575,14 @@ export function App() {
               {dark ? <Sun size={19} /> : <Moon size={17} />}
             </button>
             {!configuring && (
-              <button className="icon" title={t('navigation.settings')} onClick={() => openSettings()}>
+              <RouteLink
+                to="settings"
+                className="icon"
+                title={t('navigation.settings')}
+                activate={() => openSettings()}
+              >
                 <SettingsIcon size={19} />
-              </button>
+              </RouteLink>
             )}
           </>
         )}
@@ -555,35 +597,10 @@ export function App() {
               : undefined
           }
         />
+        {compactChat && drawer && (
+          <RecentSessions library={library} current={id} jobs={pending} chat={chat} />
+        )}
       </header>
-      {chatMode && drawer && (
-        <>
-          <button
-            className="mobile-shade"
-            aria-label={t('navigation.closeSidebar')}
-            onClick={() => toggle(false)}
-          />
-          <aside aria-label={t('navigation.shortcuts')}>
-            <nav>
-              <button onClick={homePage}>
-                <FolderOpen size={18} />
-                {t('navigation.chatList')}
-              </button>
-            </nav>
-            <div className="section-label">{t('navigation.recentChats')}</div>
-            <div className="recent-list">
-              {rooms.map((r) => (
-                <Recent
-                  key={r.id}
-                  room={r}
-                  bot={bots.find((b) => b.id === r.botId)!}
-                  select={() => chat(r.id)}
-                />
-              ))}
-            </div>
-          </aside>
-        </>
-      )}
       <main
         key={configuring ? 'settings' : route}
         className={home ? 'desk-main' : resources ? 'resource-main ' + page + '-main' : ''}
@@ -596,6 +613,7 @@ export function App() {
           <GalleryPage onDirty={setSettingsDirty} />
         ) : page === 'personas' || page === 'notes' ? (
           <VaultPanel
+            paused={!!choosing}
             kind={page === 'personas' ? 'persona' : 'note'}
             onDirty={setSettingsDirty}
             onChange={refresh}
@@ -633,7 +651,9 @@ export function App() {
           ) : (
             <div className="empty">
               {t('library.editStoryMissing')}{' '}
-              <button onClick={homePage}>{t('navigation.backToChats')}</button>
+              <RouteLink to="home" activate={homePage}>
+                {t('navigation.backToChats')}
+              </RouteLink>
             </div>
           ))
         ) : configuring ? (
@@ -641,6 +661,7 @@ export function App() {
             library={library}
             onSave={update}
             tab={tab}
+            resume={resumeSettings}
             onDirty={setSettingsDirty}
             onSaving={setSavingSettings}
             pending={pending.length > 0}
@@ -653,6 +674,8 @@ export function App() {
           (room && bot ? (
             <Chat
               key={room.id}
+              initialMessage={mode === 'message' ? Number(route.split('/')[3]) : undefined}
+              memoryOutput={mode === 'memory-output'}
               pendingJobs={pending.length}
               remote={remote}
               onDirty={setSettingsDirty}
@@ -685,8 +708,7 @@ export function App() {
                   )
                 } else run(refresh)
               }}
-              showSettings={() => openSettings()}
-              saveSettings={update}
+              showSettings={openSettings}
               edit={() => edit(bot)}
               editCast={() => edit(bot, true)}
               list={homePage}
@@ -705,18 +727,22 @@ export function App() {
                     <button className="primary" onClick={() => retryRoom((value) => value + 1)}>
                       {t('common.retry')}
                     </button>
-                    <button className="secondary" onClick={homePage}>
+                    <RouteLink to="home" className="secondary" activate={homePage}>
                       {t('navigation.backToChats')}
-                    </button>
+                    </RouteLink>
                   </div>
                 </div>
               ) : room && !card ? (
-                <button onClick={homePage}>{t('navigation.backToChats')}</button>
+                <RouteLink to="home" activate={homePage}>
+                  {t('navigation.backToChats')}
+                </RouteLink>
               ) : (
                 <LoaderCircle size={22} />
               )}
             </div>
           ))
+        ) : fullSearch ? (
+          <TranscriptSearch key={query.trim()} query={query.trim()} library={library} navigate={navigate} />
         ) : (
           <Library
             saveSettings={update}
@@ -791,7 +817,17 @@ export function App() {
         </Modal>
       )}
       {choosing && (
-        <Modal title={t('chat.newChat')} width={1140} close={() => choose(undefined)}>
+        <Modal
+          title={
+            choosing.fixed
+              ? t('chat.newChat') +
+                ' · ' +
+                (bots.find((b) => b.id === choosing.initial)?.title ?? t('library.storyUnavailable'))
+              : t('chat.newChat')
+          }
+          width={1140}
+          close={() => choose(undefined)}
+        >
           <StartRoom library={library} {...choosing} create={createRoom} />
         </Modal>
       )}
@@ -807,7 +843,11 @@ export function App() {
   return (
     <LabProvider settings={settings} prefs={chatMode ? room?.prefs : undefined}>
       <CostDisplayProvider value={settings.costDisplay}>
-        <RouterBalanceProvider settings={settings} revision={router}>
+        <RouterBalanceProvider
+          settings={chatMode && room ? roomSettings(settings, room.prefs) : settings}
+          roomId={chatMode ? room?.id : undefined}
+          revision={router}
+        >
           {shell}
         </RouterBalanceProvider>
       </CostDisplayProvider>

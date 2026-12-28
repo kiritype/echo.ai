@@ -32,6 +32,7 @@ import { selectModel, shareMemory, switchAssignment } from '../../../shared/mode
 import { ModelBudget } from './ModelBudget.tsx'
 import { intervalLabel } from '../../chat/memory/memorySchedule.ts'
 import { googleThinkingLabel, reasoningLabels } from '../../shared/ui/reasoningLabels.ts'
+import { RouteLink } from '../../shared/ui/RouteLink.tsx'
 
 const roles = ['chat', 'memory'] as const
 const names = () => ({
@@ -79,6 +80,21 @@ function NumberField({
   )
 }
 
+export function MemoryInterval({ value, change }: { value: number; change: (interval: number) => void }) {
+  return (
+    <section className="ai-interval ai-card">
+      <NumberField
+        label={t('model.generation.updateInterval')}
+        value={value}
+        min={0}
+        max={100}
+        change={change}
+      />
+      <small>{t('model.generation.intervalHint')}</small>
+    </section>
+  )
+}
+
 function describe(option: ModelOption) {
   const loaded =
     option.loaded === true
@@ -90,7 +106,7 @@ function describe(option: ModelOption) {
   return [loaded, limit].filter(Boolean).join(' · ')
 }
 
-function RouterReasoningField({
+export function RouterReasoningField({
   config,
   model,
   cachedOptions,
@@ -156,6 +172,7 @@ function RouterReasoningField({
 
 type Props = {
   focusMemoryOutput?: boolean
+  openMemory: () => void
   saved: ConnectedSettings
   draft: ConnectedSettings
   edit: (patch: Partial<ConnectedSettings>) => void
@@ -163,7 +180,15 @@ type Props = {
   registry: Catalogs
 }
 
-export function ModelAssignments({ saved, draft, edit, connect, registry, focusMemoryOutput }: Props) {
+export function ModelAssignments({
+  saved,
+  draft,
+  edit,
+  connect,
+  registry,
+  focusMemoryOutput,
+  openMemory,
+}: Props) {
   const route = (s: ConnectedSettings, role: Role) =>
     s.connections.find((item) => item.id === activeModel(s, role).connectionId)!
   const local = (role: Role) => runsLocally(activeModel(draft, role))
@@ -242,7 +267,10 @@ export function ModelAssignments({ saved, draft, edit, connect, registry, focusM
     const change = (patch: Partial<typeof cfg>) => edit({ [role]: { ...cfg, ...patch } })
     const choose = (link: ModelConnection) => edit(switchAssignment(draft, { [role]: assign(cfg, link) }))
     const changeModel = (model: string, source: 'selection' | 'typing') => {
-      const next = { ...draft, modelCatalog: cacheModels(draft, registry.catalogs) }
+      const next = {
+        ...draft,
+        modelCatalog: cacheModels(draft, registry.catalogs),
+      }
       edit(selectModel(next, role, { model, connectionId: item.id }, source))
     }
     const inputLimit = recording ? draft.memorySize : draft.contextSize
@@ -269,7 +297,10 @@ export function ModelAssignments({ saved, draft, edit, connect, registry, focusM
               onChange={(e) =>
                 edit(
                   shareMemory(
-                    { ...draft, modelCatalog: cacheModels(draft, registry.catalogs) },
+                    {
+                      ...draft,
+                      modelCatalog: cacheModels(draft, registry.catalogs),
+                    },
                     e.target.checked,
                   ),
                 )
@@ -444,7 +475,9 @@ export function ModelAssignments({ saved, draft, edit, connect, registry, focusM
                   aria-label={t('model.generation.roleEffort', names()[role])}
                   value={levels.find((level) => level === cfg.reasoningEffort) ?? ''}
                   onChange={(e) =>
-                    change({ reasoningEffort: levels.find((level) => level === e.currentTarget.value) })
+                    change({
+                      reasoningEffort: levels.find((level) => level === e.currentTarget.value),
+                    })
                   }
                 >
                   <option value="">{t('common.providerDefault')}</option>
@@ -471,18 +504,6 @@ export function ModelAssignments({ saved, draft, edit, connect, registry, focusM
             </small>
           )}
         </details>
-        {recording && (
-          <div className="ai-interval">
-            <NumberField
-              label={t('model.generation.updateInterval')}
-              value={draft.interval}
-              min={0}
-              max={100}
-              change={(interval) => edit({ interval })}
-            />
-            <small>{t('model.generation.intervalHint')}</small>
-          </div>
-        )}
       </section>
     )
   }
@@ -552,7 +573,15 @@ export function ModelAssignments({ saved, draft, edit, connect, registry, focusM
                   type="button"
                   className="secondary"
                   onClick={() =>
-                    edit(shareMemory({ ...draft, modelCatalog: cacheModels(draft, registry.catalogs) }, true))
+                    edit(
+                      shareMemory(
+                        {
+                          ...draft,
+                          modelCatalog: cacheModels(draft, registry.catalogs),
+                        },
+                        true,
+                      ),
+                    )
                   }
                 >
                   <Layers size={14} />
@@ -560,9 +589,9 @@ export function ModelAssignments({ saved, draft, edit, connect, registry, focusM
                 </button>
               )}
               {draft.interval > 0 && (
-                <button type="button" className="secondary" onClick={() => edit({ interval: 0 })}>
-                  {t('model.assignment.manualUpdates')}
-                </button>
+                <RouteLink to="settings/memory" className="secondary" activate={openMemory}>
+                  {t('globalSettings.memory')}
+                </RouteLink>
               )}
             </div>
           </div>
@@ -606,7 +635,11 @@ export function ModelAssignments({ saved, draft, edit, connect, registry, focusM
                   <input
                     type="checkbox"
                     checked={draft.externalConsent === scope}
-                    onChange={(e) => edit({ externalConsent: e.target.checked ? scope : undefined })}
+                    onChange={(e) =>
+                      edit({
+                        externalConsent: e.target.checked ? scope : undefined,
+                      })
+                    }
                   />
                   {t('model.transfer.consent')}
                 </label>

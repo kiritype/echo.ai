@@ -17,6 +17,7 @@ import {
 import type { SessionDrawer } from './session/useSessionDrawer.ts'
 import type { Panel } from './session/sessionTypes.ts'
 import { RouterBalance } from '../app/RouterBalance.tsx'
+import { RouteLink } from '../shared/ui/RouteLink.tsx'
 
 type Props = {
   turns?: number
@@ -49,6 +50,7 @@ export function ChatHeader({
 }: Props) {
   const { tab, panel, panelState, full, toggleFocus, savingCast, hasDraft, closeDrawer } = drawer
   const { onCount, total } = cast
+  const settingsOpen = !!tab && tab !== 'scene' && tab !== 'receipts'
   return (
     <div className="chat-head row">
       <button
@@ -60,23 +62,24 @@ export function ChatHeader({
         <Menu size={19} />
         {!!pendingJobs && <span className="update-dot" aria-label={t('app.activeTaskCount', pendingJobs)} />}
       </button>
-      <button
+      <RouteLink
+        to="home"
         className="brand chat-home"
         title={t('navigation.chatList')}
         aria-label={t('navigation.chatList')}
-        onClick={() => open('rooms')}
+        activate={() => open('rooms')}
       >
         <ArrowLeft size={18} />
         <img src="/echo.svg" alt="" />
         <span>
           echo<span>.ai</span>
         </span>
-      </button>
+      </RouteLink>
       <button
         className="room-title"
         title={t('chat.openRoomSettings')}
         disabled={panelState === 'busy'}
-        onClick={() => panel('reading')}
+        onClick={() => panel(settingsOpen ? 'quick' : 'resume')}
       >
         {title}
       </button>
@@ -167,10 +170,10 @@ export function ChatHeader({
         className="icon"
         title={t('chat.roomSettings')}
         aria-label={t('chat.roomSettings')}
-        aria-expanded={tab === 'reading'}
+        aria-expanded={settingsOpen}
         aria-controls={tab ? 'session-settings' : undefined}
         disabled={panelState === 'busy'}
-        onClick={() => (tab === 'reading' ? closeDrawer() : panel('reading'))}
+        onClick={() => (settingsOpen ? closeDrawer() : panel('resume'))}
       >
         <SlidersHorizontal size={18} />
       </button>

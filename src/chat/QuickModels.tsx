@@ -24,7 +24,13 @@ export function RouteReview({ settings: s }: { settings: ConnectedSettings }) {
       <h3>{t('chat.externalDataReview')}</h3>
       {(['chat', 'memory'] as const).map((role) => {
         const m = activeModel(s, role)
-        const c = s.connections.find((v) => v.id === m.connectionId)!
+        const c = s.connections.find((v) => v.id === m.connectionId)
+        if (!c)
+          return (
+            <div role="alert" key={role}>
+              {t('model.picker.missingConnection')}
+            </div>
+          )
         const local = runsLocally(c)
         return (
           <div key={role}>
@@ -50,11 +56,17 @@ export function RouteReview({ settings: s }: { settings: ConnectedSettings }) {
   )
 }
 
-type Props = { settings: Settings; open: () => void; save: (s: Settings) => Promise<void>; remote?: boolean }
-export function QuickModels({ settings, open, save, remote }: Props) {
+type Props = {
+  settings: Settings
+  open: () => void
+  save: (s: Settings) => Promise<void>
+  remote?: boolean
+  draftOpen?: boolean
+}
+export function QuickModels({ settings, open, save, remote, draftOpen }: Props) {
   const { money } = useCostDisplay()
   const [selected, choose] = useState<ModelRef>()
-  const [review, confirm] = useState(false)
+  const [reviewed, confirm] = useState('')
   const [error, warn] = useState('')
   const [busy, setBusy] = useState(false)
   const s = connectedSettings(settings)
@@ -65,16 +77,21 @@ export function QuickModels({ settings, open, save, remote }: Props) {
     s.recentModels ?? [],
     modelRef(activeModel(s, 'memory')),
   )
-  const current = s.connections.find((c) => c.id === s.chat.connectionId)!
+  const current = s.connections.find((c) => c.id === s.chat.connectionId)
   const recording = s.connections.find((c) => c.id === s.memory.connectionId)
   const memoryLabel = (recording ? recording.name + ' · ' : '') + (s.memory.model || t('common.unspecified'))
-  const draft = selected && options.some((o) => sameModel(o, selected)) ? selectModel(s, 'chat', selected) : s
+  const selectable = !!current && !!s.chat.model && (!s.separate || (!!recording && !!s.memory.model))
+  const draft =
+    selectable && selected && options.some((o) => sameModel(o, selected))
+      ? selectModel(s, 'chat', selected)
+      : s
   const external = consentScope(draft)
+  const review = !!external && reviewed === external
   const key = needKey(draft)
   const close = () => {
     if (!busy) {
       choose(undefined)
-      confirm(false)
+      confirm('')
       warn('')
     }
   }
@@ -85,17 +102,17 @@ export function QuickModels({ settings, open, save, remote }: Props) {
   const Icon = runsLocally(s.chat) ? Monitor : Cloud
   async function apply() {
     if (external && external !== s.externalConsent && !review) {
-      confirm(true)
+      confirm(external)
       return
     }
     setBusy(true)
     try {
       await save({ ...draft, externalConsent: external || undefined })
       choose(undefined)
-      confirm(false)
+      confirm('')
     } catch (e) {
       // A conflict can refresh the destinations. Reconfirm the new scope before applying.
-      confirm(false)
+      confirm('')
       warn(errorText(e))
     } finally {
       setBusy(false)
@@ -108,21 +125,23 @@ export function QuickModels({ settings, open, save, remote }: Props) {
         className="model"
         aria-label={t('chat.quickModelSwitch', s.chat.model || t('common.chooseModel'))}
         title={t(
-          'chat.currentGlobalModel',
-          current.name,
+          'chat.currentRoomModel',
+          current?.name ?? t('common.unspecified'),
           s.chat.model || t('common.chooseModel'),
           s.separate ? t('chat.memoryModelLine', memoryLabel) : '',
         )}
-        onClick={() => (options.length ? choose(modelRef(s.chat)[0] ?? options[0]) : open())}
+        onClick={() =>
+          !draftOpen && selectable && options.length ? choose(modelRef(s.chat)[0] ?? options[0]) : open()
+        }
       >
-        <span className="shortcut-scope">{t('chat.allRooms')}</span>
+        <span className="shortcut-scope">{t('session.shortcuts.thisChat')}</span>
         <Icon size={14} />
         <span className="model-name">{s.chat.model.replace(/^models\//, '') || t('common.chooseModel')}</span>
         <ChevronUp size={13} />
       </button>
       {selected &&
         createPortal(
-          <Modal title={t('chat.changeGlobalModel')} width={500} close={close}>
+          <Modal title={t('chat.changeRoomModel')} width={500} close={close}>
             <div className="stack pick-quick">
               {review ? (
                 <RouteReview settings={draft} />
@@ -186,16 +205,21 @@ export function QuickModels({ settings, open, save, remote }: Props) {
                 </div>
               )}
               <div className="actions">
-                <small className="spacer">{t('chat.nextRequestAllRooms')}</small>
+                <small className="spacer">{t('chat.nextRequestThisRoom')}</small>
                 {review && (
-                  <button type="button" className="secondary" disabled={busy} onClick={() => confirm(false)}>
+                  <button type="button" className="secondary" disabled={busy} onClick={() => confirm('')}>
                     {t('common.back')}
                   </button>
                 )}
                 <button
                   type="button"
                   className="primary"
-                  disabled={busy || !!key || sameModel(s.chat, draft.chat)}
+                  disabled={
+                    busy ||
+                    !!key ||
+                    !draft.chat.model ||
+                    (sameModel(s.chat, draft.chat) && (!external || external === s.externalConsent))
+                  }
                   onClick={apply}
                 >
                   {busy

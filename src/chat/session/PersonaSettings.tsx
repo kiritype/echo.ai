@@ -4,6 +4,7 @@ import { ImagePlus, Trash2 } from 'lucide-react'
 import { imageAccept } from '../../shared/api/files.ts'
 import { VaultImport } from '../../vault/VaultCopies.tsx'
 import { TextBox } from './SessionControls.tsx'
+import { ScopeBadge } from './ScopeBadge.tsx'
 import type { SessionEditor } from './sessionTypes.ts'
 
 type Props = SessionEditor & {
@@ -17,7 +18,10 @@ export function PersonaSettings({ prefs, edit, file, upload, conflict, blockedNa
   return (
     <>
       <VaultImport prefs={prefs} edit={edit} persona />
-      <div className="sp-label">{t('session.persona.title')}</div>
+      <div className="sp-label">
+        {t('session.persona.title')}
+        <ScopeBadge source="roomCopy" />
+      </div>
       <button
         type="button"
         className="sp-avatar"
@@ -45,6 +49,7 @@ export function PersonaSettings({ prefs, edit, file, upload, conflict, blockedNa
       )}
       <input
         aria-label={t('session.persona.name')}
+        data-scope-target="persona"
         maxLength={100}
         value={prefs.userName}
         placeholder={t('session.persona.namePlaceholder')}

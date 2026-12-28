@@ -149,15 +149,54 @@ test('desktop and mobile share cards, selected work sessions and management acti
   assert.match(works, /aria-label="작품 가져오기"/)
   assert.match(works, /aria-label="작품 만들기"/)
   assert.match(works, /세션 0개/)
-  assert.equal(works.match(/class="open-room"/g)?.length, 3)
+  assert.equal(works.match(/<a href="\/#chat\/session-\d" class="route-link open-room"/g)?.length, 3)
   const selected = render(bots[0].id, 'rooms')
   assert.match(selected, /data-tab="rooms"/)
   assert.match(selected, /전체 보기/)
   assert.match(selected, /분기 당시 3번째 메시지/)
   assert.equal(selected.match(/class="work-card"/g)?.length, 3)
-  assert.equal(selected.match(/class="open-room"/g)?.length, 2)
+  assert.equal(selected.match(/<a href="\/#chat\/session-\d" class="route-link open-room"/g)?.length, 2)
   assert.doesNotMatch(selected, /찻잔/)
   const details = renderToStaticMarkup(createElement(Details, { library: state, bot: bots[0] }))
+  assert.equal(details.match(/<a href="\/#chat\/session-\d" class="route-link recent"/g)?.length, 2)
   assert.match(details, /작품 내보내기/)
   assert.match(details, /작품 삭제/)
+})
+
+test('new chats lock the chosen work only on a work entry point and the inline persona is independent', async (t) => {
+  const vite = await createServer({
+    configFile: false,
+    server: { middlewareMode: true, hmr: false, ws: false, watch: null },
+    optimizeDeps: { noDiscovery: true },
+  })
+  t.after(() => vite.close())
+  const { StartRoom } = await vite.ssrLoadModule('/src/library/StartRoom.tsx')
+  const { NewChatPersona } = await vite.ssrLoadModule('/src/vault/personas/NewChatPersona.tsx')
+  const { setPreference } = await vite.ssrLoadModule('/src/i18n/index.ts')
+  const same = bots.map((bot) => ({ ...bot, title: '같은 이름' }))
+  const render = (props: object) =>
+    renderToStaticMarkup(
+      createElement(StartRoom, {
+        library: { bots: same, settings: {} },
+        initial: bots[1].id,
+        ...props,
+      }),
+    )
+  assert.doesNotMatch(render({ fixed: true }), /<select/)
+  assert.match(render({ fixed: true, initial: 'deleted' }), /role="alert"/)
+  for (const source of [undefined, { kind: 'persona', id: 'profile' }, { kind: 'note', id: 'note' }]) {
+    const markup = render({ source })
+    assert.equal(markup.match(/<option /g)?.length, same.length)
+    assert.match(markup, new RegExp('value="' + bots[1].id + '" selected'))
+  }
+  for (const language of ['en', 'ja', 'ko']) {
+    setPreference(language)
+    const form = (title?: string) =>
+      renderToStaticMarkup(createElement(NewChatPersona, { draft: { userName: 'Test', title, content: '' } }))
+    assert.equal(form().match(/value="Test"/g)?.length, 2)
+    assert.match(form('Example'), /value="Example"/)
+    assert.match(form('  '), /type="submit"[^>]*disabled/)
+    assert.doesNotMatch(form(), /undefined/)
+    if (language !== 'ko') assert.doesNotMatch(form(), /[가-힣]/)
+  }
 })

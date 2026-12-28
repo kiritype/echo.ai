@@ -6,6 +6,7 @@ import type { ReadingRoom } from '../../../shared/chat/transcriptPage.ts'
 import type { Room } from '../../../shared/types.ts'
 import { errorText, request } from '../../shared/api/api.ts'
 import { Disclosure, Toggle } from './SessionControls.tsx'
+import { ScopeBadge } from './ScopeBadge.tsx'
 import type { RoomSettingsEditor } from './sessionTypes.ts'
 
 // A paged transcript contains empty placeholders. Never include those in a file.
@@ -71,7 +72,10 @@ export function GeneralSettings({
   }
   return (
     <>
-      <div className="sp-label">{t('session.general.chatName')}</div>
+      <div className="sp-label">
+        {t('session.general.chatName')}
+        <ScopeBadge />
+      </div>
       <input
         aria-label={t('session.general.chatName')}
         maxLength={100}
@@ -82,9 +86,13 @@ export function GeneralSettings({
       {roomLabs.length > 0 && (
         <Disclosure title={t('session.general.labs')} icon={<FlaskConical size={16} />}>
           {roomLabs.map(({ id, name, description }) => (
-            <label className="field" key={id}>
-              {t(name)}
+            <label className="field" key={id} data-scope-target={'lab-' + id}>
+              <span>
+                {t(name)}
+                <ScopeBadge source={prefs.labs?.[id] == null ? 'shared' : 'room'} />
+              </span>
               <select
+                aria-label={t(name)}
                 value={String(prefs.labs?.[id] ?? '')}
                 onChange={(event) => {
                   const value = event.target.value
@@ -105,6 +113,8 @@ export function GeneralSettings({
       )}
       <Toggle
         label={t('session.general.externalImages')}
+        target="externalImages"
+        source="room"
         checked={prefs.externalImages !== false}
         hint={t('session.general.externalImagePrivacy')}
         change={(externalImages) => edit({ externalImages })}

@@ -1,4 +1,5 @@
 import { t } from '../../i18n/index.ts'
+import { RouteLink } from '../../shared/ui/RouteLink.tsx'
 import { useState } from 'react'
 import { ChevronRight, Pencil, Search } from 'lucide-react'
 import { groupCast } from '../../../shared/characters/cast.ts'
@@ -7,6 +8,7 @@ import { CharacterLabel, displayNames } from '../../shared/ui/CharacterLabel.tsx
 import { useLab } from '../../settings/labs/LabContext.tsx'
 
 type Props = {
+  botId: string
   characters: Character[]
   lore?: Bot['lore']
   userName?: string
@@ -113,6 +115,7 @@ function Person({
 }
 
 export function RoomCast({
+  botId,
   characters,
   lore,
   userName,
@@ -150,23 +153,23 @@ export function RoomCast({
     return members.length ? [{ ...g, members }] : []
   })
   return (
-    <div className="room-cast">
+    <div className="room-cast" data-scope-target="cast">
       <div className="cast-heading">
         <strong>{t('session.cast.participants')}</strong>
         <span className="cast-total" aria-live="polite">
           {t('session.cast.activeCount', count(cast), cast.length)}
         </span>
         <span className="spacer" />
-        <button
-          type="button"
+        <RouteLink
+          to={'edit/' + botId + '/cast'}
           title={t('session.cast.manageInStory')}
           className="cast-edit"
           disabled={locked}
-          onClick={edit}
+          activate={edit}
         >
           <Pencil size={13} />
           {t('session.cast.editInStory')}
-        </button>
+        </RouteLink>
       </div>
       {!!cast.length && (
         <label className="cast-lookup">

@@ -4,6 +4,8 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { Bot } from '../../../shared/types.ts'
 import type { SessionState } from './SessionPanel.tsx'
 import { roomSection, roomTabs, type RoomTab, type SessionTab } from './sessionTypes.ts'
+import { readPanelPosition } from './panelPosition.ts'
+import { focusScopeTarget } from './scopeTargets.ts'
 
 const pinKey = 'echo-pin-room-settings'
 const tabKey = 'echo-room-panel-tab'
@@ -11,25 +13,28 @@ const pinWidth = '(min-width: 1050px)'
 
 export function initialTab(bot: Bot, saved: string | null): SessionTab {
   if (saved === 'scene' || saved === 'receipts') return saved
-  if (saved === 'quick') return 'reading' // Previous versions only saved the top-level settings tab.
+  if (saved === 'quick') return 'quick'
   if (saved && Object.hasOwn(roomTabs, saved)) return saved as RoomTab
   const name = bot.stateWidget?.name ?? 'Status'
-  return bot.components.some((component) => component.name === name) ? 'scene' : 'reading'
+  return bot.components.some((component) => component.name === name) ? 'scene' : 'quick'
 }
 
-export function useSessionDrawer(savingCast: boolean, bot: Bot) {
+export function useSessionDrawer(savingCast: boolean, bot: Bot, memoryOutput = false) {
   const [full, focus] = useState(false)
   const [wide, setWide] = useState(() => matchMedia(pinWidth).matches)
   const [pinned, setPinned] = useState(() => readDevicePreference(pinKey) !== 'false')
   const [lastTab, remember] = useState<SessionTab>(() => initialTab(bot, readDevicePreference(tabKey)))
-  const [tab, setTab] = useState<SessionTab | undefined>(() => (wide && pinned ? lastTab : undefined))
+  const [tab, setTab] = useState<SessionTab | undefined>(() =>
+    memoryOutput ? 'memoryOutput' : wide && pinned ? lastTab : undefined,
+  )
   const returnTo = useRef<HTMLElement | null>(null)
   const [panelState, setPanelState] = useState<SessionState>('clean')
   const hasDraft = panelState !== 'clean'
   const canPin = wide && !full
   const docked = canPin && pinned
-  function panel(next?: SessionTab) {
+  function panel(requested?: SessionTab | 'resume') {
     if (panelState === 'busy') return
+    const next = requested === 'resume' ? (readPanelPosition()?.tab ?? 'quick') : requested
     if (next && hasDraft && (next === 'scene' || next === 'receipts')) return
     if (next) {
       if (!tab && !docked && document.activeElement instanceof HTMLElement) {
@@ -41,11 +46,10 @@ export function useSessionDrawer(savingCast: boolean, bot: Bot) {
       }
       remember(next)
       if (wide && !full) saveDevicePreference(tabKey, roomSection(next))
-      if (next === tab && (next === 'searchChat' || next === 'tier')) {
+      if (next === tab && (next === 'searchChat' || next === 'tier' || next === 'memoryOutput')) {
         // Repeating a shortcut doesn't re-run the panel's tab-change effect.
-        const option = document.querySelector<HTMLElement>('#session-settings [data-option="' + next + '"]')
-        option?.scrollIntoView({ block: 'start' })
-        option?.focus({ preventScroll: true })
+        const container = document.getElementById('session-settings')
+        if (container) focusScopeTarget(container, next)
       }
     }
     setTab(next)

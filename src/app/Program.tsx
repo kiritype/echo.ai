@@ -1,4 +1,5 @@
 import { t, localizeMessage } from '../i18n/index.ts'
+import { RouteLink } from '../shared/ui/RouteLink.tsx'
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import {
   BookOpen,
@@ -271,24 +272,26 @@ export function AppMenu({
           </div>
           <UpdateActions />
           {error && <small role="alert">{localizeMessage(error)}</small>}
-          <button
-            onClick={() => {
+          <RouteLink
+            to="usage"
+            activate={() => {
               setOpen(false)
               openUsage()
             }}
           >
             <ChartColumn size={16} />
             {t('usage.title')}
-          </button>
-          <button
-            onClick={() => {
+          </RouteLink>
+          <RouteLink
+            to="settings/program"
+            activate={() => {
               setOpen(false)
               openSettings()
             }}
           >
             <MonitorCog size={16} />
             {t('program.title')}
-          </button>
+          </RouteLink>
           <hr />
           <Links close={() => setOpen(false)} />
           {logout && (

@@ -64,11 +64,11 @@ test('AI Studio Helium shows five levels for chat, memory and room overrides wit
       reasoning: { provider: connection.provider, connectionId: connection.id, model, level: 'minimal' },
     }
     const room = renderToStaticMarkup(createElement(RoomReasoning, { settings, prefs }))
-    assert.match(room, /전체 설정 · 낮음/)
+    assert.match(room, /모델 기본값 · 낮음/)
     assert.match(room, /aria-pressed="true">최소/)
     assert.deepEqual(
       [...room.matchAll(/<button[^>]*>([^<]+)<\/button>/g)].map(([, label]) => label),
-      ['전체 설정', ...labels],
+      ['모델 기본값', ...labels],
     )
   }
 })
