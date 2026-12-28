@@ -100,17 +100,19 @@ export function BalanceButton({
 // Keep a single subscription above the page switch, including the compact chat header.
 export function RouterBalanceProvider({
   settings,
+  roomId,
   revision,
   children,
 }: {
   settings: Settings
+  roomId?: string
   revision?: RouterRevision
   children: ReactNode
 }) {
   const targets = routerTargets(settings)
   const scope =
     targets.length && revision
-      ? JSON.stringify([revision.assignment, ...targets.map((t) => t.connectionId)])
+      ? JSON.stringify([revision.assignment, roomId, ...targets.map((t) => t.connectionId)])
       : ''
   const [state, setState] = useState<Readings>()
   const [busy, setBusy] = useState(false)
@@ -128,7 +130,8 @@ export function RouterBalanceProvider({
     let timer: number | undefined
     async function load(recheck: boolean) {
       setBusy(true)
-      const rows = await request<RouterCredit[]>('openrouter/credits', undefined, signal).catch(() =>
+      const path = 'openrouter/credits' + (roomId ? '?roomId=' + encodeURIComponent(roomId) : '')
+      const rows = await request<RouterCredit[]>(path, undefined, signal).catch(() =>
         targets.map(({ connectionId }) => ({
           connectionId,
           error: 'unavailable' as const,

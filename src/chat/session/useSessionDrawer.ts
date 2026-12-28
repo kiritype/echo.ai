@@ -17,12 +17,14 @@ export function initialTab(bot: Bot, saved: string | null): SessionTab {
   return bot.components.some((component) => component.name === name) ? 'scene' : 'reading'
 }
 
-export function useSessionDrawer(savingCast: boolean, bot: Bot) {
+export function useSessionDrawer(savingCast: boolean, bot: Bot, memoryOutput = false) {
   const [full, focus] = useState(false)
   const [wide, setWide] = useState(() => matchMedia(pinWidth).matches)
   const [pinned, setPinned] = useState(() => readDevicePreference(pinKey) !== 'false')
   const [lastTab, remember] = useState<SessionTab>(() => initialTab(bot, readDevicePreference(tabKey)))
-  const [tab, setTab] = useState<SessionTab | undefined>(() => (wide && pinned ? lastTab : undefined))
+  const [tab, setTab] = useState<SessionTab | undefined>(() =>
+    memoryOutput ? 'memoryOutput' : wide && pinned ? lastTab : undefined,
+  )
   const returnTo = useRef<HTMLElement | null>(null)
   const [panelState, setPanelState] = useState<SessionState>('clean')
   const hasDraft = panelState !== 'clean'

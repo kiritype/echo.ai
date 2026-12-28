@@ -138,10 +138,11 @@ export function loadStorage(root: string, profile: Profile, key?: Buffer): Stora
         }
       }
     }
-    const store = new Store(db)
-    db.exec(keyTable)
+    const store = new Store(db, (state) => {
+      db.exec(keyTable)
+      hydrate(state, profile.rememberKeys ? key : undefined)
+    })
     db.exec(jobJournalSchema)
-    hydrate(store, profile.rememberKeys ? key : undefined)
     // An encrypted file needs to include any schema changes before the first write.
     if (profile.encryptData) saveMemory(join(folder, protectedDB), db, key!)
     const result = { folder, profile, key, store }

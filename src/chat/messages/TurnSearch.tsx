@@ -22,7 +22,8 @@ import {
   type TurnChunk,
   type TurnRecallMode,
 } from '../../../shared/types.ts'
-import { renderNames, type NameRange } from '../../../shared/chat/names.ts'
+import type { NameRange } from '../../../shared/chat/names.ts'
+import { excerptBounds, indexMessage } from '../../../shared/chat/transcriptSearch.ts'
 
 type TurnSearchActions = {
   start?: 'find' | 'list' | 'once'
@@ -46,13 +47,7 @@ const pageSize = 6
 // Match the bubble's name expansion, including protected code, addresses
 // and greetings whose names were frozen when the room was created.
 export function indexMessages(messages: Turn[], userName?: string, title?: string, opening?: NameRange[]) {
-  return messages.map(({ role, content }, i) => {
-    const displayed =
-      (i === 0 && opening) || userName === undefined ? content : renderNames(content, { userName, title })
-    const raw = characterNameKey(content)
-    const key = displayed === content ? raw : characterNameKey(displayed) + '\n' + raw
-    return { role, content, displayed, key }
-  })
+  return messages.map((message, i) => indexMessage(message, userName, title, i === 0 ? opening : undefined))
 }
 
 // Use the same turn numbers as recall, but only expose complete exchanges.
@@ -176,28 +171,24 @@ export function MessageExcerpt({
 export function TurnExcerpt({ content, terms, full }: { content: string; terms: string[]; full?: boolean }) {
   const normalized = content.normalize('NFKC').trim()
   const text = full ? normalized : normalized.replace(/\s+/gu, ' ')
-  let key = text.toLowerCase()
+  const key = text.toLowerCase()
   const parts: ReactNode[] = []
-  let start = 0
-  let end = full ? text.length : Math.min(text.length, 104)
+  const bounds = full ? { start: 0, end: text.length } : excerptBounds(text, key, terms)
+  let { start } = bounds
+  const { end } = bounds
+  if (start) parts.push('…')
+  const visible = key.slice(0, end)
   while (terms.length && start < end) {
     let hit = Infinity
     let length = 0
     for (const term of terms) {
-      const i = key.indexOf(term, start)
+      const i = visible.indexOf(term, start)
       if (i >= 0 && (i < hit || (i === hit && term.length > length))) {
         hit = i
         length = term.length
       }
     }
     if (!length) break
-    if (!full && !parts.length) {
-      start = Math.max(0, hit - 32)
-      end = Math.min(text.length, start + Math.max(104, length + 48))
-      if (start) parts.push('…')
-      // Subsequent hits need only scan the visible excerpt.
-      key = key.slice(0, end)
-    }
     if (hit >= end) break
     parts.push(text.slice(start, hit), <mark key={hit}>{text.slice(hit, hit + length)}</mark>)
     start = hit + length

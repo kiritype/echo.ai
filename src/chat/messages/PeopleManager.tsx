@@ -11,6 +11,7 @@ import { displayNames } from '../../shared/ui/CharacterLabel.tsx'
 import { useLab } from '../../settings/labs/LabContext.tsx'
 import { PersonRelations } from './PersonRelations.tsx'
 import { PersonProfile } from './PersonProfile.tsx'
+import { CharacterExclusions } from './CharacterExclusions.tsx'
 import { saveRoomEdit } from '../roomDraft.ts'
 import { removeRoomGuest } from '../../vault/characters/removeRoomGuest.ts'
 
@@ -242,6 +243,13 @@ export function PeopleManager(props: Props) {
                 {t('library.addFromVault')}
               </button>
             </div>
+            <CharacterExclusions
+              room={room}
+              change={props.change}
+              saving={saving}
+              setSaving={setSaving}
+              disabled={locked || profileDirty}
+            />
             <input
               type="search"
               aria-label={t('chat.searchPeople')}

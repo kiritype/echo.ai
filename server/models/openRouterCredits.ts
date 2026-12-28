@@ -52,6 +52,11 @@ function accounts(settings: Settings) {
   })
 }
 
+// A room may still be using an account which is no longer a new chat default.
+function routerConnections(settings: Settings) {
+  return settings.connections?.filter((connection) => connection.provider === 'openrouter') ?? []
+}
+
 export function createOpenRouterCredits(usage?: (entry: UsageEntry) => void) {
   // Share only simultaneous lookups. After a model call a new read must not
   // join one that started before the charge, even if that read is still pending.
@@ -85,7 +90,9 @@ export function createOpenRouterCredits(usage?: (entry: UsageEntry) => void) {
   return {
     read,
     invalidate: () => pending.clear(),
-    changed: (before: Settings, after: Settings) => !isDeepStrictEqual(accounts(before), accounts(after)),
+    changed: (before: Settings, after: Settings) =>
+      !isDeepStrictEqual(accounts(before), accounts(after)) ||
+      !isDeepStrictEqual(routerConnections(before), routerConnections(after)),
     reset() {
       session.abort()
       session = new AbortController()

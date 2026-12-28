@@ -5,6 +5,8 @@ import { registerMedia, sendUpload } from './media/media.ts'
 import { registerReplyImages } from './media/replyImages.ts'
 import type { UsageEntry } from '../shared/securityTypes.ts'
 import { activeModel, runsLocally } from '../shared/models/modelRoutes.ts'
+import { defaultRoomModels, roomModelsValid, roomSettings } from '../shared/models/roomModels.ts'
+import { routerBudgetIssue } from '../shared/models/openRouterReasoning.ts'
 import { roomTier } from '../shared/models/serviceTier.ts'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
@@ -14,6 +16,7 @@ import { roomOverrides } from '../labs/registry.ts'
 import type { Room, Turn, Settings } from '../shared/types.ts'
 import { SaveConflict, Store } from './storage/store.ts'
 import { usageReport } from './chat/usageReport.ts'
+import { transcriptSearch } from './chat/transcriptSearch.ts'
 import { workBodyLimit } from '../shared/works/size.ts'
 import { createEmbeddings } from './embeddings/embeddings.ts'
 import { galleryFile, readGallery, saveGallery } from './media/gallery.ts'
@@ -193,6 +196,13 @@ export function createApp(
     jobs.stop(req.params.id, uuidSchema.parse(req.body.jobId))
     res.json({ ok: true })
   })
+  app.post('/api/transcript-search', (req, res) => {
+    res.set('Cache-Control', 'no-store').json(transcriptSearch(db.db, req.body))
+  })
+  app.post('/api/rooms/:id/read', (req, res) => {
+    const version = uuidSchema.parse(req.body.version)
+    res.json({ read: db.markRead(uuidSchema.parse(req.params.id), version) })
+  })
   app.get('/api/library', (req, res) => {
     if (req.query.view === 'work') {
       res.json(db.workCard(uuidSchema.parse(req.query.id)))
@@ -234,8 +244,10 @@ export function createApp(
     res.json(db.saveVault(vaultCommandSchema.parse(req.body)))
   })
   approval.registerLocalRoutes()
-  app.get('/api/openrouter/credits', async (_, res) => {
-    res.json(await credits.read(db.settings))
+  app.get('/api/openrouter/credits', async (req, res) => {
+    const id = uuidSchema.optional().parse(req.query.roomId)
+    const s = id ? roomSettings(db.settings, db.roomSettings(id).prefs) : db.settings
+    res.json(await credits.read(s))
   })
   app.post('/api/settings', (req, res) => {
     const next = settingsSchema.parse(req.body)
@@ -372,7 +384,18 @@ export function createApp(
       prefs.autoRegisterCharacters = room.prefs.autoRegisterCharacters
     // A pre-upgrade tab omits the field. New clients send {} to clear both.
     if (prefs.flex === undefined) prefs.flex = room.prefs.flex
-    const settings = db.settings
+    if (prefs.models === undefined) prefs.models = room.prefs.models
+    const modelsChanged = !isDeepStrictEqual(prefs.models, room.prefs.models)
+    const settings = roomSettings(db.settings, prefs)
+    if (modelsChanged) {
+      if (!roomModelsValid(db.settings, prefs.models))
+        throw new Error('채팅방 설정 → 입출력에서 연결과 모델을 다시 선택하세요.')
+      // Never persist an arbitrary approval string or an inactive memory assignment.
+      prefs.models = defaultRoomModels(settings)
+      const issue = routerBudgetIssue(settings)
+      if (issue) throw new Error(issue.message)
+      requestBudget(settings, 'memory')
+    }
     if (prefs.searchChat === undefined) prefs.searchChat = room.prefs.searchChat
     if (prefs.continuePrompt === undefined) prefs.continuePrompt = room.prefs.continuePrompt
     if (prefs.continuePrompt == null) delete prefs.continuePrompt
@@ -408,13 +431,13 @@ export function createApp(
     if (
       prefs.promptCache &&
       !isDeepStrictEqual(prefs.promptCache, room.prefs.promptCache) &&
-      !roomCacheMode(db.settings.chat, prefs.promptCache)
+      !roomCacheMode(settings.chat, prefs.promptCache)
     )
       throw new Error('현재 대화 모델에서 사용할 수 있는 입력 캐싱 방식을 다시 선택하세요.')
     if (
       prefs.reasoning &&
       !isDeepStrictEqual(prefs.reasoning, room.prefs.reasoning) &&
-      !roomReasoning(db.settings, prefs.reasoning)
+      !roomReasoning(settings, prefs.reasoning)
     )
       throw new Error('현재 대화 모델에서 사용할 수 있는 추론 강도를 다시 선택하세요.')
     const limit = prefs.inputLimit
@@ -423,10 +446,9 @@ export function createApp(
       limit?.connectionId !== old?.connectionId ||
       limit?.model !== old?.model ||
       limit?.tokens !== old?.tokens
-    if (inputChanged || prefs.maxTokens !== room.prefs.maxTokens) {
-      const s = db.settings
-      const { input } = requestBudget(s, 'chat', prefs.maxTokens, limit)
-      if (inputChanged && limit && roomInput(s, limit) === undefined)
+    if (modelsChanged || inputChanged || prefs.maxTokens !== room.prefs.maxTokens) {
+      const { input } = requestBudget(settings, 'chat', prefs.maxTokens, limit)
+      if (inputChanged && limit && roomInput(settings, limit) === undefined)
         throw new Error('대화 모델이 바뀌었습니다. 채팅방 설정을 다시 열어 주세요.')
       if (inputChanged && limit && limit.tokens > input)
         throw new Error('입력 한도를 ' + input.toLocaleString('ko-KR') + '토큰 이하로 조정하세요.')
@@ -459,6 +481,17 @@ export function createApp(
   })
   app.get('/api/rooms/:id/people', (req, res) => {
     res.json(roster(db, uuidSchema.parse(req.params.id)))
+  })
+  app.get('/api/rooms/:id/people/exclusions', (req, res) => {
+    res.json(db.characterExclusions(uuidSchema.parse(req.params.id)))
+  })
+  app.post('/api/rooms/:id/people/exclusions', (req, res) => {
+    const id = uuidSchema.parse(req.params.id)
+    const { baseUpdated, names } = z
+      .object({ baseUpdated: z.int(), names: z.array(z.string().min(1)).min(1) })
+      .parse(req.body)
+    db.releaseCharacterExclusions(id, baseUpdated, names)
+    res.json(db.room(id))
   })
   app.post('/api/rooms/:id/people/promote', (req, res) => {
     if (options.isPaired?.(req)) throw Error('인물 등록은 Echo를 실행한 PC에서만 할 수 있습니다.')
@@ -610,6 +643,7 @@ export function createApp(
         continuations,
       })
       if (pair) markEdited(db.db, pair.answerId, pos === pair.pos)
+      if (pos === room.count - 1 && room.unreadVersion) db.markRead(room.id, room.unreadVersion)
     })
     const edited = room.messageIds?.[pos]
     if (edited) db.showSources(room.id, edited)
@@ -634,7 +668,7 @@ export function createApp(
       throw new Error('새로 요약할 문답이 없습니다.')
     const { background, jobId } = jobOptions.parse(req.body)
     const bot = roomBot(room)
-    const s = db.settings
+    const s = roomSettings(db.settings, room.prefs)
     const { job, finished } = jobs.start(
       room,
       s,
@@ -698,10 +732,11 @@ export function createApp(
     const bot = roomBot(source)
     const selection = turnSelection(room, pos, request.onceIds)
     const version = generation
+    const initialSettings = db.settings
     const messages = room.messages.slice(0, pos).concat(turns)
     const context = await compose(engine, bot, source, s, messages, selection, retryGuidance)
     // Locking, changing the model or editing the story while a cold worker starts invalidates this request.
-    if (version !== generation || db.settings !== s || !isDeepStrictEqual(roomBot(source), bot))
+    if (version !== generation || db.settings !== initialSettings || !isDeepStrictEqual(roomBot(source), bot))
       throw new Error('설정이나 작품이 변경되었습니다. 채팅방을 다시 열어 주세요.')
     if (!db.roomUnchanged(room)) throw new Error('대화가 변경되었습니다. 다시 확인해 주세요.')
     return { pos, turns, bot, context }
@@ -709,16 +744,16 @@ export function createApp(
   app.post('/api/rooms/:id/context', async (req, res) => {
     const request = contextRequest.parse(req.body)
     const room = db.room(req.params.id)
-    const { context } = await prepareChat(room, db.settings, request)
+    const { context } = await prepareChat(room, roomSettings(db.settings, room.prefs), request)
     res.json(context)
   })
   app.get('/api/rooms/:id/memory-context', (req, res) => {
     const room = db.room(req.params.id)
-    res.json(recordingContext(roomBot(room), room, db.settings))
+    res.json(recordingContext(roomBot(room), room, roomSettings(db.settings, room.prefs)))
   })
   app.post('/api/rooms/:id/send', async (req, res) => {
     const room = writable(req.params.id)
-    const s = db.settings
+    const s = roomSettings(db.settings, room.prefs)
     const request = sendRequest.parse(req.body)
     const { retry, count, background, jobId, allowNoHistory } = request
     if (count !== room.count) throw new Error('대화가 변경되었습니다. 채팅방을 다시 열어 주세요.')
@@ -837,7 +872,11 @@ export function createApp(
   function resetApprovals() {
     generation++
     credits.reset()
-    if (routerTargets(db.settings).length) jobs.routerChanged()
+    if (
+      routerTargets(db.settings).length ||
+      db.settings.connections?.some((c) => c.provider === 'openrouter')
+    )
+      jobs.routerChanged()
     db.clearSources()
     engine.clear()
     approval.clear()

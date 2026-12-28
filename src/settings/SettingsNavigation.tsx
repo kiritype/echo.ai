@@ -1,4 +1,6 @@
 import { t } from '../i18n/index.ts'
+import { RouteLink } from '../shared/ui/RouteLink.tsx'
+import { useLayoutEffect, useRef } from 'react'
 import { Cable, FlaskConical, MonitorCog, ShieldCheck, SlidersHorizontal, TextQuote } from 'lucide-react'
 
 export const tabs = {
@@ -48,47 +50,41 @@ export function SettingsNavigation({
 }) {
   const unavailable = (id: SettingsTab) => demo && id === 'security'
   const visible = (id: SettingsTab) => !remote || id !== 'security'
+  const rail = useRef<HTMLElement>(null)
+  useLayoutEffect(() => {
+    const el = rail.current
+    if (el && el.scrollWidth > el.clientWidth)
+      el.querySelector('[aria-current]')?.scrollIntoView({
+        block: 'nearest',
+        inline: 'nearest',
+      })
+  }, [tab])
   return (
-    <nav className="ai-rail" aria-label={t('navigation.settings')}>
+    <nav className="ai-rail" ref={rail} aria-label={t('navigation.settings')}>
       {sections().map(([group, items]) => (
         <div key={group} role="group" aria-label={group}>
           <small>{group}</small>
           {items.filter(visible).map((id) => {
             const [label, Icon] = tabs[id]
-            return (
-              <button
-                key={id}
-                type="button"
-                disabled={busy || unavailable(id)}
-                aria-current={id === tab ? 'page' : undefined}
-                onClick={() => go(id)}
-              >
+            const current = id === tab ? 'page' : undefined
+            const content = (
+              <>
                 <Icon size={17} />
                 {label}
+              </>
+            )
+            return busy || unavailable(id) ? (
+              <button key={id} type="button" disabled aria-current={current}>
+                {content}
               </button>
+            ) : (
+              <RouteLink key={id} to={'settings/' + id} aria-current={current} activate={() => go(id)}>
+                {content}
+              </RouteLink>
             )
           })}
         </div>
       ))}
-      <select
-        aria-label={t('settings.navigation.sections')}
-        value={tab}
-        disabled={busy}
-        onChange={(event) => {
-          const id = event.currentTarget.value
-          if (isSettingsTab(id) && visible(id)) go(id)
-        }}
-      >
-        {sections().map(([group, items]) => (
-          <optgroup label={group} key={group}>
-            {items.filter(visible).map((id) => (
-              <option key={id} value={id} disabled={unavailable(id)}>
-                {tabs[id][0]}
-              </option>
-            ))}
-          </optgroup>
-        ))}
-      </select>
     </nav>
   )
 }

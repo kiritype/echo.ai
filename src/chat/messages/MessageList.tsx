@@ -159,9 +159,6 @@ export function MessageList({
         {answerId && m.role === 'assistant' && !replacing && (
           <VersionControls room={room} answerId={answerId} open={actions.previewVersion} />
         )}
-        {answerId && m.role === 'user' && i === messages.length - 2 && progress.draft?.retry && (
-          <VersionControls room={room} answerId={answerId} open={actions.previewVersion} retrying />
-        )}
         {!generating && (
           <div className="turn-actions row" inert={busy || !!editing}>
             {i === messages.length - 1 && lastPair(room) && (

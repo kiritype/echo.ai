@@ -254,6 +254,12 @@ export function initializeDatabase(db: DatabaseSync) {
     db.exec('PRAGMA user_version=' + version)
   }
   db.exec(factStateSchema)
+  // Existing conversations are read until the next committed generation.
+  db.exec(`CREATE TABLE IF NOT EXISTS unread_answers (
+    room_id TEXT PRIMARY KEY NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
+    answer_id TEXT NOT NULL REFERENCES turns(id) ON DELETE CASCADE,
+    version_id TEXT NOT NULL
+  )`)
   db.exec('CREATE TABLE IF NOT EXISTS actor_library (id INTEGER PRIMARY KEY CHECK(id=1), body TEXT NOT NULL)')
   db.exec('CREATE TABLE IF NOT EXISTS image_gallery (id INTEGER PRIMARY KEY CHECK(id=1), body TEXT NOT NULL)')
   db.exec(`CREATE TABLE IF NOT EXISTS image_packs (

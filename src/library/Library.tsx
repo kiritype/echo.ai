@@ -2,6 +2,7 @@ import { t, locale } from '../i18n/index.ts'
 import { useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { labEnabled } from '../../labs/registry.ts'
 import { Portrait } from '../shared/ui/Portrait.tsx'
+import { RouteLink } from '../shared/ui/RouteLink.tsx'
 import { displayNames } from '../shared/ui/CharacterLabel.tsx'
 import {
   Bookmark,
@@ -28,15 +29,44 @@ import type { QuickProvider } from '../settings/models/ProviderMark.tsx'
 import { FirstSetup } from '../settings/models/FirstSetup.tsx'
 import { blank, visibleCharacters } from '../shared/works.ts'
 
-export function Recent({ room, bot, select }: { room: RoomInfo; bot: CardSummary; select: () => void }) {
+export function Recent({
+  room,
+  bot,
+  select,
+  current,
+  job,
+}: {
+  room: RoomInfo
+  bot: CardSummary
+  select: () => void
+  current?: boolean
+  job?: Job
+}) {
   return (
-    <button className="recent" title={room.title} onClick={select}>
+    <RouteLink
+      className="recent"
+      to={'chat/' + room.id}
+      title={room.title + ' · ' + bot.title + ' · ' + new Date(room.updated).toLocaleString(locale())}
+      activate={select}
+      aria-current={current ? 'page' : undefined}
+    >
       <Portrait bot={bot} />
       <span>
         <b>{room.title}</b>
+        <small className="room-byline">
+          <span>{bot.title}</span>
+          <time dateTime={new Date(room.updated).toISOString()}>{when(room.updated)}</time>
+        </small>
         <small>{room.last || t('library.newConversation')}</small>
+        {(current || running(job) || room.unreadVersion) && (
+          <span className="room-flags">
+            {current && <span className="job-state">{t('nav.current')}</span>}
+            {job && running(job) && <span className="job-state">{t(jobLabel(job))}</span>}
+            {room.unreadVersion && <span className="unread-answer">{t('nav.unread')}</span>}
+          </span>
+        )}
       </span>
-    </button>
+    </RouteLink>
   )
 }
 type Props = {
@@ -93,7 +123,12 @@ function SessionRow({
   const last = room.last || t('library.newConversation')
   return (
     <div className="conversation">
-      <button className="open-room" onClick={() => chat(room.id)} title={room.title + ' · ' + bot.title}>
+      <RouteLink
+        className="open-room"
+        to={'chat/' + room.id}
+        activate={() => chat(room.id)}
+        title={room.title + ' · ' + bot.title}
+      >
         <Portrait bot={bot} />
         <span className="room-content">
           <b>{room.title}</b>
@@ -108,11 +143,13 @@ function SessionRow({
               {t('library.branchMessageNumber', room.parentPosition)}
             </span>
           )}
-          {job && (running(job) || job.issue || Date.now() - (job.ended ?? 0) < 60000) && (
-            <span className="job-state">{t(jobLabel(job))}</span>
-          )}
+          {room.unreadVersion && <span className="unread-answer">{t('nav.unread')}</span>}
+          {job &&
+            (running(job) || job.issue || (!room.unreadVersion && Date.now() - (job.ended ?? 0) < 60000)) && (
+              <span className="job-state">{t(jobLabel(job))}</span>
+            )}
         </span>
-      </button>
+      </RouteLink>
       <button
         className="icon"
         title={t('library.deleteRoom')}
@@ -181,10 +218,10 @@ function WorkCard({
           <MessageCirclePlus size={16} />
           {t('chat.newChat')}
         </button>
-        <button onClick={() => edit(bot)} title={t('library.editStory')}>
+        <RouteLink to={'edit/' + bot.id} activate={() => edit(bot)} title={t('library.editStory')}>
           <Pencil size={15} />
           {t('common.edit')}
-        </button>
+        </RouteLink>
       </div>
     </article>
   )
@@ -424,10 +461,10 @@ export function Details({
             <MessageCirclePlus size={17} />
             {t('chat.newChat')}
           </button>
-          <button className="secondary" onClick={() => edit(bot)}>
+          <RouteLink className="secondary" to={'edit/' + bot.id} activate={() => edit(bot)}>
             <Pencil size={16} />
             {t('common.edit')}
-          </button>
+          </RouteLink>
           <button
             className="secondary"
             title={t('common.favorite')}

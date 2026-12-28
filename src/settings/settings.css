@@ -26,14 +26,11 @@
   border-top: 1px solid var(--line);
   padding-top: 16px;
 }
-.ai-rail select {
-  display: none;
-}
 .ai-rail small {
   margin: 0 12px 7px;
   font-weight: 650;
 }
-.ai-rail button {
+.ai-rail :is(button, a) {
   display: flex;
   gap: 10px;
   align-items: center;
@@ -45,11 +42,11 @@
   padding: 0 12px;
   border-radius: 10px;
 }
-.ai-rail button:hover:not(:disabled) {
+.ai-rail :is(button, a):hover:not(:disabled) {
   color: var(--text);
   background: var(--soft);
 }
-.ai-rail button[aria-current] {
+.ai-rail :is(button, a)[aria-current] {
   font-weight: 700;
   color: var(--accent);
   background: var(--tint);
@@ -485,14 +482,39 @@ form.ai-page {
     padding: 8px 12px;
     border-right: none;
     border-bottom: 1px solid var(--line);
+    flex-direction: row;
+    gap: 4px;
+    overscroll-behavior-x: contain;
+    scrollbar-width: thin;
   }
-  .ai-rail > div {
+  .ai-rail > div,
+  .ai-rail > div + div {
+    flex-direction: row;
+    flex: none;
+    border: none;
+    padding: 0;
+  }
+  .ai-rail small {
     display: none;
   }
-  .ai-rail select {
-    display: block;
-    padding: 8px 12px;
-    min-height: 40px;
-    font-weight: 650;
+}
+.settings-scope-note {
+  margin-block: 12px;
+  padding: 12px 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 4px 16px;
+  font-size: 13px;
+  color: var(--muted);
+  line-height: 1.55;
+}
+.settings-scope-note strong {
+  color: var(--text);
+}
+@media (max-width: 560px) {
+  .settings-scope-note {
+    grid-template-columns: 1fr;
   }
 }

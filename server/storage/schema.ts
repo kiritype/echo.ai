@@ -23,7 +23,10 @@ export { vaultCommandSchema } from '../../shared/vault.ts'
 export const idSchema = z.string().regex(/^[\w-]{1,100}$/, '유효하지 않은 ID입니다.')
 const text = z.string().max(100000)
 const speakerFormat = z.string().refine(isSpeakerFormat, speakerFormatHint).optional()
-export const speakerAliases = z.array(titleSchema.regex(/^[^\r\n]+$/)).max(50).optional()
+export const speakerAliases = z
+  .array(titleSchema.regex(/^[^\r\n]+$/))
+  .max(50)
+  .optional()
 const uniqueIds = (items: { id: string }[]) => new Set(items.map((i) => i.id)).size === items.length
 const uniqueNames = (items: { name: string }[]) => new Set(items.map((i) => i.name)).size === items.length
 const duplicateId = '중복된 항목 ID가 있습니다.'
@@ -161,7 +164,11 @@ const importedBotSchema = z
     const ids = new Set(characters.map((c) => c.id))
     lore.forEach((entry, index) => {
       if (entry.conditional && entry.content !== '')
-        ctx.addIssue({ code: 'custom', message: '조건부 로어는 조각에만 본문을 저장하세요.', path: ['lore', index, 'content'] })
+        ctx.addIssue({
+          code: 'custom',
+          message: '조건부 로어는 조각에만 본문을 저장하세요.',
+          path: ['lore', index, 'content'],
+        })
       if (entry.characterId && !ids.has(entry.characterId)) {
         ctx.addIssue({
           code: 'custom',
@@ -338,10 +345,29 @@ export const castChangeSchema = z.object({
   baseUpdated: z.int(),
 })
 
-const readingColor = z.string().regex(/^#[0-9a-fA-F]{6}$/).optional()
+const readingColor = z
+  .string()
+  .regex(/^#[0-9a-fA-F]{6}$/)
+  .optional()
+
+const roomModelSchema = modelSchema
+  .omit({ apiKey: true, provider: true, baseUrl: true })
+  .extend({ connectionId: idSchema })
+  .strict()
 
 export const prefsSchema = z.object({
   ...profile,
+  models: z
+    .strictObject({
+      chat: roomModelSchema,
+      memory: roomModelSchema,
+      separate: z.boolean(),
+      contextSize,
+      memorySize: contextSize,
+      binding: z.string().max(12000),
+      externalConsent: z.string().max(12000).optional(),
+    })
+    .optional(),
   autoRegisterCharacters: z.boolean().optional(),
   useWorkTitle: z.boolean().optional(),
   labs: z.partialRecord(z.enum(roomLabIds), z.boolean().nullable()).optional(),
@@ -370,13 +396,19 @@ export const prefsSchema = z.object({
   searchChat: z.boolean().optional(),
   continuePrompt: z.string().trim().min(1).max(1000).nullish(),
   openRouterSearchChat: z
-    .union([z.strictObject({ connectionId: idSchema, engine: z.enum(routerSearchEngines) }), z.literal(false)])
+    .union([
+      z.strictObject({ connectionId: idSchema, engine: z.enum(routerSearchEngines) }),
+      z.literal(false),
+    ])
     .optional(),
   vertexSearchChat: z
     .union([
       z.strictObject({
         connectionId: idSchema,
-        baseUrl: z.string().max(512).refine((url) => !!vertexTarget(url)),
+        baseUrl: z
+          .string()
+          .max(512)
+          .refine((url) => !!vertexTarget(url)),
       }),
       z.literal(false),
     ])

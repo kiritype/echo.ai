@@ -14,6 +14,7 @@ import referenceCatalog from '../model-catalog.json' with { type: 'json' }
 import { createApp } from '../server/app.ts'
 import { tokens } from '../server/chat/transcript.ts'
 import { connectedSettings, consentScope, googleStudioUrl } from '../shared/models/modelRoutes.ts'
+import { defaultRoomModels } from '../shared/models/roomModels.ts'
 import { vertexUrl } from '../shared/models/vertexTarget.ts'
 import { routerSearchEngines, searchChatEnabled, searchChatPatch } from '../shared/models/searchChat.ts'
 import type { SearchPrice } from '../shared/models/reference.ts'
@@ -253,6 +254,19 @@ async function setup(t: TestContext, stories = seeds, options?: Parameters<typeo
   })
   const initial = await api('bots/' + stories[0].id + '/rooms', {})
   const path = 'rooms/' + initial.id
+  // Provider tests configure a new default and explicitly copy it to the fixture room.
+  // A plain POST to /settings must never change an existing room's model.
+  async function selectDefaults(draft: unknown) {
+    const library = await api<Library>('settings', draft)
+    const current = await api(path)
+    const { prefs } = await api(path + '/prefs', {
+      baseUpdated: current.updated,
+      title: current.title,
+      prefs: { ...current.prefs, models: defaultRoomModels(library.settings) },
+    })
+    initial.prefs.models = prefs.models
+    return library
+  }
   async function send(count: number, content: string, retry = false, roomPath = path): Promise<Event[]> {
     const response = await request(roomPath + '/send', { count, content, retry })
     assert.match(response.headers.get('content-type') ?? '', /application\/x-ndjson/)
@@ -261,7 +275,21 @@ async function setup(t: TestContext, stories = seeds, options?: Parameters<typeo
       .split('\n')
       .map((line) => JSON.parse(line))
   }
-  return { base, api, request, initial, path, send, replies, calls, routes, reports, resetApprovals, temp }
+  return {
+    base,
+    api,
+    selectDefaults,
+    request,
+    initial,
+    path,
+    send,
+    replies,
+    calls,
+    routes,
+    reports,
+    resetApprovals,
+    temp,
+  }
 }
 
 test('tuple state survives reload, rewinds for regeneration and stays separate on a branch', async (t) => {
@@ -370,19 +398,27 @@ test('hybrid recall is room scoped, validates replies and cancels stale inferenc
   const found = await preview()
   assert.equal(found.recallReport?.method, 'hybrid')
   assert.match(found.system, /시계탑/)
-  assert.deepEqual(seen[0].docs.map((d) => d.turn), [1])
+  assert.deepEqual(
+    seen[0].docs.map((d) => d.turn),
+    [1],
+  )
   assert.equal(seen[0].ask, content)
   score = async () => new Map([[1, 0.42]])
   const rejected = await preview()
   assert.equal(rejected.recallReport?.method, 'hybrid')
   assert.doesNotMatch(rejected.system, /시계탑/)
-  score = async () => { throw new Error('PRIVATE WORKER ERROR') }
+  score = async () => {
+    throw new Error('PRIVATE WORKER ERROR')
+  }
   const fallback = await preview()
   assert.equal(fallback.recallReport?.method, 'fallback')
   assert.match(fallback.system, /시계탑/)
   assert.doesNotMatch(JSON.stringify(fallback), /PRIVATE WORKER ERROR/)
-  for (const change of [{ searchMode: 'keyword' as const }, { historyTurns: 0 },
-    { recall: { ...prefs.recall!, enabled: false } }]) {
+  for (const change of [
+    { searchMode: 'keyword' as const },
+    { historyTurns: 0 },
+    { recall: { ...prefs.recall!, enabled: false } },
+  ]) {
     await save(change)
     await preview()
   }
@@ -391,8 +427,12 @@ test('hybrid recall is room scoped, validates replies and cancels stale inferenc
   for (const action of [async () => resetApprovals(), () => save({ sensitivity: 37 })]) {
     let start!: () => void
     let finish!: () => void
-    const started = new Promise<void>((resolve) => { start = resolve })
-    const wait = new Promise<void>((resolve) => { finish = resolve })
+    const started = new Promise<void>((resolve) => {
+      start = resolve
+    })
+    const wait = new Promise<void>((resolve) => {
+      finish = resolve
+    })
     score = async () => {
       start()
       await wait
@@ -408,14 +448,14 @@ test('hybrid recall is room scoped, validates replies and cancels stale inferenc
 })
 
 test('room input limits follow both the connection and model and leave previous receipts unchanged', async (t) => {
-  const { api, path, initial, request, send, replies, calls } = await setup(t)
+  const { api, selectDefaults, path, initial, request, send, replies, calls } = await setup(t)
   const settings = connectedSettings((await api<Library>('library')).settings)
   const route = { connectionId: settings.chat.connectionId!, model: settings.chat.model }
   const other = { ...settings.connections[0], id: 'other-local', name: '두 번째 연결' }
   const tokens = 8192
   const globalLimit = 4096
   const select = (chat = settings.chat) =>
-    api<Library>('settings', {
+    selectDefaults({
       ...settings,
       chat,
       interval: 0,
@@ -457,7 +497,7 @@ test('room input limits follow both the connection and model and leave previous 
 })
 
 test('a Gemini room writes its cache preference to chat and retry only, preserving memory defaults', async (t) => {
-  const { api, base, path, initial, request, send } = await setup(t)
+  const { api, selectDefaults, base, path, initial, request, send } = await setup(t)
   const settings = connectedSettings((await api<Library>('library')).settings)
   const provider = 'google' as const
   const route = { connectionId: settings.chat.connectionId!, model: 'gemini-4-carbon', provider }
@@ -466,7 +506,7 @@ test('a Gemini room writes its cache preference to chat and retry only, preservi
   )
   const chat = { ...settings.chat, ...route, baseUrl: googleStudioUrl, reasoningEffort: 'medium' as const }
   const next = { ...settings, chat, memory: chat, connections, separate: false }
-  await api('settings', { ...next, externalConsent: consentScope(next) })
+  await selectDefaults({ ...next, externalConsent: consentScope(next) })
   const preference = { ...route, mode: 'no-write' }
   const prefs = (promptCache?: object) => ({
     title: initial.title,
@@ -539,9 +579,9 @@ function heliumModels(initial: Library['settings']) {
 }
 
 test('Helium keeps both model IDs, room and memory thinking levels and per-request estimates', async (t) => {
-  const { api, base, path, initial, send } = await setup(t)
+  const { api, selectDefaults, base, path, initial, send } = await setup(t)
   const { route, chat, memory, next } = heliumModels((await api<Library>('library')).settings)
-  await api('settings', { ...next, externalConsent: consentScope(next) })
+  await selectDefaults({ ...next, externalConsent: consentScope(next) })
   const saved = (await api<Library>('library')).settings
   assert.equal(saved.chat.reasoningEffort, 'low')
   assert.equal(saved.memory.reasoningEffort, 'minimal')
@@ -598,7 +638,7 @@ test('Helium keeps both model IDs, room and memory thinking levels and per-reque
 })
 
 test('Google thinking capability gates saved levels without guessing levels for new models', async (t) => {
-  const { api, base, path, initial, request, send } = await setup(t)
+  const { api, selectDefaults, base, path, initial, request, send } = await setup(t)
   const { route, chat, memory, next } = heliumModels((await api<Library>('library')).settings)
   const future = 'gemini-future-text'
   const local = globalThis.fetch
@@ -639,7 +679,7 @@ test('Google thinking capability gates saved levels without guessing levels for 
     )
     const modelCatalog = cacheModels(next, { [route.connectionId]: catalog })
     const draft = { ...next, chat: { ...chat, model }, modelCatalog }
-    await api('settings', { ...draft, externalConsent: consentScope(draft) })
+    await selectDefaults({ ...draft, externalConsent: consentScope(draft) })
     next.modelCatalog = (await api<Library>('library')).settings.modelCatalog
     for (const { id } of catalog.options) {
       const info = next.modelCatalog?.find((e) => e.model === id)?.info
@@ -701,7 +741,7 @@ test('refreshing local and custom endpoints does not contact the public catalog'
 })
 
 test('Studio refresh replaces verified levels and prices without restarting or repricing old receipts', async (t) => {
-  const { api, base, path, initial, request, send } = await setup(t)
+  const { api, selectDefaults, base, path, initial, request, send } = await setup(t)
   const { chat, next } = heliumModels((await api<Library>('library')).settings)
   const model = 'gemini-example'
   const route = { connectionId: chat.connectionId, provider: chat.provider, model }
@@ -744,7 +784,7 @@ test('Studio refresh replaces verified levels and prices without restarting or r
   })
 
   const save = async (modelCatalog: Library['settings']['modelCatalog']) => {
-    await api('settings', { ...draft, externalConsent: consentScope(draft), modelCatalog })
+    await selectDefaults({ ...draft, externalConsent: consentScope(draft), modelCatalog })
     draft.modelCatalog = (await api<Library>('library')).settings.modelCatalog
     return draft.modelCatalog!.find((e) => e.model === model)!.info.reference
   }
@@ -797,7 +837,7 @@ test('Studio refresh replaces verified levels and prices without restarting or r
 })
 
 test('Vertex catalog refresh enables, reprices and revokes SearchChat on a new model without an app update', async (t) => {
-  const { api, base, path, initial, request, send, temp } = await setup(t)
+  const { api, selectDefaults, base, path, initial, request, send, temp } = await setup(t)
   const settings = connectedSettings((await api<Library>('library')).settings)
   const provider = 'vertex' as const
   const baseUrl = vertexUrl('example-project', 'global')
@@ -808,10 +848,6 @@ test('Vertex catalog refresh enables, reprices and revokes SearchChat on a new m
     c.id === id ? { ...c, provider, apiKey: 'mock', baseUrl } : c,
   )
   const draft = { ...settings, connections, chat, memory: chat, separate: false }
-  const enable = {
-    title: initial.title,
-    prefs: { ...initial.prefs, memoryInterval: 0, ...searchChatPatch(chat, true) },
-  }
   const preview = async () => (await api<Context>(path + '/context', { content: '계속' })).route?.searchChat
   const first = { billing: 'query', unitUsd: 0.012 } as const
   const second = { billing: 'request', unitUsd: 0.03 } as const
@@ -838,7 +874,7 @@ test('Vertex catalog refresh enables, reprices and revokes SearchChat on a new m
     })
   })
   const save = async (modelCatalog: Library['settings']['modelCatalog']) => {
-    await api('settings', { ...draft, externalConsent: consentScope(draft), modelCatalog })
+    await selectDefaults({ ...draft, externalConsent: consentScope(draft), modelCatalog })
     draft.modelCatalog = (await api<Library>('library')).settings.modelCatalog
     return draft.modelCatalog?.find((e) => e.model === model)?.info.reference
   }
@@ -865,6 +901,10 @@ test('Vertex catalog refresh enables, reprices and revokes SearchChat on a new m
     }
   }
   await save([])
+  const enable = {
+    title: initial.title,
+    prefs: { ...initial.prefs, memoryInterval: 0, ...searchChatPatch(chat, true) },
+  }
   assert.equal((await request(path + '/prefs', enable)).status, 400)
   await refresh(first)
   assert.equal(await preview(), undefined)
@@ -892,7 +932,7 @@ test('Vertex catalog refresh enables, reprices and revokes SearchChat on a new m
 })
 
 test('OpenRouter SearchChat saves each engine and isolates tool, citations and provider totals', async (t) => {
-  const { api, base, path, initial, request, send, temp } = await setup(t)
+  const { api, selectDefaults, base, path, initial, request, send, temp } = await setup(t)
   const settings = connectedSettings((await api<Library>('library')).settings)
   const provider = 'openrouter' as const
   const chat = { ...settings.chat, provider, baseUrl: '', model: 'sample/stories' }
@@ -968,7 +1008,7 @@ test('OpenRouter SearchChat saves each engine and isolates tool, citations and p
     return Response.json({ choices: [{ message, finish_reason: 'stop' }], usage })
   })
   assert.equal((await request(path + '/prefs', patch('auto'))).status, 400)
-  await api('settings', { ...next, externalConsent: consentScope(next) })
+  await selectDefaults({ ...next, externalConsent: consentScope(next) })
   assert.equal((await preview()).route?.searchChat, undefined)
   for (const bad of [
     patch('made-up'),
@@ -1028,7 +1068,7 @@ for (const location of ['studio', 'global', 'asia-northeast3']) {
 }
 
 async function exerciseRoomSearch(t: TestContext, location: string) {
-  const { api, base, path, initial, request, send } = await setup(t)
+  const { api, selectDefaults, base, path, initial, request, send } = await setup(t)
   const settings = connectedSettings((await api<Library>('library')).settings)
   const provider = location === 'studio' ? ('google' as const) : ('vertex' as const)
   const baseUrl = provider === 'google' ? googleStudioUrl : vertexUrl('example-project', location)
@@ -1047,7 +1087,7 @@ async function exerciseRoomSearch(t: TestContext, location: string) {
     c.id === chat.connectionId ? { ...c, provider, apiKey: 'mock', baseUrl } : c,
   )
   const next = { ...settings, chat, memory: chat, connections, separate: false }
-  await api('settings', { ...next, externalConsent: consentScope(next) })
+  await selectDefaults({ ...next, externalConsent: consentScope(next) })
   assert.equal((await preview()).route?.searchChat, undefined)
   for (const patch of [
     { vertexSearchChat: { connectionId: 'other', baseUrl: vertexUrl('example-project', 'global') } },
@@ -1076,11 +1116,11 @@ async function exerciseRoomSearch(t: TestContext, location: string) {
   assert.equal(active.route?.searchChat, true)
   assert.match(active.system, /\[서치챗\].*Google 검색/)
   assert.equal((await api<MemoryContext>(path + '/memory-context')).route?.searchChat, undefined)
-  await api('settings', { ...settings, externalConsent: consentScope(settings) })
+  await selectDefaults({ ...settings, externalConsent: consentScope(settings) })
   const inactive = await preview()
   assert.equal(inactive.route?.searchChat, undefined)
   assert.doesNotMatch(inactive.system, /\[서치챗\]/)
-  await api('settings', { ...next, externalConsent: consentScope(next) })
+  await selectDefaults({ ...next, externalConsent: consentScope(next) })
   assert.equal((await preview()).route?.searchChat, true)
 
   const web = { title: 'source-title', uri: 'https://example.org/source-link' }
@@ -1165,7 +1205,7 @@ async function exerciseRoomSearch(t: TestContext, location: string) {
 }
 
 test('Gemini room Flex is independent for answers, retries and automatic or manual memory', async (t) => {
-  const { api, base, path, initial, request, send } = await setup(t)
+  const { api, selectDefaults, base, path, initial, request, send } = await setup(t)
   const settings = connectedSettings((await api<Library>('library')).settings)
   const chat = {
     provider: 'google' as const,
@@ -1230,7 +1270,7 @@ test('Gemini room Flex is independent for answers, retries and automatic or manu
     prefs: { ...initial.prefs, flex, memoryInterval },
   })
   const preview = async (room = path) => (await api<Context>(room + '/context', { content: '계속' })).route
-  await api('settings', { ...next, externalConsent: consentScope(next) })
+  await selectDefaults({ ...next, externalConsent: consentScope(next) })
   assert.equal((await preview())?.requestedTier, 'standard')
   for (const invalid of [{ chat: memory }, { memory: chat }, { chat: { ...chat, connectionId: 'other' } }])
     assert.equal((await request(path + '/prefs', prefs(invalid))).status, 400)
@@ -1240,9 +1280,9 @@ test('Gemini room Flex is independent for answers, retries and automatic or manu
   const other = await api('bots/' + initial.botId + '/rooms', {})
   assert.equal((await preview('rooms/' + other.id))?.requestedTier, 'standard')
   const changed = { ...next, chat: next.memory }
-  await api('settings', { ...changed, externalConsent: consentScope(changed) })
+  await selectDefaults({ ...changed, externalConsent: consentScope(changed) })
   assert.equal((await preview())?.requestedTier, 'standard')
-  await api('settings', { ...next, externalConsent: consentScope(next) })
+  await selectDefaults({ ...next, externalConsent: consentScope(next) })
   assert.ok((await send(initial.count, '계속')).at(-1)?.done)
   await api(path + '/prefs', prefs({ memory }))
   assert.ok((await send(initial.count + 2, '', true)).at(-1)?.done)
@@ -1280,7 +1320,7 @@ test('Gemini room Flex is independent for answers, retries and automatic or manu
 })
 
 test('Google refresh discovers a new Flex model, protects its quote and blocks a withdrawn tier', async (t) => {
-  const { api, base, path, initial, request, send } = await setup(t)
+  const { api, selectDefaults, base, path, initial, request, send } = await setup(t)
   const settings = connectedSettings((await api<Library>('library')).settings)
   const connectionId = settings.chat.connectionId!
   const model = 'gemini-future-text'
@@ -1291,12 +1331,11 @@ test('Google refresh discovers a new Flex model, protects its quote and blocks a
   )
   const next = { ...settings, connections, chat, memory: chat, separate: false }
   const save = async (modelCatalog: Library['settings']['modelCatalog']) =>
-    (await api<Library>('settings', { ...next, externalConsent: consentScope(next), modelCatalog })).settings
+    (await selectDefaults({ ...next, externalConsent: consentScope(next), modelCatalog })).settings
   const prefs = (flex: object) => ({
     title: initial.title,
     prefs: { ...initial.prefs, flex, memoryInterval: 0 },
   })
-  const enabled = prefs({ chat: route })
   const stored = await save([
     {
       connectionId,
@@ -1312,6 +1351,7 @@ test('Google refresh discovers a new Flex model, protects its quote and blocks a
     },
   ])
   assert.equal(stored.modelCatalog?.[0]?.info.flex, undefined)
+  const enabled = prefs({ chat: route })
   assert.equal((await request(path + '/prefs', enabled)).status, 400)
 
   let supported = true
@@ -1443,14 +1483,14 @@ test('Google refresh discovers a new Flex model, protects its quote and blocks a
 })
 
 test('a room overrides reasoning for answers and retries without changing shared memory or other rooms', async (t) => {
-  const { api, path, initial, request, send, replies, calls } = await setup(t)
+  const { api, selectDefaults, path, initial, request, send, replies, calls } = await setup(t)
   const settings = connectedSettings((await api<Library>('library')).settings)
   const provider = 'openai' as const
   const route = { connectionId: settings.chat.connectionId!, model: 'gpt-5', provider }
   const connections = settings.connections.map((c) =>
     c.id === route.connectionId ? { ...c, provider, apiKey: 'mock' } : c,
   )
-  await api('settings', {
+  await selectDefaults({
     ...settings,
     chat: { ...settings.chat, ...route, reasoningEffort: 'high' },
     memory: { ...settings.memory, ...route },
@@ -1458,7 +1498,10 @@ test('a room overrides reasoning for answers and retries without changing shared
     separate: false,
   })
   const reasoning = { ...route, level: 'low' }
-  const prefs = (choice?: object) => ({ title: initial.title, prefs: { ...initial.prefs, reasoning: choice } })
+  const prefs = (choice?: object) => ({
+    title: initial.title,
+    prefs: { ...initial.prefs, reasoning: choice },
+  })
   for (const change of [
     { level: 'max' },
     { provider: 'google' },
@@ -1527,7 +1570,10 @@ test('separate chat and recording routes preserve prices, limits and per-answer 
   }
   const tooLong = { ...rule, id: 'long', title: '운행표', content: '비공개제외본문'.repeat(20) }
   const story = { ...seeds[0], greeting: '', lore: [rule, tooLong] }
-  const { api, path, initial, request, send, calls, routes, replies, reports } = await setup(t, [story])
+  const { api, selectDefaults, path, initial, request, send, calls, routes, replies, reports } = await setup(
+    t,
+    [story],
+  )
   const settings = connectedSettings((await api<Library>('library')).settings)
   const writer = { connectionId: settings.chat.connectionId!, model: 'writer' }
   const recorder = { connectionId: 'recording', model: 'small' }
@@ -1560,7 +1606,7 @@ test('separate chat and recording routes preserve prices, limits and per-answer 
       { ...recorder, info: { maxInput: 4096, maxOutput: 768, rates: memoryRates, checkedAt: '2026-12-01' } },
     ],
   }
-  await api('settings', config)
+  await selectDefaults(config)
   await api(path + '/prefs', {
     title: initial.title,
     prefs: { ...initial.prefs, inputLimit: { ...writer, tokens: 7168 }, maxTokens: 1536, loreBudget: 30 },
@@ -1691,7 +1737,7 @@ test('separate chat and recording routes preserve prices, limits and per-answer 
 })
 
 test('same-name models use their own connection and role budgets, including a switch to shared recording', async (t) => {
-  const { api, path, initial, calls } = await setup(t)
+  const { api, selectDefaults, path, initial, calls } = await setup(t)
   const settings = connectedSettings((await api<Library>('library')).settings)
   const { chat } = settings
   const second = { ...settings.connections[0], id: 'second-local', name: '다른 연결' }
@@ -1704,7 +1750,7 @@ test('same-name models use their own connection and role budgets, including a sw
       { connectionId: second.id, model: chat.model, info: { rates: { input: 1, output: 2 } } },
     ],
   }
-  await api('settings', common)
+  await selectDefaults(common)
   await api(path + '/prefs', { title: initial.title, prefs: { ...initial.prefs, maxTokens: 2048 } })
   const preview = await api<Context>(path + '/context', { content: '계속' })
   const separate = await api<MemoryContext>(path + '/memory-context')
@@ -1713,7 +1759,7 @@ test('same-name models use their own connection and role budgets, including a sw
   assert.equal(separate.route?.model, chat.model)
   assert.equal(separate.route?.connectionId, second.id)
   assert.equal(separate.route?.maxTokens, 512)
-  await api('settings', { ...common, separate: false })
+  await selectDefaults({ ...common, separate: false })
   const shared = await api<MemoryContext>(path + '/memory-context')
   assert.deepEqual(shared.route, { ...preview.route, role: 'memory', maxTokens: chat.maxTokens })
   assert.equal(shared.inputLimit, settings.memorySize)
@@ -1788,7 +1834,10 @@ test('context, send, recording and retry use this persona and work, while pins a
   await send(initial.count, input)
   assert.deepEqual(calls[0].messages, [{ role: 'system', content: preview.system }, ...preview.messages])
   const saved = await api(path)
-  assert.deepEqual(saved.messages.slice(-2).map((m) => m.content), [input, answer])
+  assert.deepEqual(
+    saved.messages.slice(-2).map((m) => m.content),
+    [input, answer],
+  )
   const memory = await api<MemoryContext>(path + '/memory-context')
   assert.deepEqual(JSON.parse(memory.messages[0].content).turns.slice(-2), [
     ...preview.messages,
@@ -2142,9 +2191,14 @@ test('recall keeps six full pairs, searches older turns and only sends those chu
     ['언덕에 올랐다', '멀리 기상관측소 건물이 보인다'],
   ]
   for (const [i, [input, answer]] of pairs.entries()) {
-    replies.push(answer, JSON.stringify({
-      chunks: [{ turn: 1, summary: input + ' ' + answer, keywords: [], characters: [], facts: [], relations: [] }],
-    }))
+    replies.push(
+      answer,
+      JSON.stringify({
+        chunks: [
+          { turn: 1, summary: input + ' ' + answer, keywords: [], characters: [], facts: [], relations: [] },
+        ],
+      }),
+    )
     assert.ok((await send(initial.count + 2 * i, input)).at(-1)?.done)
   }
   const room = await api(path)
@@ -2295,12 +2349,16 @@ test('an oversized pin blocks generation before any model call, even when skippi
   await send(initial.count, '긴 이야기')
   await send(initial.count + 2, '다음 장면')
   const room = await api(path)
-  const pinned = await api(path + '/turn-recall', {
+  const recalled = await api(path + '/turn-recall', {
     answerId: room.messageIds![initial.count + 1],
     mode: 'pin',
     baseUpdated: room.updated,
   })
-  await api('settings', { ...settings, platformPrompt: '', interval: 0, contextSize: 2048 })
+  const pinned = await api(path + '/prefs', {
+    title: recalled.title,
+    prefs: { ...recalled.prefs, models: { ...recalled.prefs.models, contextSize: 2048 } },
+    baseUpdated: recalled.updated,
+  })
   const draft = { retry: false, count: pinned.count, content: '이어서', baseUpdated: pinned.updated }
   const preview = await api<Context>(path + '/context', draft)
   assert.ok(preview.pinShortfall! > 0)
@@ -2315,7 +2373,12 @@ test('an oversized pin blocks generation before any model call, even when skippi
   }
   assert.equal(calls.length, 2)
   assert.deepEqual(await api(path), pinned)
-  await api('settings', { ...settings, platformPrompt: '', interval: 0 })
+  const original = await api(path + '/prefs', {
+    title: pinned.title,
+    prefs: recalled.prefs,
+    baseUpdated: pinned.updated,
+  })
+  draft.baseUpdated = original.updated
   const restored = await api<Context>(path + '/context', draft)
   assert.ok(!restored.pinShortfall)
   assert.equal(restored.messages[1].content, long)
@@ -2418,11 +2481,14 @@ test('recall follows the live branch through failed and successful retries, edit
 
 test('fact changes survive branch, reroll and tail deletion without replaying inactive records', async (t) => {
   const { api, path, initial, send, replies, calls } = await setup(t)
-  const place = (value: string) => JSON.stringify({
-    summary: '이동 완료',
-    facts: [{ subject: '열쇠', attribute: '위치', content: value, keywords: ['열쇠'], previous: 0, turn: 1 }],
-    relations: [],
-  })
+  const place = (value: string) =>
+    JSON.stringify({
+      summary: '이동 완료',
+      facts: [
+        { subject: '열쇠', attribute: '위치', content: value, keywords: ['열쇠'], previous: 0, turn: 1 },
+      ],
+      relations: [],
+    })
   const count = initial.count
   replies.push('맡겼다', place('부두'), '옮겼다', place('수납장'))
   await send(count, '열쇠 보관')
@@ -2449,18 +2515,25 @@ test('fact changes survive branch, reroll and tail deletion without replaying in
   assert.match(calls.at(-2)!.messages[0].content, /부두/)
   assert.doesNotMatch(JSON.stringify(calls.slice(-2)), /수납장/)
   const revised = await api(path)
-  assert.deepEqual(revised.memory.facts.map((f) => f.content), ['부두', '대기실'])
+  assert.deepEqual(
+    revised.memory.facts.map((f) => f.content),
+    ['부두', '대기실'],
+  )
   assert.equal((await api<MemoryChanges>(route)).invalidated, true)
   const deleted = await api(path + '/delete-pair', {
     inputId: revised.messageIds!.at(-2),
     answerId: revised.messageIds!.at(-1),
     baseUpdated: revised.updated,
   })
-  assert.deepEqual(deleted.memory.facts.map((f) => [f.content, f.validUntil]), [['부두', undefined]])
+  assert.deepEqual(
+    deleted.memory.facts.map((f) => [f.content, f.validUntil]),
+    [['부두', undefined]],
+  )
   assert.equal((await api('rooms/' + branch.id)).memory.facts.at(-1)?.content, '수납장')
   const pinned = { ...deleted.memory.facts[0], pinned: true }
   await api(path + '/memory', {
-    processed: deleted.processed, memory: { ...deleted.memory, facts: [pinned] },
+    processed: deleted.processed,
+    memory: { ...deleted.memory, facts: [pinned] },
   })
   replies.push('이동했다', place('제안장소'))
   await send(deleted.count, '열쇠 이동')
@@ -2479,9 +2552,9 @@ test('fact changes survive branch, reroll and tail deletion without replaying in
 })
 
 test('partial recording receipts count actual completed turns and preserve backlog across batches', async (t) => {
-  const { api, path, initial, send, replies } = await setup(t)
+  const { api, selectDefaults, path, initial, send, replies } = await setup(t)
   const { settings } = await api<Library>('library')
-  await api('settings', { ...settings, interval: 3, memorySize: 2400, contextSize: 8192 })
+  await selectDefaults({ ...settings, interval: 3, memorySize: 2400, contextSize: 8192 })
   for (let i = 0; i < 3; i++) {
     replies.push('길'.repeat(1100))
     if (i === 2) replies.push('{"summary":"진행 중"}')
@@ -2609,7 +2682,10 @@ test('global prompt overrides apply to existing rooms, in order, only on the int
   const recording = await api<MemoryContext>(path + '/memory-context')
   assert.equal(recording.consumed, 3)
   assert.equal(calls.length, 1)
-  assert.match(recording.system, /^여행자의 약속을 300자 내로 요약.\n자정의 주파수가 신뢰를 얻은 근거만 기록./)
+  assert.match(
+    recording.system,
+    /^여행자의 약속을 300자 내로 요약.\n자정의 주파수가 신뢰를 얻은 근거만 기록./,
+  )
   assert.doesNotMatch(recording.system, /공통 지침|몰입감 있는|\[누적 줄거리\]|\[관계 기록\]|사칭 방지/)
   await api(path + '/summarize', {})
   assert.equal(
@@ -2629,7 +2705,7 @@ test('global prompt overrides apply to existing rooms, in order, only on the int
   assert.equal((await request('settings', { ...changes, memoryPrompt: '가'.repeat(30001) })).status, 400)
 })
 
-test('global chat and memory model changes reach every existing room while sampling stays local', async (t) => {
+test('only new rooms inherit a changed global assignment, including shared memory and sampling', async (t) => {
   const { api, initial, path, send, replies, calls } = await setup(t)
   const other = await api('bots/' + seedIds.north + '/rooms', {})
   const { settings } = await api<Library>('library')
@@ -2649,19 +2725,87 @@ test('global chat and memory model changes reach every existing room while sampl
       memory: { ...settings.memory, model: 'archivist' },
       separate,
     })
-    for (const room of [edited, other]) {
+    const fresh = await api('bots/' + initial.botId + '/rooms', {})
+    for (const room of [edited, other, fresh]) {
       replies.push('응답', '{"summary":"새 장면"}')
       const roomPath = 'rooms/' + room.id
       const { count } = await api(roomPath)
       const events = await send(count, '인사', false, roomPath)
       assert.ok(events.at(-1)?.done && !events.some((e) => e.warning))
       const [chat, summary] = calls.slice(-2)
-      assert.equal(chat.model, writer)
+      assert.equal(chat.model, room === fresh ? writer : 'writer')
       assert.equal(chat.temperature, room.prefs.temperature)
       assert.equal(chat.max_tokens, room.prefs.maxTokens)
-      assert.equal(summary.model, reader)
+      assert.equal(summary.model, room === fresh ? reader : 'small')
     }
   }
+})
+
+test('a room switch during generation affects the next retry and manual recording, never the active job', async (t) => {
+  const { api, initial, path, request, send, replies, calls } = await setup(t)
+  const { settings } = await api<Library>('library')
+  const models = defaultRoomModels({
+    ...settings,
+    chat: { ...settings.chat, model: 'new-writer' },
+    memory: { ...settings.memory, model: 'new-recorder', temperature: 0.23, maxTokens: 1200 },
+    contextSize: 16000,
+    memorySize: 7000,
+  })
+  const change = {
+    baseUpdated: initial.updated,
+    title: initial.title,
+    prefs: { ...initial.prefs, models },
+  }
+  for (const attack of [
+    { ...models, chat: { ...models.chat, apiKey: 'private-key' } },
+    { ...models, memory: { ...models.memory, baseUrl: 'https://example.org' } },
+    { ...models, binding: 'stale' },
+    { ...models, chat: { ...models.chat, connectionId: 'missing' } },
+  ]) {
+    const response = await request(path + '/prefs', { ...change, prefs: { ...change.prefs, models: attack } })
+    assert.equal(response.status, 400)
+  }
+  const recorded = '{"summary":"등대","facts":[],"relations":[]}'
+  replies.push(async () => {
+    await api(path + '/prefs', change)
+    return '처음'
+  }, recorded)
+  assert.ok((await send(initial.count, '인사')).at(-1)?.done)
+  assert.deepEqual(
+    calls.map((call) => call.model),
+    ['writer', 'small'],
+  )
+  assert.equal((await request(path + '/prefs', change)).status, 409)
+  assert.deepEqual((await api(path)).prefs.models, models)
+  const before = await api<Context>(path + '/context', { content: '', retry: true })
+  assert.equal(before.route?.model, 'new-writer')
+  assert.equal(before.inputLimit, 16000)
+  const current = await api(path)
+  await api(path + '/prefs', {
+    baseUpdated: current.updated,
+    title: current.title,
+    prefs: { ...current.prefs, memoryInterval: 0 },
+  })
+  replies.push('새로운 응답', recorded)
+  assert.ok((await send(current.count, '', true)).at(-1)?.done)
+  const manual = await api<MemoryContext>(path + '/memory-context')
+  assert.equal(manual.route?.model, 'new-recorder')
+  assert.equal(manual.inputLimit, 7000)
+  await api(path + '/summarize', {})
+  assert.deepEqual(
+    calls.map((call) => call.model),
+    ['writer', 'small', 'new-writer', 'new-recorder'],
+  )
+  assert.equal(calls[3].temperature, 0.23)
+  assert.equal(calls[3].max_tokens, 1200)
+  const receipts = await api<TokenReceipt[]>(path + '/receipts')
+  assert.deepEqual(
+    receipts.map((r) => r.model),
+    calls.map((c) => c.model).reverse(),
+  )
+  const fork = await api(path + '/branch', { count: current.count })
+  assert.deepEqual(fork.prefs.models, models)
+  assert.equal((await api<Library>('library')).settings.chat.model, 'writer')
 })
 
 test('room schedules override both manual and automatic defaults, branch, and revert independently', async (t) => {
@@ -2836,7 +2980,7 @@ test('session notes reach chat and an independent summary becomes the next conte
 })
 
 test('memory limits report explicit stops and preserve pending work until a valid manual update', async (t) => {
-  const { api, request, base, path, initial, send } = await setup(t)
+  const { api, selectDefaults, request, base, path, initial, send } = await setup(t)
   const settings = connectedSettings((await api<Library>('library')).settings)
   const provider = 'vertex' as const
   const baseUrl = vertexUrl('example-project', 'global')
@@ -2845,7 +2989,7 @@ test('memory limits report explicit stops and preserve pending work until a vali
     c.id === chat.connectionId ? { ...c, provider, apiKey: 'fake-memory-token', baseUrl } : c,
   )
   const next = { ...settings, chat, memory: chat, connections, separate: false, interval: 1 }
-  await api('settings', { ...next, externalConsent: consentScope(next) })
+  await selectDefaults({ ...next, externalConsent: consentScope(next) })
   const original = await api(path + '/memory', {
     processed: 0,
     memory: { ...initial.memory, summary: '기존 기록' },
@@ -3578,20 +3722,29 @@ test('disabling a character hides linked context without losing stored relations
 
 test('conditional lore sends one evaluated item, persists room choices and avoids raw macros on retry or branch', async (t) => {
   const source = '@@depth 0\n{{#when::{{getvar::route}}::is::1}}북쪽전용{{:else}}남쪽전용{{/when}}'
-  const lore = [{
-    id: 'route', title: '경로', content: '', enabled: true, always: true, keywords: [],
-    conditional: {
-      parts: [source],
-      order: [[0, 0, source.length] as [number, number, number]],
-      variables: [{ name: 'route', kind: 'toggle' as const, value: '0' }],
+  const lore = [
+    {
+      id: 'route',
+      title: '경로',
+      content: '',
+      enabled: true,
+      always: true,
+      keywords: [],
+      conditional: {
+        parts: [source],
+        order: [[0, 0, source.length] as [number, number, number]],
+        variables: [{ name: 'route', kind: 'toggle' as const, value: '0' }],
+      },
     },
-  }]
+  ]
   const { api, path, initial, send, calls, replies } = await setup(t, [{ ...seeds[0], greeting: '', lore }])
   const { settings } = await api<Library>('library')
   await api('settings', { ...settings, interval: 0 })
-  const patch = (route: string) => api(path + '/prefs', {
-    prefs: { ...initial.prefs, loreVariables: { route } }, title: initial.title,
-  })
+  const patch = (route: string) =>
+    api(path + '/prefs', {
+      prefs: { ...initial.prefs, loreVariables: { route } },
+      title: initial.title,
+    })
   await patch('1')
   assert.equal((await api(path)).prefs.loreVariables?.route, '1')
   const preview = await api<Context>(path + '/context', { content: '출발' })
@@ -3628,7 +3781,13 @@ test('continue is an explicit user turn, with a room-only prompt and no metadata
   const saved = await api(path + '/prefs', update()) // Earlier clients omit this field.
   assert.equal(saved.prefs.continuePrompt, custom)
   assert.equal((await api('rooms/' + other.id)).prefs.continuePrompt, undefined)
-  const body = { content: custom, count: initial.count, continuation: true, retry: false, baseUpdated: saved.updated }
+  const body = {
+    content: custom,
+    count: initial.count,
+    continuation: true,
+    retry: false,
+    baseUpdated: saved.updated,
+  }
   for (const bad of [{ content: '' }, { content: '이어서 계속 진행한다' }, { retry: true }]) {
     assert.equal((await request(path + '/send', { ...body, ...bad })).status, 400)
   }
@@ -3650,7 +3809,10 @@ test('continue is an explicit user turn, with a room-only prompt and no metadata
   try {
     assert.equal(db.room(room.id).prefs.continuePrompt, custom)
     assert.deepEqual(db.room(room.id).continuations, room.continuations)
-    assert.deepEqual(db.roomPage(room.id, room.updated, initial.count, room.count).continuations, room.continuations)
+    assert.deepEqual(
+      db.roomPage(room.id, room.updated, initial.count, room.count).continuations,
+      room.continuations,
+    )
   } finally {
     db.db.close()
   }

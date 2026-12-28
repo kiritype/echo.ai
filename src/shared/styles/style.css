@@ -524,7 +524,7 @@ main {
   white-space: nowrap;
   overflow: hidden;
 }
-dialog:has(.detail) .dialog-head h2 {
+dialog:has(.detail, .start-room) .dialog-head h2 {
   max-height: 20dvh;
   overflow: auto;
 }
@@ -726,6 +726,12 @@ img.portrait[src='/art/frequency.webp'],
   scroll-padding-bottom: 80px;
   container-type: inline-size;
 }
+@container (max-width: 560px) {
+  /* Leave the inline persona form's submit button clear on small screens. */
+  .start-room:has(.vault-setup form) .vault-buttons {
+    position: static;
+  }
+}
 @container (min-width: 830px) {
   .dialog-content .start-room:has(.vault-setup) {
     display: grid;
@@ -739,6 +745,12 @@ img.portrait[src='/art/frequency.webp'],
   }
   .dialog-content .room-scene {
     grid-area: 1 / 2 / span 4;
+  }
+  .dialog-content .start-room[data-fixed] {
+    grid-template-rows: auto auto 1fr;
+  }
+  .dialog-content .start-room[data-fixed] .room-scene {
+    grid-row: 1 / span 3;
   }
   .dialog-content .vault-setup > .error,
   .dialog-content .vault-setup > .vault-buttons {

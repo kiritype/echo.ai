@@ -9,6 +9,7 @@ import { randomUUID } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
 import test, { type TestContext } from 'node:test'
 import { jobModels, type Job } from '../shared/jobs.ts'
+import { defaultRoomModels } from '../shared/models/roomModels.ts'
 import type { Room, Settings } from '../shared/types.ts'
 import { createApp } from '../server/app.ts'
 import { JobManager } from '../server/chat/jobs.ts'
@@ -117,7 +118,10 @@ test('job model labels distinguish configured, waiting, and actually requested s
   assert.equal(jobModels({ ...old, requested: ['answer'] }), '대화 writer')
   assert.equal(jobModels({ ...old, requested: ['answer', 'memory'] }), '대화 writer · 기억 recorder')
   assert.equal(jobModels({ ...old, kind: 'summary', requested: ['memory'] }), '기억 recorder')
-  assert.match(jobModels({ ...old, stage: 'memory', queued: true, requested: ['answer'] }), /recorder \(대기\)/)
+  assert.match(
+    jobModels({ ...old, stage: 'memory', queued: true, requested: ['answer'] }),
+    /recorder \(대기\)/,
+  )
   assert.equal(jobModels({ ...old, stage: 'stopped', saved: false, requested: [] }), '모델 요청 없음')
 })
 
@@ -251,13 +255,18 @@ for (const changed of [true, false]) {
       }
       const next = { ...initial, memory: { ...initial.memory, baseUrl: initial.memory.baseUrl + '/other' } }
       await read('settings', initial)
+      const selected = await read(path + '/prefs', {
+        baseUpdated: room.updated,
+        title: room.title,
+        prefs: { ...room.prefs, models: defaultRoomModels(initial) },
+      })
       await send()
       await until(() => calls.length === 1)
       if (changed) await read('settings', next)
       await read(path + '/prefs', {
-        baseUpdated: room.updated,
+        baseUpdated: selected.updated,
         title: room.title,
-        prefs: { ...room.prefs, memoryInterval: 1 },
+        prefs: { ...selected.prefs, memoryInterval: 1 },
       })
       await reply(0, '답변')
       await until(async () => calls.length > 1 || (await jobs())[0].stage === 'done')

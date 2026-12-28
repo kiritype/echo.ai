@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
+import { mkdtempDisposableSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { compose, recordingContext } from '../server/chat/context.ts'
 import { createEmbeddings } from '../server/embeddings/embeddings.ts'
@@ -234,6 +237,65 @@ test('switching off keeps name-only relationships and manual registration; delet
   assert.equal(edited.memory.relations.length, 1)
   const branch = store.create(bot, edited, edited.count)
   assert.ok(store.recordingExclusions(branch.id).has('소라'))
+})
+
+test('releasing selected exclusions keeps the room, branch, aliases and former persona isolated', (t) => {
+  const { store, bot, id, current, save, append, summarize } = setup(t)
+  append('소라가 인사했다.')
+  const room = summarize(record(['소라'], edge('소라')))
+  const [guest] = room.prefs.guestCharacters!
+  save({ guestCharacters: [{ ...guest, name: '별빛', speakerAliases: ['해솔', 'Ｒｉｎ'] }] })
+  save({ guestCharacters: [], userName: '하늘', autoRegisterCharacters: false })
+  const original = current()
+  const branch = store.create(bot, original, original.count)
+  const before = store.characterExclusions(id)
+  assert.equal(before.enabled, false)
+  assert.deepEqual(before.names, ['소라', '별빛', '해솔', 'rin'])
+  assert.ok(!('excludedAutoNames' in original.prefs))
+  assert.ok(store.recordingExclusions(id).has(user))
+  assert.throws(() => store.releaseCharacterExclusions(id, before.updated, ['소라', user]))
+  assert.deepEqual(store.characterExclusions(id), before)
+  store.releaseCharacterExclusions(id, before.updated, ['소라', 'rin'])
+  assert.throws(() => store.releaseCharacterExclusions(id, before.updated, ['해솔']))
+  assert.deepEqual(store.characterExclusions(id).names, ['별빛', '해솔'])
+  assert.deepEqual(store.characterExclusions(branch.id).names, before.names)
+  assert.deepEqual(store.characterExclusions(store.start(bot).id).names, [])
+  assert.ok(store.recordingExclusions(id).has(user))
+  assert.deepEqual({ ...current(), updated: original.updated }, original)
+  assert.deepEqual(readActors(store.db).items, [])
+  append('소라가 웃었다.')
+  assert.equal(summarize(record(['소라'])).prefs.guestCharacters?.length ?? 0, 0)
+  save({ autoRegisterCharacters: true })
+  append('별빛이 해솔과 대화했다.')
+  assert.equal(summarize(record(['별빛', '해솔', '소라'])).prefs.guestCharacters?.length ?? 0, 0)
+  append('소라가 대답했다. 다온이 웃었다.')
+  const [registered] = summarize(record(['소라', user])).prefs.guestCharacters!
+  assert.equal(registered.name, '소라')
+  assert.notEqual(registered.id, guest.id)
+  assert.equal(registered.firstSeenTurn, 4)
+  assert.equal(current().prefs.guestCharacters?.length, 1)
+})
+
+test('a partial exclusion release survives a database reopen without changing existing people', (t) => {
+  const temp = mkdtempDisposableSync(join(tmpdir(), 'echo-exclusions-'))
+  const path = join(temp.path, 'store.sqlite')
+  let store = new Store(path)
+  t.after(() => {
+    if (store.db.isOpen) store.db.close()
+    temp.remove()
+  })
+  const bot = { ...seeds[0], characters: [actor('나래'), actor('나래')] }
+  store.saveBot(bot)
+  const room = store.start(bot)
+  const guest = { ...actor('단비'), speakerAliases: ['새벽'] }
+  store.savePrefs(room, room.title, { ...room.prefs, guestCharacters: [guest] })
+  const updated = store.savePrefs(store.room(room.id), room.title, room.prefs)
+  store.releaseCharacterExclusions(room.id, updated, ['단비'])
+  store.db.close()
+  store = new Store(path)
+  assert.deepEqual(store.characterExclusions(room.id).names, ['새벽'])
+  assert.deepEqual(store.bot(bot.id).characters, bot.characters)
+  assert.equal(store.room(room.id).prefs.guestCharacters, undefined)
 })
 
 test('removing a room character preserves history and suppresses only its saved names in this room', (t) => {

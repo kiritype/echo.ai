@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { ChevronLeft, ChevronRight, GitBranch, History } from 'lucide-react'
+import { ChevronLeft, ChevronRight, GitBranch } from 'lucide-react'
 import type { AnswerPreview, Room } from '../../../shared/types.ts'
 import { localImageUrl } from '../../../shared/works/gallery.ts'
 import { t, locale } from '../../i18n/index.ts'
@@ -58,23 +58,14 @@ export function VersionControls({
   room,
   answerId,
   open,
-  retrying,
 }: {
   room: Room
   answerId: string
   open: (target: VersionTarget) => void
-  retrying?: boolean
 }) {
   const current = room.answerVersions?.[answerId]
-  const show = (ordinal: number) => open({ answerId, ordinal })
-  if (retrying)
-    return (
-      <button type="button" className="secondary answer-prior" onClick={() => show(current?.ordinal ?? 1)}>
-        <History size={15} />
-        {t('chat.versions.prior')}
-      </button>
-    )
   if (!current || current.total < 2) return null
+  const show = (ordinal: number) => open({ answerId, ordinal })
   return (
     <div className="answer-version-line">
       <Pager {...current} show={show} inspect={() => show(current.ordinal)} />

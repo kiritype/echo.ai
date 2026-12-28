@@ -53,7 +53,7 @@ export function RoomReasoning({
       </div>
       <div className="sp-options" role="group" aria-label={t('session.reasoning.effort')}>
         <button type="button" aria-pressed={!selected} onClick={() => setLevel()}>
-          {t('navigation.settings')}
+          {t('scope.modelDefault')}
         </button>
         {levels.map((level) => (
           <button key={level} type="button" aria-pressed={selected === level} onClick={() => setLevel(level)}>
