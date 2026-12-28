@@ -11,10 +11,18 @@ test('settings navigation shares the same six destinations on desktop and mobile
     optimizeDeps: { noDiscovery: true },
   })
   t.after(() => vite.close())
-  const { SettingsNavigation, isSettingsTab } = await vite.ssrLoadModule('/src/settings/SettingsNavigation.tsx')
+  const { SettingsNavigation, isSettingsTab } = await vite.ssrLoadModule(
+    '/src/settings/SettingsNavigation.tsx',
+  )
   const render = (tab: string, extra = {}) =>
     renderToStaticMarkup(
-      createElement(SettingsNavigation, { tab, go: () => {}, busy: false, demo: false, ...extra }),
+      createElement(SettingsNavigation, {
+        tab,
+        go: () => {},
+        busy: false,
+        demo: false,
+        ...extra,
+      }),
     ).replace(/<svg.*?<\/svg>/g, '')
   const destinations = {
     models: '모델 배정',
@@ -26,29 +34,25 @@ test('settings navigation shares the same six destinations on desktop and mobile
   }
   const html = render('prompts')
   assert.deepEqual(
-    Array.from(html.matchAll(/<button[^>]*>([^<]+)<\/button>/g), (m) => m[1]),
-    Object.values(destinations),
-  )
-  assert.deepEqual(
-    Array.from(html.matchAll(/<option value="([^"]+)"[^>]*>([^<]+)<\/option>/g), (m) => [m[1], m[2]]),
+    Array.from(html.matchAll(/<a href="\/#settings\/(\w+)"[^>]*>([^<]+)<\/a>/g), (m) => [m[1], m[2]]),
     Object.entries(destinations),
   )
-  assert.match(html, /<optgroup label="AI 설정">.*기본 프롬프트<\/option><\/optgroup>/)
-  assert.match(html, /<optgroup label="앱 설정">.*실험실<\/option><\/optgroup>/)
+  assert.match(html, /aria-label="AI 설정">.*기본 프롬프트<\/a><\/div>/)
+  assert.match(html, /aria-label="앱 설정">.*실험실<\/a><\/div>/)
   for (const [id, label] of Object.entries(destinations)) {
     assert.equal(isSettingsTab(id), true)
     const page = render(id)
     assert.equal(page.match(/aria-current="page"/g)?.length, 1)
-    assert.ok(page.includes('aria-current="page">' + label + '</button>'))
-    assert.ok(page.includes('value="' + id + '" selected="">' + label + '</option>'))
+    assert.ok(page.includes('aria-current="page">' + label + '</a>'))
   }
   for (const id of ['personas', 'notes', 'preview', 'jobs', 'actors', 'gallery', 'toString'])
     assert.equal(isSettingsTab(id), false)
 
   const demo = render('models', { demo: true })
   assert.match(demo, /<button[^>]*disabled="">보안 및 개인정보<\/button>/)
-  assert.match(demo, /<option value="security" disabled="">보안 및 개인정보<\/option>/)
+  assert.doesNotMatch(demo, /href="\/#settings\/security"/)
+  assert.doesNotMatch(render('models', { remote: true }), /security|보안 및 개인정보/)
   const saving = render('models', { busy: true })
   assert.equal(saving.match(/<button[^>]*disabled/g)?.length, 6)
-  assert.match(saving, /<select[^>]*disabled/)
+  assert.doesNotMatch(saving, /<a href=/)
 })

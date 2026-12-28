@@ -32,6 +32,7 @@ import { LabsPanel } from './labs/LabsPanel.tsx'
 import { ProgramSettings } from '../app/Program.tsx'
 import { useSecurity } from './security/Security.tsx'
 import { SettingsNavigation, tabs, type SettingsTab } from './SettingsNavigation.tsx'
+import { RouteLink } from '../shared/ui/RouteLink.tsx'
 import { SettingsTransfer } from './SettingsTransfer.tsx'
 
 type Notice = { error?: string; message?: string }
@@ -412,21 +413,37 @@ export function SettingsPanel({
                       <Coins size={16} />
                       {t('settings.cost.title')}
                     </button>
-                    <button type="button" className="secondary" onClick={() => go('connections')}>
+                    <RouteLink
+                      to="settings/connections"
+                      className="secondary"
+                      disabled={saving || security.busy}
+                      activate={() => go('connections')}
+                    >
                       <Cable size={16} />
                       {t('settings.navigation.connections')}
-                    </button>
+                    </RouteLink>
                   </>
                 )}
                 {tab === 'connections' && (
-                  <button type="button" className="secondary" onClick={() => go('models')}>
+                  <RouteLink
+                    to="settings/models"
+                    className="secondary"
+                    disabled={saving || security.busy}
+                    activate={() => go('models')}
+                  >
                     {t('settings.navigation.models')}
                     <ArrowRight size={16} />
-                  </button>
+                  </RouteLink>
                 )}
               </div>
               {tab === 'models' ? (
                 <CostDisplayProvider value={draft.costDisplay}>
+                  <div className="settings-scope-note">
+                    <strong>{t('scope.newRoom')}</strong>
+                    <span>{t('scope.modelDefaultsHint')}</span>
+                    <strong>{t('scope.shared')}</strong>
+                    <span>{t('scope.sharedSettings')}</span>
+                  </div>
                   <SettingsTransfer
                     scope="global"
                     settings={draft}

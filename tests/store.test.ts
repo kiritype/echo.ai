@@ -457,6 +457,7 @@ test('rooms isolate preferences, memory and normalized turn rows, with compact l
       parentId: null,
       parentPosition: null,
       title: '첫 번째 여행',
+      unreadVersion: null,
       updated: saved.updated,
       count: 3,
       last: answer.slice(0, 160),

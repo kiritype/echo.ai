@@ -26,6 +26,18 @@
 .vault-setup section.stack {
   gap: 12px;
 }
+.vault-setup .persona-actions {
+  flex-wrap: wrap;
+  justify-content: space-between;
+}
+.vault-setup .persona-actions button {
+  min-height: 34px;
+  padding-inline: 10px;
+  font-size: 13px;
+}
+.vault-setup form .row {
+  flex-wrap: wrap;
+}
 .vault-index h3,
 .vault-form h3 {
   font-size: 17px;

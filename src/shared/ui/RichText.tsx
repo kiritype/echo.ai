@@ -576,8 +576,10 @@ export const RichText = memo(function RichText({
           part.jsx !== undefined ? (
             <Widget key={i + part.jsx} source={part.jsx} components={bot.components} bot={bot} />
           ) : (
+            // A plain block owns DOM inserted by replaceChildren. Never reuse
+            // that node as the bubble wrapper when a streamed label completes.
             <Markup
-              key={i}
+              key={part.speaker ? 'speech-' + i : i}
               html={part.html ?? ''}
               speaker={part.speaker}
               portrait={part.speaker ? speakers?.portrait(part.speaker) : undefined}

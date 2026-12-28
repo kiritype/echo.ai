@@ -26,13 +26,23 @@ export const roomTabs = {
   },
 } as const
 export type RoomTab = keyof typeof roomTabs
-export type SessionTab = RoomTab | 'scene' | 'receipts' | 'tier' | 'searchChat'
+export type SessionTab = RoomTab | 'scene' | 'receipts' | 'tier' | 'searchChat' | 'memoryOutput'
 
 export function roomSection(tab: SessionTab) {
-  return tab === 'tier' || tab === 'searchChat' ? 'output' : tab
+  return tab === 'tier' || tab === 'searchChat' || tab === 'memoryOutput' ? 'output' : tab
 }
 
-export type Panel = 'settings' | 'memory' | 'rooms' | 'context' | 'relations' | 'pdf' | 'epub'
+export type Panel =
+  | 'settings'
+  | 'connections'
+  | 'prompts'
+  | 'labs'
+  | 'memory'
+  | 'rooms'
+  | 'context'
+  | 'relations'
+  | 'pdf'
+  | 'epub'
 export type SessionEditor = {
   prefs: Prefs
   edit: (patch: Partial<Prefs>, nextTitle?: string) => void

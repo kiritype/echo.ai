@@ -140,7 +140,7 @@ export function formatLegacyMessage(source: string, format: Format, depth = 0): 
   )
   if (size) return format('common.sizeLimitExceeded', inner(size[1]), size[2], size[3])
   const empty = source.match(
-    /^(OpenRouter[^.]+\.) (?:(출력 [\d,]+토큰 중 [\d,]+토큰을 추론에 썼습니다\.|추론만 수신했습니다\.) )?(모델 배정에서 기억에 쓰는 모델의 총 출력 한도를|채팅방 설정 → 출력에서 총 출력 한도를) 늘려 보세요\./,
+    /^(OpenRouter[^.]+\.) (?:(출력 [\d,]+토큰 중 [\d,]+토큰을 추론에 썼습니다\.|추론만 수신했습니다\.) )?(모델 배정에서 기억에 쓰는 모델의 총 출력 한도를|채팅방 설정 → (?:입)?출력에서 (?:기억 )?총 출력 한도를) 늘려 보세요\./,
   )
   if (empty)
     return empty[2]

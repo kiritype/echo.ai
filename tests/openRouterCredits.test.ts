@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test, { type TestContext } from 'node:test'
 import { createApp } from '../server/app.ts'
+import { seeds } from '../server/storage/seeds.ts'
 import { createOpenRouterCredits } from '../server/models/openRouterCredits.ts'
 import { DEFAULT_URLS } from '../server/models/providers.ts'
 import { routerTargets } from '../shared/models/openRouterCredits.ts'
@@ -37,7 +38,10 @@ async function setup(t: TestContext) {
   assert.ok(address && typeof address === 'object')
   const localFetch = globalThis.fetch
   const base = 'http://127.0.0.1:' + address.port + '/api/'
-  const read = () => localFetch(base + 'openrouter/credits?connectionId=unused&apiKey=forged')
+  const read = (room?: string) =>
+    localFetch(
+      base + 'openrouter/credits?connectionId=unused&apiKey=forged' + (room ? '&roomId=' + room : ''),
+    )
   async function save(settings: Settings) {
     const response = await localFetch(base + 'settings', {
       method: 'POST',
@@ -119,6 +123,43 @@ test('legacy roles skip unassigned models, absent keys and untrusted destination
   assert.ok('balanceUsd' in entry)
   assert.deepEqual(entry, { connectionId: 'legacy-memory', balanceUsd: 0, checkedAt: entry.checkedAt })
   assert.equal(mock.mock.callCount(), 1)
+})
+
+test('room credits follow pinned roles and forget replaced keys even after a global switch', async (t) => {
+  const { db, read, save } = await setup(t)
+  db.saveBot(seeds[0])
+  const original = await save({
+    ...db.settings,
+    chat: { ...chat, connectionId: 'a' },
+    memory: { ...memory, connectionId: 'b' },
+    connections: [
+      { ...chat, id: 'a', name: '첫 연결' },
+      { ...memory, id: 'b', name: '두 번째' },
+    ],
+    separate: true,
+  })
+  const room = db.start(seeds[0])
+  const defaults = await save({ ...original, separate: false })
+  const calls: string[] = []
+  t.mock.method(globalThis, 'fetch', async (_: string, init: RequestInit) => {
+    calls.push(new Headers(init.headers).get('authorization')!)
+    return Response.json({ data: { total_credits: 5, total_usage: 2 } })
+  })
+  assert.equal((await (await read()).json()).length, 1)
+  assert.equal((await (await read(room.id)).json()).length, 2)
+  assert.deepEqual(calls, ['Bearer mock-chat', 'Bearer mock-chat', 'Bearer mock-memory'])
+  const changed = {
+    ...defaults,
+    connections: defaults.connections!.map((c) => (c.id === 'b' ? { ...c, apiKey: 'replaced' } : c)),
+  }
+  assert.ok(createOpenRouterCredits().changed(defaults, changed))
+  await save(changed)
+  await read(room.id)
+  assert.equal(calls.at(-1), 'Bearer replaced')
+  await save({ ...changed, memory: changed.chat, connections: changed.connections.slice(0, 1) })
+  assert.deepEqual(await (await read(room.id)).json(), [])
+  assert.equal((await read('bad-id')).status, 400)
+  assert.equal(calls.length, 5)
 })
 
 test('upstream errors and missing or invalid amounts never produce a fabricated zero or expose data', async (t) => {

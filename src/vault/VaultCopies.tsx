@@ -1,6 +1,6 @@
 import { t, locale, useLocale } from '../i18n/index.ts'
-import { useState } from 'react'
-import { BookOpen, Check, Copy, MessageCirclePlus } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { BookOpen, Check, Copy, MessageCirclePlus, Plus } from 'lucide-react'
 import {
   characterNameKey,
   copyNote,
@@ -11,11 +11,12 @@ import {
   type Vault,
   type VaultItem,
 } from '../../shared/types.ts'
-import { errorText } from '../shared/api/api.ts'
+import { errorText, request } from '../shared/api/api.ts'
 import { renderOpening } from '../shared/renderOpening.ts'
 import type { NameRange } from '../../shared/chat/names.ts'
 import { RichText } from '../shared/ui/RichText.tsx'
 import { PersonaSelect } from './personas/PersonaSelect.tsx'
+import { NewChatPersona, type PersonaDraft } from './personas/NewChatPersona.tsx'
 import { NoteSelect } from './notes/NoteSelect.tsx'
 import { useVault } from './vaultData.ts'
 
@@ -63,7 +64,7 @@ export function CopySize({
 
 function chosen(vault: Vault, ids: string[]) {
   const items = new Map(vault.items.map((p) => [p.id, p]))
-  return ids.map((id) => items.get(id)!)
+  return ids.map((id) => items.get(id)).filter((item): item is VaultItem => item?.kind === 'note')
 }
 
 export function RoomSetup({
@@ -72,44 +73,138 @@ export function RoomSetup({
   create,
   source,
   contextSize,
+  lockWork,
 }: {
   bot: Bot
   refreshing?: boolean
   source?: Pick<VaultItem, 'kind' | 'id'>
   create: (selection: RoomSelection) => Promise<void>
   contextSize?: number
+  lockWork: (locked: boolean) => void
 }) {
   useLocale()
-  const { vault, error, warn } = useVault()
+  const { vault, setVault, error, warn } = useVault()
   const [scene, select] = useState('')
   const [person, pick] = useState(source?.kind === 'persona' ? source.id : '')
   const [ids, check] = useState<string[]>(source?.kind === 'note' ? [source.id] : [])
-  const [busy, wait] = useState(false)
+  const [busy, wait] = useState<'starting' | 'saving' | 'refreshing'>()
+  const [draft, setDraft] = useState<PersonaDraft>()
+  const [notice, notify] = useState('')
+  const locked = !!busy || !!draft
+  useEffect(() => {
+    lockWork(locked)
+    return () => lockWork(false)
+  }, [lockWork, locked])
   if (!vault) return <p className={error ? 'error' : 'hint'}>{error || t('vault.copy.loading')}</p>
-  if (source && !vault.items.some((item) => item.id === source.id && item.kind === source.kind))
-    return (
-      <p className="error" role="alert">
-        {t('vault.copy.selectionMissing')}
-      </p>
-    )
-  const selected = vault.items.find((i) => i.id === (person || vault.primaryId))!
+  const selected = vault.items.find((i) => i.kind === 'persona' && i.id === (person || vault.primaryId))
   const notes = chosen(vault, ids)
+  const missing = !selected || notes.length !== ids.length
+  const profile = {
+    userName: draft?.userName.trim() ?? selected?.userName ?? '',
+    persona: draft?.content ?? selected?.content ?? '',
+  }
   const opening = bot.openings?.find((s) => s.id === scene)
   const ranges: NameRange[] = []
-  const text = renderOpening(bot, selected.userName, opening?.content ?? bot.greeting, ranges)
-  const conflict = nameConflict(bot, selected.userName)
+  const text = renderOpening(bot, profile.userName, opening?.content ?? bot.greeting, ranges)
+  const conflict = nameConflict(bot, profile.userName)
   const selection: RoomSelection = {
-    personaId: selected.id,
+    personaId: selected?.id,
     noteIds: ids,
     openingId: scene || undefined,
     vaultRevision: vault.revision,
   }
+  async function run(action: NonNullable<typeof busy>, task: () => Promise<void>) {
+    if (busy) return
+    wait(action)
+    warn('')
+    notify('')
+    try {
+      await task()
+    } catch (e) {
+      const message = errorText(e)
+      warn(message === t('error.vault.stale') ? t('vault.newChat.refreshRequired') : message)
+    } finally {
+      wait(undefined)
+    }
+  }
+  function refresh() {
+    return run('refreshing', async () => {
+      const next = await request<Vault>('vault')
+      const remaining = chosen(next, ids).map((n) => n.id)
+      const kept = next.items.find((item) => item.kind === 'persona' && item.id === selected?.id)
+      check(remaining)
+      pick(kept?.id ?? next.primaryId)
+      setVault(next)
+      notify(
+        kept && remaining.length === ids.length ? t('vault.newChat.refreshed') : t('vault.newChat.removed'),
+      )
+    })
+  }
+  const warning = error || (missing ? t('vault.copy.selectionMissing') : '')
   return (
-    <fieldset className="stack vault-setup" disabled={busy}>
+    <fieldset className="stack vault-setup" disabled={!!busy}>
       <section className="panel stack">
-        <strong>{t('vault.newChat.persona')}</strong>
-        <PersonaSelect vault={vault} item={selected} change={pick} />
-        {selected.content && <p className="vault-copy">{selected.content}</p>}
+        <div className="row persona-actions">
+          <strong>{draft ? t('persona.create') : t('vault.newChat.persona')}</strong>
+          {!draft && (
+            <button
+              className="secondary"
+              type="button"
+              onClick={() => setDraft({ userName: '', content: '' })}
+            >
+              <Plus size={14} />
+              {t('persona.create')}
+            </button>
+          )}
+        </div>
+        {draft ? (
+          <NewChatPersona
+            draft={draft}
+            change={setDraft}
+            cancel={() => setDraft(undefined)}
+            save={(title) =>
+              run('saving', async () => {
+                const result = await request<{ vault: Vault; id: string }>('vault', {
+                  op: 'save',
+                  kind: 'persona',
+                  title,
+                  userName: draft.userName,
+                  content: draft.content,
+                  avatar: '',
+                  folderId: null,
+                  revision: vault.revision,
+                })
+                setVault(result.vault)
+                pick(result.id)
+                setDraft(undefined)
+                notify(t('vault.newChat.personaSaved'))
+              })
+            }
+          />
+        ) : (
+          selected && (
+            <>
+              <PersonaSelect
+                vault={vault}
+                item={selected}
+                change={(id) => {
+                  notify('')
+                  pick(id)
+                }}
+              />
+              {selected.content && <p className="vault-copy">{selected.content}</p>}
+            </>
+          )
+        )}
+        {notice && <small role="status">{notice}</small>}
+        {warning && draft && (
+          <div className="error" role="alert">
+            {warning}{' '}
+            <button type="button" className="secondary" onClick={refresh}>
+              {t('common.refresh')}
+            </button>
+          </div>
+        )}
         {conflict && (
           <p className="error" role="alert">
             {t('vault.newChat.nameConflict')}
@@ -166,32 +261,25 @@ export function RoomSetup({
         </div>
       </section>
       <small>{t('vault.newChat.copyHint')}</small>
-      {error && (
+      {warning && !draft && (
         <p className="error" role="alert">
-          {error}
+          {warning}{' '}
+          <button type="button" className="secondary" onClick={refresh}>
+            {t('common.refresh')}
+          </button>
         </p>
       )}
       <div className="row vault-buttons">
-        <CopySize profile={copyPersona(selected)} notes={notes} limit={contextSize} />
+        <CopySize profile={profile} notes={notes} limit={contextSize} />
         <span className="spacer" />
         <button
           type="button"
           className="primary"
-          disabled={refreshing || (!!scene && !opening)}
-          onClick={async () => {
-            wait(true)
-            warn('')
-            try {
-              await create(selection)
-            } catch (e) {
-              warn(errorText(e))
-            } finally {
-              wait(false)
-            }
-          }}
+          disabled={!!draft || missing || refreshing || (!!scene && !opening)}
+          onClick={() => run('starting', () => create(selection))}
         >
           <MessageCirclePlus size={16} />
-          {busy
+          {busy === 'starting'
             ? t('vault.newChat.opening')
             : refreshing
               ? t('vault.newChat.refreshingWork')

@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import {
   activeModel,
   connectedSettings,
@@ -100,9 +101,17 @@ export function resolveSettings(s: Settings, saved: Settings): Settings {
   const old = connectedSettings(saved).connections
   const connections = s.connections.map((item) => {
     const previous = old.find((entry) => entry.id === item.id)
-    const config = resolveKey(item, previous)
+    const { routeId: _ignored, ...config } = resolveKey(item, previous)
     if (config.provider === 'custom' && !config.baseUrl) throw new Error('호환 API 주소를 입력하세요.')
-    return { ...config, requiresKey: !!config.apiKey || config.requiresKey === true }
+    const routeId =
+      previous && previous.provider === config.provider && previous.baseUrl === config.baseUrl
+        ? previous.routeId
+        : randomUUID()
+    return {
+      ...config,
+      ...(routeId && { routeId }),
+      requiresKey: !!config.apiKey || config.requiresKey === true,
+    }
   })
   // Derive credentials from the connection, never from the model assignment.
   const bind = (cfg: ModelConfig) => {
@@ -154,11 +163,12 @@ export function checkBusyConnections(saved: Settings, next: Settings, busy: (id:
 
 export function assertModelConsent(settings: Settings, slot: Role) {
   const cfg = activeModel(settings, slot)
+  if (!cfg.model.trim()) throw new Error('채팅방 설정 → 입출력에서 연결과 모델을 다시 선택하세요.')
   const connection: ModelConnection | undefined = settings.connections?.find(
     (item) => item.id === cfg.connectionId,
   )
   if (!runsLocally(cfg) && (!settings.externalConsent || consentScope(settings) !== settings.externalConsent))
-    throw new Error('전체 설정의 모델 배정에서 외부 전송 범위를 확인하고 동의해 주세요.')
+    throw new Error('채팅방 설정 → 입출력에서 외부 전송 범위를 확인하고 동의해 주세요.')
   if (!cfg.apiKey && connection?.requiresKey)
     throw new Error('전체 설정의 연결 관리에서 API 키를 다시 입력하거나 승인해 주세요.')
 }
