@@ -10,7 +10,6 @@ import {
   type MemorySnapshot,
   type Prefs,
   type Room,
-  type Settings,
   type Turn,
   type TurnRecallMode,
 } from '../../shared/types.ts'
@@ -18,6 +17,7 @@ import { SceneStrip } from './session/SceneOverview.tsx'
 import { readingStyle } from '../../shared/chat/reading.ts'
 import { StreamImageContext, useStreamImages } from '../shared/ui/streamImages.ts'
 import { runsLocally } from '../../shared/models/modelRoutes.ts'
+import { defaultRoomModels, roomSettings } from '../../shared/models/roomModels.ts'
 import { TurnMenu } from './messages/TurnMenu.tsx'
 import { TurnSearch } from './messages/TurnSearch.tsx'
 import { Composer, useChatInput } from './Composer.tsx'
@@ -56,16 +56,20 @@ import {
 import { ChatStatus, chatProgress } from './ChatStatus.tsx'
 import { DraftAnswer, MessageList, useMessageActions } from './messages/MessageList.tsx'
 import { VersionDialog } from './messages/AnswerVersions.tsx'
+import { CharacterExclusions } from './messages/CharacterExclusions.tsx'
 import { MessageEditor } from './messages/MessageEditor.tsx'
 import { PeopleManager, type PeopleEntry, type PeopleState } from './messages/PeopleManager.tsx'
 import { editPosition } from './messages/readingPosition.ts'
 import { useFullTranscript, useTranscriptData } from './messages/useTranscriptData.ts'
 import { useTranscriptScroll } from './messages/useTranscriptScroll.ts'
+import { useReadAnswer } from './messages/useReadAnswer.ts'
 import { useSessionDrawer } from './session/useSessionDrawer.ts'
 import type { Panel } from './session/sessionTypes.ts'
 
 type Props = {
   pendingJobs?: number
+  initialMessage?: number
+  memoryOutput?: boolean
   remote?: boolean
   room: Room
   bot: Card
@@ -73,8 +77,7 @@ type Props = {
   onDirty?: (dirty: boolean) => void
   onSaving?: (saving: boolean) => void
   change: (room: Room, localUpdate?: 'prefs' | 'job') => void
-  showSettings: () => void
-  saveSettings: (settings: Settings) => Promise<void>
+  showSettings: (section?: 'connections' | 'prompts' | 'labs') => void
   edit: () => void
   editCast: () => void
   list: () => void
@@ -103,6 +106,8 @@ export function RoomIntro({ bot, first }: { bot: Bot; first?: Turn['role'] }) {
 
 export function Chat({
   pendingJobs,
+  initialMessage,
+  memoryOutput,
   remote,
   room: source,
   bot,
@@ -111,7 +116,6 @@ export function Chat({
   onSaving,
   change,
   showSettings,
-  saveSettings,
   edit,
   editCast,
   list,
@@ -129,7 +133,7 @@ export function Chat({
   const visibleCast = combined.characters.filter((person) => person.enabled !== false)
   const off = new Set(pendingCast ?? prefs.disabledCharacterIds)
   const onCount = visibleCast.filter((person) => !off.has(person.id)).length
-  const { settings } = library
+  const settings = useMemo(() => roomSettings(library.settings, prefs), [library.settings, prefs])
   const [peopleState, setPeopleState] = useState<PeopleState>('clean')
   const [people, showPeople] = useState<PeopleEntry>()
   const [actorDialog, showActor] = useState<{ guestId?: string }>()
@@ -139,7 +143,7 @@ export function Chat({
   const [renaming, setRenaming] = useState(false)
   const [exportFormat, setExportFormat] = useState<'pdf' | 'epub'>()
   const renameButton = useRef<HTMLButtonElement>(null)
-  const drawer = useSessionDrawer(savingCast, combined)
+  const drawer = useSessionDrawer(savingCast, combined, memoryOutput)
   const { full, panel, tab, docked, closeDrawer, toggleFocus } = drawer
   const [memory, manage] = useState<'memory' | 'relations'>()
   const [memoryState, setMemoryState] = useState<'clean' | 'dirty' | 'busy'>('clean')
@@ -171,6 +175,7 @@ export function Chat({
   const [shortfall, confirmShortfall] = useState<{
     tokens: number
     retry: boolean
+    message: string
     continuation?: string
     updated: number
     model: string
@@ -183,7 +188,7 @@ export function Chat({
   // Generation owns the transcript, not the room's settings or memory.
   const saving = savingCast || savingRule
   const toolsLocked = saving || drawer.hasDraft || renaming || !!editing
-  const busy = generating || saving || drawer.hasDraft || renaming
+  const busy = generating || composer.pending || saving || drawer.hasDraft || renaming
   useEffect(() => {
     if (more && (more.updated !== room.updated || busy || editing)) menu(undefined)
   }, [more, room.updated, busy, editing])
@@ -208,7 +213,8 @@ export function Chat({
     loading,
     loadError,
     editLocation,
-  } = useTranscriptScroll(data, !!editing, draft, remote)
+  } = useTranscriptScroll(data, !!editing, draft, remote, initialMessage)
+  useReadAnswer(log, room, atLatest && !editing && !draft?.retry && !!room.unreadVersion)
   const needHistory = !!(search || memory || exportFormat)
   const pending = useFullTranscript(!!room.partial && needHistory, data.loadAll)
   useLayoutEffect(() => {
@@ -414,8 +420,16 @@ export function Chat({
           <BookUser size={15} />
           {t('library.addFromVault')}
         </button>
+        <CharacterExclusions
+          room={room}
+          change={change}
+          saving={peopleState === 'busy'}
+          setSaving={(saving) => setPeopleState(saving ? 'busy' : 'clean')}
+          disabled={toolsLocked}
+        />
       </div>
       <RoomCast
+        botId={room.botId}
         inspect={inspectPerson}
         characters={combined.characters}
         lore={combined.lore}
@@ -439,6 +453,7 @@ export function Chat({
     pop(undefined)
     warn('')
     if (which === 'settings') showSettings()
+    if (which === 'connections' || which === 'prompts' || which === 'labs') showSettings(which)
     if (which === 'memory' || which === 'relations') {
       // A "save and open" link still sees the previous render's drawer draft.
       if (saving || editing) {
@@ -480,7 +495,7 @@ export function Chat({
     if (busy || submitted.current || editing || (!retry && !message.trim())) return
     if (!model) {
       if (!retry && !continuation) set(message)
-      showSettings()
+      panel('output')
       return
     }
     submitted.current = true
@@ -500,6 +515,7 @@ export function Chat({
         confirmShortfall({
           tokens: e.historyShortfall,
           retry,
+          message,
           continuation: continuation ? message : undefined,
           updated: room.updated,
           model,
@@ -633,7 +649,7 @@ export function Chat({
                   guidance={retryInput.guidance}
                   edit={retryInput.edit}
                   disabled={busy}
-                  openSettings={model ? () => panel('output') : showSettings}
+                  openSettings={() => panel('output')}
                   preview={() => inspect('retry')}
                   send={() => send(true)}
                 />
@@ -733,7 +749,9 @@ export function Chat({
             draft={composer}
             drawer={drawer}
             settings={settings}
-            saveSettings={saveSettings}
+            saveSettings={(next) =>
+              savePrefs({ ...prefs, models: defaultRoomModels(next) }, room.title, room.updated)
+            }
             progress={progress}
             busy={busy}
             toolsLocked={toolsLocked}
@@ -764,7 +782,7 @@ export function Chat({
             <SessionPanel
               bot={combined}
               room={room}
-              settings={settings}
+              settings={library.settings}
               active={tab}
               setActive={panel}
               cast={castPanel}
@@ -937,7 +955,14 @@ export function Chat({
           }}
           proceed={() => {
             confirmShortfall(undefined)
-            if (room.updated !== shortfall.updated || model !== shortfall.model || busy || editing) {
+            if (
+              room.updated !== shortfall.updated ||
+              model !== shortfall.model ||
+              busy ||
+              editing ||
+              (!shortfall.retry && !shortfall.continuation && input !== shortfall.message) ||
+              (shortfall.continuation && input.trim())
+            ) {
               warn(t('chat.requestChanged'))
               return
             }

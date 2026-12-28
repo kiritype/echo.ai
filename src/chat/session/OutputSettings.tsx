@@ -1,5 +1,5 @@
-import { t, locale, providerName } from '../../i18n/index.ts'
-import { Cpu, FilePenLine } from 'lucide-react'
+import { t, locale } from '../../i18n/index.ts'
+import { FilePenLine } from 'lucide-react'
 import { limits, modelInfo, roomInput } from '../../../shared/models/modelCatalog.ts'
 import { runsLocally } from '../../../shared/models/modelRoutes.ts'
 import { roomReasoning } from '../../../shared/models/reasoning.ts'
@@ -29,7 +29,7 @@ export function outputLimits(room: Room, prefs: Prefs, settings: Settings) {
     inputEdited &&
     (!Number.isSafeInteger(customInput) || customInput < 1024 || customInput > effective)
   const roomOutputMax = roomCaps.maxOutput ?? Math.max(32768, prefs.maxTokens)
-  // A global model switch can make a previously valid room limit too large.
+  // Selecting a model with a smaller budget can invalidate an existing limit.
   // Keep that saved value intact on unrelated edits, just as the prefs API does.
   const invalidOutput =
     (inputEdited || room.prefs.maxTokens !== prefs.maxTokens) &&
@@ -54,7 +54,7 @@ type Props = RoomSettingsEditor & {
   prompt?: string
 }
 
-export function OutputSettings({ room, prefs, settings, edit, link, budget, lore = [], prompt }: Props) {
+export function OutputSettings({ room, prefs, settings, edit, budget, lore = [], prompt }: Props) {
   const { model, info, roomCaps, customInput, desired, effective, inputEdited, invalidInput, roomOutputMax } =
     budget
   function setInput(tokens: number) {
@@ -71,15 +71,6 @@ export function OutputSettings({ room, prefs, settings, edit, link, budget, lore
     (settings.chat.provider === 'openai' && /^(?:o\d|gpt-(?:[5-9]|sol))/i.test(model))
   return (
     <>
-      <div className="sp-label">{t('session.input.sharedConnection')}</div>
-      <div className="sp-card sp-connection">
-        {link(
-          'settings',
-          t('navigation.settings'),
-          <Cpu size={19} />,
-          providerName(settings.chat.provider) + ' · ' + (model || t('session.input.selectModel')),
-        )}
-      </div>
       <RoomTier prefs={prefs} settings={settings} edit={edit} />
       <RoomSearchChat prefs={prefs} settings={settings} edit={edit} />
       <div className="sp-label">{t('session.input.continuePrompt')}</div>

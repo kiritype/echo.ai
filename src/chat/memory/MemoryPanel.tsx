@@ -205,7 +205,7 @@ export function MemoryPanel({
       {updateIssue && !generating ? (
         <div className="error" role="alert">
           {localizeMessage(updateIssue)}{' '}
-          <a href="#settings/models/memory-output">{t('chat.memoryModelSettings')}</a>
+          <a href={'#chat/' + room.id + '/memory-output'}>{t('chat.memoryModelSettings')}</a>
         </div>
       ) : (
         notice && (

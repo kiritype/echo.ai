@@ -11,18 +11,24 @@ import { errorText } from '../../shared/api/api.ts'
 import { captureLine, restoreLine, returnToEdit, type EditLocation } from './readingPosition.ts'
 import type { useTranscriptData } from './useTranscriptData.ts'
 import { scrollHeader, visibleHeader } from './mobileHeader.ts'
+import { messageRange } from './messageLink.ts'
 
 export function useTranscriptScroll(
   { room, loadPage }: ReturnType<typeof useTranscriptData>,
   editing: boolean,
   draft?: { content: string; summary: boolean },
   remote = false,
+  initialMessage?: number,
 ) {
   const { messages } = room
   const count = messages.length
   const opening = messages[0]?.role === 'assistant'
   const recent = latest(count, opening, messages.at(-1)?.role === 'user')
-  const [view, setView] = useState<MessageRange>()
+  const [view, setView] = useState<MessageRange | undefined>(() =>
+    initialMessage === undefined || initialMessage >= recent.start
+      ? undefined
+      : messageRange(room, initialMessage),
+  )
   const bounds = view && view.end <= count && (!room.partial || room.messageIds?.[view.start]) ? view : recent
   const { start, end } = bounds
   const atLatest = end === count
@@ -34,13 +40,15 @@ export function useTranscriptScroll(
   const editLocation = useRef<EditLocation | undefined>(undefined)
   const [destination, arrive] = useState<{ target: 'first' | 'last' | number; focus?: boolean }>()
   const [canGoUp, showUp] = useState(start > 0)
-  const [jump, setJump] = useState<{ index: number }>()
+  const [jump, setJump] = useState<{ index: number } | undefined>(() =>
+    initialMessage === undefined ? undefined : { index: initialMessage },
+  )
   const jumpPair = jump && pairAt(room, jump.index)
   const [search, setSearch] = useState<'find' | 'list' | 'once'>()
   const [match, setMatch] = useState<number>()
   const [away, showArrow] = useState(false)
   // New rooms should open at the beginning of the first scene, even after its images load.
-  const bottom = useRef(messages.length > 1)
+  const bottom = useRef(initialMessage === undefined && messages.length > 1)
   const lastScroll = useRef(0)
   const log = useRef<HTMLDivElement>(null)
   const inset = useRef(0)
@@ -118,9 +126,7 @@ export function useTranscriptScroll(
       arrive({ target: index, focus })
       return
     }
-    const pair = messages[index]?.role === 'assistant' ? index - 1 : index
-    const around = Math.max(0, pair - pageMessages / 2)
-    const page = after(around <= Number(opening) ? 0 : Math.min(around, recent.start), count, opening)
+    const page = messageRange(room, index)
     void navigate(page, page, index, focus)
   }
 

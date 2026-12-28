@@ -165,14 +165,14 @@ test('room reasoning controls show the inherited value, the active override and 
   const s = settings()
   const render = (reasoning?: Prefs['reasoning']) =>
     renderToStaticMarkup(createElement(RoomReasoning, { settings: s, prefs: { reasoning }, edit: () => {} }))
-  assert.match(render(), /aria-pressed="true">전체 설정/)
-  assert.match(render(), /전체 설정 · 제공자 기본값/)
+  assert.match(render(), /aria-pressed="true">모델 기본값/)
+  assert.match(render(), /모델 기본값 · 제공자 기본값/)
   s.chat.routerReasoning = 1024
-  assert.match(render(low), /전체 설정 · 1,024토큰/)
+  assert.match(render(low), /모델 기본값 · 1,024토큰/)
   assert.match(render(low), /aria-pressed="true">낮음/)
   s.modelCatalog = [{ ...route, info: { routerOptions: ['provider', 'medium', 'high'] } }]
   const inactive = render(low)
-  assert.match(inactive, /aria-pressed="true">전체 설정/)
+  assert.match(inactive, /aria-pressed="true">모델 기본값/)
   assert.doesNotMatch(inactive, /낮음|끄기/)
   assert.match(inactive, /보통/)
   s.chat.provider = 'custom'

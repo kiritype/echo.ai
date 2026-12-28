@@ -187,8 +187,21 @@ export type ModelConnection = Pick<ModelConfig, 'provider' | 'baseUrl' | 'apiKey
   id: string
   name: string
   requiresKey?: boolean
+  // Server-owned. Replacing a destination or reusing a deleted ID invalidates old room selections.
+  routeId?: string
 }
 export type ModelRef = { connectionId: string; model: string }
+export type RoomModel = ModelRef &
+  Pick<ModelConfig, 'maxTokens' | 'temperature' | 'disableReasoning' | 'reasoningEffort' | 'routerReasoning'>
+export type RoomModels = {
+  chat: RoomModel
+  memory: RoomModel
+  separate: boolean
+  contextSize: number
+  memorySize: number
+  binding: string
+  externalConsent?: string
+}
 export type Rates = {
   input?: number
   output?: number
@@ -255,6 +268,7 @@ export type LibraryVersions = {
 }
 export type RoomInfo = {
   id: string
+  unreadVersion?: string | null
   botId: string
   parentId: string | null
   parentPosition: number | null
@@ -297,6 +311,7 @@ export function copyNote({ id, version, title, content }: VaultItem): Prefs['not
 }
 
 export type Prefs = {
+  models?: RoomModels
   continuePrompt?: string | null
   searchChat?: boolean
   // Existing searchChat grants apply only to AI Studio. Vertex requires a separate opt-in.

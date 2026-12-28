@@ -8,6 +8,7 @@ import { connectedSettings, consentScope } from '../../../shared/models/modelRou
 import { intervalLabel } from '../../chat/memory/memorySchedule.ts'
 import { errorFeedback, useFeedback } from '../feedback.ts'
 import { Modal } from '../../shared/ui/Modal.tsx'
+import { RouteLink } from '../../shared/ui/RouteLink.tsx'
 import { useSecurity } from '../security/Security.tsx'
 import { newConnection, OpenRouterApproval, useCatalogs } from './ModelConnections.tsx'
 import { ProviderMark, quickProviders, type QuickProvider } from './ProviderMark.tsx'
@@ -87,13 +88,14 @@ export function FirstSetup(props: Props) {
               quickProviders.map(
                 ({ id, name }) =>
                   (!status.remote || id === 'lmstudio' || id === 'strata') && (
-                    <button
+                    <RouteLink
                       key={id}
+                      to={'settings/connections/' + id}
                       className={!guide && id === 'lmstudio' ? 'primary' : 'secondary'}
-                      onClick={() => connect(id)}
+                      activate={() => connect(id)}
                     >
                       {name}
-                    </button>
+                    </RouteLink>
                   ),
               )}
             {welcome && (
@@ -172,16 +174,17 @@ function ServiceChoice({
         {quickProviders
           .filter(({ id }) => id !== 'google' && id !== 'openrouter')
           .map(({ id, name }) => (
-            <button
+            <RouteLink
+              to={'settings/connections/' + id}
               className="tutorial-link"
               key={id}
-              onClick={() => {
+              activate={() => {
                 close()
                 connect(id)
               }}
             >
               {name}
-            </button>
+            </RouteLink>
           ))}
       </div>
       <div className="actions">
@@ -215,9 +218,9 @@ function Credentials({
       {apiKey === keyMask ? (
         <p className="hint">
           {t('setup.connection.savedKeyHint', connection.name)}
-          <button className="tutorial-link" onClick={connect}>
+          <RouteLink to={'settings/connections/' + provider} className="tutorial-link" activate={connect}>
             {t('settings.navigation.connections')}
-          </button>
+          </RouteLink>
           {t('setup.connection.openSettingsSuffix')}
         </p>
       ) : (

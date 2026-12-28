@@ -62,6 +62,28 @@ async function fixture(t: TestContext) {
   return { store, actor, bot, start, peopleFor, base }
 }
 
+test('exclusion edits require the snapshot and can remove only selected names', async (t) => {
+  const { store, start, actor, base } = await fixture(t)
+  const { id, configure } = start()
+  const url = base + id + '/people/exclusions'
+  const release = (body: object) =>
+    fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    })
+  configure({ guestCharacters: [{ ...actor, id: randomUUID(), name: '예진', speakerAliases: ['새벽'] }] })
+  configure({ guestCharacters: [], userName: '다온' })
+  const updated = store.room(id).updated
+  assert.deepEqual(await (await fetch(url)).json(), { updated, enabled: true, names: ['예진', '새벽'] })
+  assert.equal((await release({ names: ['예진'] })).status, 400)
+  assert.equal((await release({ baseUpdated: updated, names: ['예진', '여행자'] })).status, 409)
+  assert.equal((await release({ baseUpdated: updated, names: ['예진'] })).status, 200)
+  assert.equal((await release({ baseUpdated: updated, names: ['새벽'] })).status, 409)
+  assert.deepEqual(store.characterExclusions(id).names, ['새벽'])
+  assert.ok(store.recordingExclusions(id).has('여행자'))
+})
+
 test('the roster includes unsaved characters and trusted memory names without scanning the chat', async (t) => {
   const { store, bot, actor, start, peopleFor } = await fixture(t)
   const a = start()

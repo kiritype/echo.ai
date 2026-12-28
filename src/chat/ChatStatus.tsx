@@ -98,7 +98,7 @@ export function ChatStatus({ room, progress, error, locked, panel, retrySummary,
           {!error && issue && (job?.saved || job?.kind === 'summary') && room.processed < room.count && (
             <>
               {job.memoryFailure && (
-                <a href="#settings/models/memory-output">{t('chat.memoryModelSettings')}</a>
+                <a href={'#chat/' + room.id + '/memory-output'}>{t('chat.memoryModelSettings')}</a>
               )}
               <button className="secondary" disabled={locked} onClick={retrySummary}>
                 {t('chat.retryMemoryUpdate')}

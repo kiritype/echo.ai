@@ -15,7 +15,7 @@
   color: var(--muted);
   font-size: 12px;
 }
-.cast-edit:enabled:hover {
+.cast-edit[href]:hover {
   color: var(--accent);
   background: var(--tint);
 }

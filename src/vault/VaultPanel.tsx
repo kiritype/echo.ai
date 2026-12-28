@@ -10,6 +10,7 @@ import { useVaultIndex, VaultIndex } from './VaultIndex.tsx'
 import { useVault } from './vaultData.ts'
 
 type Props = {
+  paused?: boolean
   kind: VaultKind
   onChange: () => Promise<void>
   onDirty: (value: boolean) => void
@@ -33,9 +34,9 @@ function Avatar({ item }: { item: Draft }) {
   )
 }
 
-export function VaultPanel({ kind, onChange, onDirty, onStart }: Props) {
+export function VaultPanel({ kind, onChange, onDirty, onStart, paused }: Props) {
   useLocale()
-  const { vault, setVault, error, warn } = useVault()
+  const { vault, setVault, error, warn } = useVault(paused)
   const index = useVaultIndex()
   const {
     folder,

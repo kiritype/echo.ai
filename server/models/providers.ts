@@ -241,9 +241,10 @@ async function request<T>(
         const error = studioError(response.status, await readServerError(response))
         if (response.status === 400 && body && 'tools' in body)
           throw new ProviderError(
-            error.message + (flex
-              ? ' 서치챗과 Flex를 함께 사용할 수 있는지도 확인하세요. 일반으로 자동 재시도하지 않았습니다.'
-              : ' 현재 모델의 Google 검색 지원 여부도 확인하세요.'),
+            error.message +
+              (flex
+                ? ' 서치챗과 Flex를 함께 사용할 수 있는지도 확인하세요. 일반으로 자동 재시도하지 않았습니다.'
+                : ' 현재 모델의 Google 검색 지원 여부도 확인하세요.'),
           )
         throw error
       }
@@ -530,7 +531,8 @@ function generationRequest(
     }
   }
   const openai = provider === 'openai'
-  const reasoning = openai && (/^(?:o\d|gpt-(?:[5-9]|sol))/i.test(model) || !!config.info?.reference?.levels?.length)
+  const reasoning =
+    openai && (/^(?:o\d|gpt-(?:[5-9]|sol))/i.test(model) || !!config.info?.reference?.levels?.length)
   if (
     provider === 'openrouter' &&
     typeof config.routerReasoning === 'number' &&
@@ -743,8 +745,8 @@ class RouterReply {
   empty(maxTokens: number, reachedLimit: boolean, memory: boolean, counts: TokenUsage) {
     const format = (n: number) => n.toLocaleString('ko-KR')
     const destination = memory
-      ? '모델 배정에서 기억에 쓰는 모델의 총 출력 한도를'
-      : '채팅방 설정 → 출력에서 총 출력 한도를'
+      ? '채팅방 설정 → 입출력에서 기억 총 출력 한도를'
+      : '채팅방 설정 → 입출력에서 총 출력 한도를'
     const limit = reachedLimit || (counts.output ?? 0) >= maxTokens
     const start = limit
       ? `OpenRouter가 답변을 쓰기 전에 출력 한도(${format(maxTokens)}토큰)에 도달했습니다.`
@@ -806,13 +808,19 @@ export async function generate(
   search?: SearchChat,
 ): Promise<string> {
   const engine = search?.routerEngine
-  if (search && (schema || !supportsSearchChat(config, config.info) ||
-    (config.provider === 'openrouter' ? !engine || !routerSearchEngines.includes(engine) : !!engine)))
+  if (
+    search &&
+    (schema ||
+      !supportsSearchChat(config, config.info) ||
+      (config.provider === 'openrouter' ? !engine || !routerSearchEngines.includes(engine) : !!engine))
+  )
     throw new ProviderError('이 요청에는 서치챗을 사용할 수 없습니다.')
   const { path, body: base } = generationRequest(config, system, messages, schema, !!onUsage, cache)
   const tool = engine
     ? { type: 'openrouter:web_search', parameters: { engine } }
-    : config.provider === 'vertex' ? { googleSearch: {} } : { google_search: {} }
+    : config.provider === 'vertex'
+      ? { googleSearch: {} }
+      : { google_search: {} }
   const baseBody = search ? { ...base, tools: [tool] } : base
   const flex = tier?.requested === 'flex'
   if (flex && !flexTarget(config, tier?.info))
@@ -889,7 +897,7 @@ export async function generate(
         config.provider === 'google' || config.provider === 'vertex'
           ? packet.candidates?.[0]?.finishReason
           : config.provider === 'anthropic'
-            ? packet.delta?.stop_reason ?? packet.stop_reason
+            ? (packet.delta?.stop_reason ?? packet.stop_reason)
             : packet.choices?.[0]?.finish_reason
       const reason = memoryFinishReasons.find((item) => item === rawFinish)
       if (reason && !outputLimitReached(finish)) finish = reason
@@ -928,7 +936,7 @@ export async function generate(
       )
     if (!result.trim() && reachedLimit && config.provider === 'lmstudio') {
       throw new ProviderError(
-        '답변을 쓰기 전에 출력 한도에 도달했습니다. 총 출력 한도를 늘리거나 지원 모델에서 전체 설정의 추론 끄기를 켜세요.',
+        '답변을 쓰기 전에 출력 한도에 도달했습니다. 채팅방 설정 → 입출력에서 총 출력 한도를 늘리거나 지원 모델의 추론을 끄세요.',
       )
     }
     if (!result.trim())

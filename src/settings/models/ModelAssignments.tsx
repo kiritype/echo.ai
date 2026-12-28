@@ -90,7 +90,7 @@ function describe(option: ModelOption) {
   return [loaded, limit].filter(Boolean).join(' · ')
 }
 
-function RouterReasoningField({
+export function RouterReasoningField({
   config,
   model,
   cachedOptions,

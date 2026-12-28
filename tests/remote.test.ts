@@ -499,7 +499,13 @@ test('a paired phone edits room settings and cast without changing the work, glo
   const code = await start()
   await phone(path + '/prefs', change, 401)
   await phone('actors', undefined, 401)
+  await phone('transcript-search', { query: 'hello' }, 401)
+  await phone(path + '/read', { version: randomUUID() }, 401)
   await pair(code)
+  const search = await phone('transcript-search', { query: room.messages[0].content.slice(0, 10) })
+  assert.ok(search.hits.some((hit: { roomId: string }) => hit.roomId === room.id))
+  assert.deepEqual(await phone(path + '/read', { version: randomUUID() }), { read: false })
+  await phone('transcript-search', undefined, 403)
   const mobile = await phone('library')
   assert.equal(mobile.settings.chat.connectionId, connectionId)
   assert.deepEqual(mobile.settings, before.settings)
@@ -511,6 +517,14 @@ test('a paired phone edits room settings and cast without changing the work, glo
     origin: 'https://wrong.invalid',
   })
   for (const patch of [
+    { models: { ...room.prefs.models, chat: { ...room.prefs.models.chat, apiKey: 'forged' } } },
+    {
+      models: {
+        ...room.prefs.models,
+        memory: { ...room.prefs.models.memory, baseUrl: 'https://example.net' },
+      },
+    },
+    { models: { ...room.prefs.models, binding: 'forged' } },
     { fontFamily: 'unknown' },
     { paragraphSpacing: 0.2 },
     { paragraphSpacing: 1.5 },

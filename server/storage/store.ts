@@ -38,6 +38,7 @@ import {
   readingDefaults,
 } from '../../shared/defaults.ts'
 import { forStorage, resolveSettings } from '../models/connections.ts'
+import { defaultRoomModels } from '../../shared/models/roomModels.ts'
 import { labValues, mergeLabs, roomOverrides, type LegacyLabSettings } from '../../labs/registry.ts'
 import { changeVault, readVault, roomCopies, syncProfile } from '../works/vault.ts'
 import type { VaultCommand } from '../../shared/vault.ts'
@@ -82,8 +83,8 @@ import { lastPair } from '../../shared/chat/conversationPair.ts'
 import { activeModel } from '../../shared/models/modelRoutes.ts'
 import { limits, modelInfo } from '../../shared/models/modelCatalog.ts'
 
-const roomColumns =
-  'id,bot_id AS botId,parent_id AS parentId,parent_position AS parentPosition,title,updated,last,count'
+const roomColumns = `id,bot_id AS botId,parent_id AS parentId,parent_position AS parentPosition,title,updated,last,count,
+   (SELECT version_id FROM unread_answers WHERE room_id=rooms.id) AS unreadVersion`
 
 function initialLibrary(filename: string | null): Bot[] {
   if (!filename) return []
@@ -285,6 +286,7 @@ function initialPrefs(
 ): Prefs {
   return {
     ...roomCopies(db, selection),
+    models: defaultRoomModels(s),
     note: '',
     memoryPromptOverride: null,
     relationPromptOverride: null,
@@ -380,7 +382,7 @@ export class Store {
   settings: Settings
   onCommit?: () => void
   onSettings?: (value: Settings) => void
-  constructor(filename: string | DatabaseSync) {
+  constructor(filename: string | DatabaseSync, loadCredentials?: (store: Store) => void) {
     this.db = typeof filename === 'string' ? new DatabaseSync(filename) : filename
     this.settings = defaults
     try {
@@ -401,12 +403,21 @@ export class Store {
           if (changed) this.db.prepare('UPDATE config SET body=? WHERE id=1').run(stringify(stored))
           this.settings = restoredSettings(stored)
           syncProfile(this.db, this.settings)
-          return
+        } else {
+          const existing = this.db.prepare('SELECT 1 FROM bots LIMIT 1').get()
+          const library = existing ? [] : initialLibrary(this.db.location())
+          this.saveSettings(initialSettings(library))
+          library.forEach((bot, i) => this.saveBot(bot, library.length - i))
         }
-        const existing = this.db.prepare('SELECT 1 FROM bots LIMIT 1').get()
-        const library = existing ? [] : initialLibrary(this.db.location())
-        this.saveSettings(initialSettings(library))
-        library.forEach((bot, i) => this.saveBot(bot, library.length - i))
+        // Legacy slots can use distinct keys at one URL. Restore them before
+        // resolving connection IDs, without storing credentials in the rooms.
+        loadCredentials?.(this)
+        // Pin all pre-0.1.7 rooms before the first global edit, even unopened ones.
+        this.db
+          .prepare(
+            "UPDATE rooms SET prefs=json_set(prefs,'$.models',json(?)) WHERE json_type(prefs,'$.models') IS NULL",
+          )
+          .run(stringify(defaultRoomModels(this.settings)))
       })
     } catch (error) {
       if (typeof filename === 'string') this.db.close()
@@ -636,8 +647,20 @@ export class Store {
     return this.write(() => {
       const linked = linkAnswer(this.db, roomId, receipt)
       this.db.prepare('INSERT INTO token_receipts(room_id,body) VALUES(?,?)').run(roomId, stringify(linked))
+      if (!linked.failed && linked.kind !== 'memory' && linked.messageId && linked.answerVersionId)
+        this.db
+          .prepare('INSERT OR REPLACE INTO unread_answers(room_id,answer_id,version_id) VALUES(?,?,?)')
+          .run(roomId, linked.messageId, linked.answerVersionId)
       return linked.messageId
     })
+  }
+  // An old tab may only acknowledge the exact version it actually saw.
+  markRead(id: string, version: string) {
+    return this.write(
+      () =>
+        !!this.db.prepare('DELETE FROM unread_answers WHERE room_id=? AND version_id=?').run(id, version)
+          .changes,
+    )
   }
   roomUnchanged(room: Pick<Room, 'id' | 'updated'>) {
     return !!this.db.prepare('SELECT 1 FROM rooms WHERE id=? AND updated=?').get(room.id, room.updated)
@@ -679,7 +702,13 @@ export class Store {
     if (page.messages.length !== end - start) throw Error('대화 범위를 확인해 주세요.')
     return { id, updated, start, ...page }
   }
-  private previousScene(id: string, botId: string, start: number, messages: Turn[], openingNames?: NameRange[]) {
+  private previousScene(
+    id: string,
+    botId: string,
+    start: number,
+    messages: Turn[],
+    openingNames?: NameRange[],
+  ) {
     const { components, stateWidget } = this.bot(botId)
     const name = stateWidget?.name ?? 'Status'
     if (!components.some((c) => c.name === name) || sceneStatus(messages, components, name, widgetInputs))
@@ -704,6 +733,29 @@ export class Store {
   }
   recordingExclusions(id: string) {
     return new Set([...this.formerPersonaNames(id), ...excludedNames(this.db, id)])
+  }
+  characterExclusions(id: string) {
+    const { updated, prefs } = this.roomSettings(id)
+    return {
+      updated,
+      enabled: prefs.autoRegisterCharacters !== false,
+      names: [...excludedNames(this.db, id)],
+    }
+  }
+  releaseCharacterExclusions(id: string, updated: number, names: string[]) {
+    this.write(() => {
+      const remaining = excludedNames(this.db, id)
+      if (
+        !this.roomUnchanged({ id, updated }) ||
+        !names.length ||
+        names.some((name) => !remaining.delete(name))
+      )
+        throw new SaveConflict('대화 또는 기억이 변경되었습니다. 최신 기록을 확인해 주세요.')
+      // Never rewrite editable preferences, former personas, or existing cast.
+      this.db
+        .prepare("UPDATE rooms SET prefs=json_set(prefs,'$.excludedAutoNames',json(?)),updated=? WHERE id=?")
+        .run(JSON.stringify([...remaining]), Math.max(Date.now(), updated + 1), id)
+    })
   }
   roomSettings(id: string) {
     const row = this.db.prepare('SELECT bot_id,title,updated,prefs FROM rooms WHERE id=?').get(id)
@@ -746,15 +798,17 @@ export class Store {
     const saved = readPrefs(String(prefs))
     const last = rows.at(-1)
     const selected = last && page.answerVersions?.[last.id]
-    const latest = selected?.edited ? undefined : this.db
-      .prepare(
-        `SELECT body FROM token_receipts
+    const latest = selected?.edited
+      ? undefined
+      : this.db
+          .prepare(
+            `SELECT body FROM token_receipts
       WHERE room_id=? AND json_extract(body,'$.kind') IN ('chat','retry')
       AND (? IS NULL OR json_extract(body,'$.answerVersionId')=?)
       AND json_extract(body,'$.detached') IS NOT TRUE
       AND json_extract(body,'$.failed') IS NOT TRUE ORDER BY id DESC LIMIT 1`,
-      )
-      .get(id, selected?.id ?? null, selected?.id ?? null)
+          )
+          .get(id, selected?.id ?? null, selected?.id ?? null)
     const receipt: TokenReceipt | undefined = latest && JSON.parse(String(latest.body))
     const visible = receipt?.usage.visible ?? receipt?.estimatedVisible
     const memory = readMemory(this.db, id, String(summary))
@@ -823,6 +877,7 @@ export class Store {
         throw new SaveConflict('대화가 변경되었습니다. 다시 확인해 주세요.')
       const replay = manualReplay(this.db, room.id, pos)
       this.replaceAfter(room.id, pos, [answer], scope)
+      this.db.prepare('DELETE FROM unread_answers WHERE room_id=?').run(room.id)
       finishAnswer(this.db, pair.answerId, versionId)
       const after = this.room(room.id)
       // Rebase on the cleaned state so removed guests cannot regain stale IDs.
@@ -904,7 +959,9 @@ export class Store {
         )
         .run(id, source.id)
       const history = this.db
-        .prepare('SELECT id,date,note,value,pos FROM versions WHERE owner=? AND pos BETWEEN 0 AND ? ORDER BY id')
+        .prepare(
+          'SELECT id,date,note,value,pos FROM versions WHERE owner=? AND pos BETWEEN 0 AND ? ORDER BY id',
+        )
         .all('room:' + source.id, count)
       const put = this.db.prepare('INSERT INTO versions(owner,date,note,value,pos) VALUES(?,?,?,?,?)')
       const copied = new Map<number, number>()
@@ -913,10 +970,15 @@ export class Store {
         const row = put.run('room:' + id, v.date, v.note, stringify(snapshot), v.pos)
         copied.set(Number(v.id), Number(row.lastInsertRowid))
       }
-      const manual = this.db.prepare(`SELECT m.* FROM manual_memory_edits m JOIN versions v ON v.id=m.revision
-        WHERE v.owner=? AND v.pos BETWEEN 0 AND ?`).all('room:'+source.id,count)
+      const manual = this.db
+        .prepare(
+          `SELECT m.* FROM manual_memory_edits m JOIN versions v ON v.id=m.revision
+        WHERE v.owner=? AND v.pos BETWEEN 0 AND ?`,
+        )
+        .all('room:' + source.id, count)
       for (const m of manual)
-        this.db.prepare('INSERT INTO manual_memory_edits(revision,previous) VALUES(?,?)')
+        this.db
+          .prepare('INSERT INTO manual_memory_edits(revision,previous) VALUES(?,?)')
           .run(copied.get(Number(m.revision))!, copied.get(Number(m.previous)) ?? null)
       retainDiscoveries(this.db, { ...source, id }, completedTurns(source.messages, count))
     } else this.version('room:' + id, '첫 장면', memory)
@@ -1075,12 +1137,20 @@ export class Store {
     }
     return this.write(() => {
       writeMemory(this.db, room.id, snapshot)
-      recordChunks(this.db, room, chunks.map(({ discoveries: _, ...chunk }) => chunk))
+      recordChunks(
+        this.db,
+        room,
+        chunks.map(({ discoveries: _, ...chunk }) => chunk),
+      )
       this.db.prepare('UPDATE rooms SET updated=max(updated+1,?) WHERE id=?').run(Date.now(), room.id)
       const revision = this.version(owner, note, snapshot, position)
       if (source === 'manual' || source === 'replay') {
-        this.db.prepare(`INSERT INTO manual_memory_edits(revision,previous)
-          SELECT ?,max(id) FROM versions WHERE owner=? AND pos>=0 AND id<?`).run(revision,owner,revision)
+        this.db
+          .prepare(
+            `INSERT INTO manual_memory_edits(revision,previous)
+          SELECT ?,max(id) FROM versions WHERE owner=? AND pos>=0 AND id<?`,
+          )
+          .run(revision, owner, revision)
         if (source === 'manual') keepManualLinks(this.db, room, snapshot.memory)
       }
       if (source === 'model' && chunks.some((c) => c.discoveries?.length))

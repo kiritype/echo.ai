@@ -17,6 +17,10 @@ import {
 import { characterNameKey, type Bot, type Prefs, type Room, type Settings } from '../../../shared/types.ts'
 import { isSpeakerFormat } from '../../../shared/chat/speakers.ts'
 import { sessionDraft } from './sessionDraft.ts'
+import { roomSettings } from '../../../shared/models/roomModels.ts'
+import { RoomModels } from './RoomModels.tsx'
+import { SettingsScope } from './SettingsScope.tsx'
+import { roomModelIssue } from './roomModelEdits.ts'
 import { mergeSession } from '../roomDraft.ts'
 import { OutputSettings, outputLimits } from './OutputSettings.tsx'
 import { MemorySettings } from './MemorySettings.tsx'
@@ -28,6 +32,7 @@ import { PersonaSettings } from './PersonaSettings.tsx'
 import { NoteSettings } from './NoteSettings.tsx'
 import { GeneralSettings } from './GeneralSettings.tsx'
 import { SettingsTransfer } from '../../settings/SettingsTransfer.tsx'
+import { RouteLink } from '../../shared/ui/RouteLink.tsx'
 import { roomSection, roomTabs, type Panel, type RoomTab, type SessionTab } from './sessionTypes.ts'
 import { ReadingSettings } from './ReadingSettings.tsx'
 import { SceneOverview } from './SceneOverview.tsx'
@@ -67,6 +72,9 @@ const icons = {
 }
 const shortLabels = (): Partial<Record<RoomTab, string>> => ({
   reading: t('session.tabs.readingShort'),
+  output: t('session.tabs.outputShort'),
+  general: t('session.tabs.manageShort'),
+  cast: t('session.tabs.castShort'),
   memory: t('common.memory'),
 })
 const tabs = Object.keys(roomTabs) as RoomTab[]
@@ -74,7 +82,7 @@ const tabs = Object.keys(roomTabs) as RoomTab[]
 export function SessionPanel({
   room,
   bot,
-  settings,
+  settings: defaults,
   active,
   setActive,
   cast,
@@ -100,6 +108,7 @@ export function SessionPanel({
     [draft, room],
   )
   const { prefs, title } = merged ?? draft?.value ?? room
+  const settings = useMemo(() => roomSettings(defaults, prefs), [defaults, prefs])
   const [busy, setBusy] = useState<MessageKey | ''>('')
   const [error, setError] = useFeedback()
   const file = useRef<HTMLInputElement>(null)
@@ -126,9 +135,10 @@ export function SessionPanel({
     if (dirty) container.current?.querySelector('.sp-body :focus')?.scrollIntoView({ block: 'nearest' })
   }, [dirty])
   useLayoutEffect(() => {
-    if (active === 'tier' || active === 'searchChat') {
+    if (active === 'tier' || active === 'searchChat' || active === 'memoryOutput') {
       const option = container.current?.querySelector<HTMLElement>('[data-option="' + active + '"]')
       if (option) {
+        if (active === 'memoryOutput') option.closest('details')?.setAttribute('open', '')
         option.scrollIntoView({ block: 'start' })
         option.focus({ preventScroll: true })
         return
@@ -172,6 +182,13 @@ export function SessionPanel({
     if (busy) return
     if (next && !dirty) return open(next)
     if (locked || stale) return
+    const issue = roomModelIssue(settings, prefs, room.prefs)
+    if (issue) {
+      setActive('output')
+      setError(issue)
+      container.current?.querySelector('.room-models')?.scrollIntoView({ block: 'start' })
+      return
+    }
     if (!isSpeakerFormat(prefs.speakerFormat ?? '')) {
       setActive('reading')
       setError('library.speakerPatternHint')
@@ -230,13 +247,10 @@ export function SessionPanel({
   }
 
   function link(panel: Panel, label: string, icon: ReactNode, hint?: string) {
-    return (
-      <button
-        type="button"
-        className="sp-link"
-        disabled={(dirty && (locked || stale)) || (locked && (panel === 'memory' || panel === 'relations'))}
-        onClick={() => save(panel)}
-      >
+    const disabled =
+      !!busy || !!(dirty && (locked || stale)) || !!(locked && (panel === 'memory' || panel === 'relations'))
+    const content = (
+      <>
         {icon}
         <span>
           <strong>{label}</strong>
@@ -244,6 +258,23 @@ export function SessionPanel({
         </span>
         {dirty && <small>{t('session.panel.saveAndContinue')}</small>}
         <ChevronRight size={15} />
+      </>
+    )
+    if (panel === 'settings' || panel === 'connections' || panel === 'prompts' || panel === 'labs') {
+      return (
+        <RouteLink
+          className="sp-link"
+          disabled={disabled || !!locked}
+          to={'settings/' + (panel === 'settings' ? 'models' : panel)}
+          activate={() => save(panel)}
+        >
+          {content}
+        </RouteLink>
+      )
+    }
+    return (
+      <button type="button" className="sp-link" disabled={disabled} onClick={() => save(panel)}>
+        {content}
       </button>
     )
   }
@@ -347,6 +378,7 @@ export function SessionPanel({
         )}
         {active === 'reading' && <ReadingSettings prefs={prefs} edit={edit} workFormat={bot.speakerFormat} />}
         {active === 'cast' && cast}
+        {section === 'output' && <RoomModels {...editor} defaults={defaults} />}
         {section === 'output' && (
           <OutputSettings
             {...editor}
@@ -379,6 +411,9 @@ export function SessionPanel({
         )}
         {active === 'general' && (
           <>
+            <div className="sp-card">
+              <SettingsScope {...editor} defaults={defaults} bot={bot} go={setActive} />
+            </div>
             <SettingsTransfer
               scope="room"
               settings={settings}

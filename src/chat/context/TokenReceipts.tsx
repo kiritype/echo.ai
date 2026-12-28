@@ -570,7 +570,7 @@ export function ReceiptDetails({
       {single?.memoryFailure && (
         <div className="error">
           {t(memoryOutputMessages[single.memoryFailure])}{' '}
-          <a href="#settings/models/memory-output">{t('chat.memoryModelSettings')}</a>
+          {roomId && <a href={'#chat/' + roomId + '/memory-output'}>{t('chat.memoryModelSettings')}</a>}
         </div>
       )}
       {single && single.kind !== 'memory' && (

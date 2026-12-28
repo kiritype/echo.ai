@@ -154,7 +154,7 @@
   .workspace.chat-mode .top .brand {
     display: none;
   }
-  .workspace .top .resource-nav button {
+  .workspace .top .resource-nav :is(button, a) {
     padding-inline: 5px;
   }
 }

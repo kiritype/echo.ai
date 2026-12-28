@@ -171,7 +171,7 @@
   gap: clamp(14px, 1.3vw, 24px);
 }
 .work-card {
-  --cover-ratio: 2.05;
+  --cover-ratio: 1;
   position: relative;
   overflow: hidden;
   border: 1px solid var(--line);
@@ -260,7 +260,7 @@
   gap: 7px;
   padding: 0 12px 12px;
 }
-.work-buttons button {
+.work-buttons :is(button, a) {
   padding-inline: 13px;
   min-height: 38px;
   border: 1px solid var(--line);
@@ -273,7 +273,7 @@
   background: var(--tint);
   border-color: transparent;
 }
-.work-buttons button:hover {
+.work-buttons :is(button, a):hover {
   border-color: var(--accent);
   color: var(--accent);
 }
@@ -332,7 +332,7 @@
     gap: 5px;
     padding: 0 8px 9px;
   }
-  .work-buttons button {
+  .work-buttons :is(button, a) {
     padding-inline: 8px;
     font-size: 13px;
     gap: 4px;
@@ -426,9 +426,6 @@
     grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 12px;
   }
-  .work-card {
-    --cover-ratio: 1.85;
-  }
   .work-info {
     top: calc(100cqw / var(--cover-ratio) + 6px);
     right: 2px;
@@ -444,7 +441,7 @@
     height: 38px;
     width: 38px;
   }
-  .work-buttons button {
+  .work-buttons :is(button, a) {
     min-height: 40px;
   }
 }

@@ -17,6 +17,7 @@ import {
 import type { SessionDrawer } from './session/useSessionDrawer.ts'
 import type { Panel } from './session/sessionTypes.ts'
 import { RouterBalance } from '../app/RouterBalance.tsx'
+import { RouteLink } from '../shared/ui/RouteLink.tsx'
 
 type Props = {
   turns?: number
@@ -60,18 +61,19 @@ export function ChatHeader({
         <Menu size={19} />
         {!!pendingJobs && <span className="update-dot" aria-label={t('app.activeTaskCount', pendingJobs)} />}
       </button>
-      <button
+      <RouteLink
+        to="home"
         className="brand chat-home"
         title={t('navigation.chatList')}
         aria-label={t('navigation.chatList')}
-        onClick={() => open('rooms')}
+        activate={() => open('rooms')}
       >
         <ArrowLeft size={18} />
         <img src="/echo.svg" alt="" />
         <span>
           echo<span>.ai</span>
         </span>
-      </button>
+      </RouteLink>
       <button
         className="room-title"
         title={t('chat.openRoomSettings')}
