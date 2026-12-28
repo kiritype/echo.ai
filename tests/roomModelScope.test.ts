@@ -105,6 +105,15 @@ test('scope comparison uses the active room and new-chat defaults without exposi
     )
     for (const key of ['scope.newRoom', 'scope.shared', 'scope.workCopy', 'scope.roomCopy', 'scope.title'])
       assert.ok(panel.includes(translate(key)), lang + ' ' + key)
+    const copied = translate('scope.workCopy')
+    assert.ok(copied.includes(translate('session.shortcuts.thisChat')), lang + ' room-local copy')
+    for (const active of ['output', 'memory']) {
+      const prefs = { ...room.prefs, loreBudget: 777, summaryGuide: 'edited' }
+      const editor = renderToStaticMarkup(
+        createElement(SessionPanel, { room: { ...room, prefs }, settings: defaults, active, bot: seeds[0] }),
+      )
+      assert.ok(editor.includes(copied), lang + ' ' + active)
+    }
     assert.match(panel, /story-a/)
     assert.match(panel, /story-b/)
     assert.match(panel, /memory-b/)

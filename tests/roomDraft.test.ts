@@ -6,6 +6,9 @@ import type { MemorySnapshot } from '../shared/types.ts'
 import { ConflictError } from '../src/shared/api/api.ts'
 import { latestRoom, mergeGuests, mergeMemory, mergeSession, saveRoomEdit } from '../src/chat/roomDraft.ts'
 import { sessionDraft } from '../src/chat/session/sessionDraft.ts'
+import { selectModel } from '../shared/models/modelChoices.ts'
+import { connectedSettings } from '../shared/models/modelRoutes.ts'
+import { defaultRoomModels, roomSettings } from '../shared/models/roomModels.ts'
 import { vertexUrl } from '../shared/models/vertexTarget.ts'
 
 function fixture() {
@@ -44,6 +47,31 @@ test('a settings draft keeps other notes, title, participants and new defaults a
   assert.ok(off)
   assert.equal(sessionDraft(room, off, { autoRegisterCharacters: true }), undefined)
   assert.equal(sessionDraft(room, undefined, { useWorkTitle: false })?.prefs.useWorkTitle, false)
+})
+
+test('returning to the saved local model clears an unchanged draft without masking other edits', (t) => {
+  const db = new Store(':memory:')
+  t.after(() => db.db.close())
+  db.saveBot(seeds[0])
+  const base = connectedSettings(db.settings)
+  db.saveSettings({ ...base, chat: { ...base.chat, model: 'first' }, separate: false })
+  const room = db.start(seeds[0])
+  const settings = connectedSettings(db.settings)
+  const connectionId = settings.chat.connectionId!
+  const second = defaultRoomModels(selectModel(settings, 'chat', { connectionId, model: 'second' }))
+  const draft = sessionDraft(room, undefined, { models: second })!
+  const next = connectedSettings(roomSettings(settings, draft.prefs))
+  const models = defaultRoomModels(selectModel(next, 'chat', { connectionId, model: 'first' }))
+  assert.equal(sessionDraft(room, draft, { models }), undefined)
+  const withNote = sessionDraft(room, draft, { models, note: 'keep' })!
+  assert.equal(withNote.prefs.note, 'keep')
+  assert.deepEqual(withNote.prefs.models, room.prefs.models)
+  for (const patch of [
+    { memorySize: models.memorySize + 1 },
+    { externalConsent: 'changed' },
+    { chat: { ...models.chat, disableReasoning: true } },
+  ])
+    assert.ok(sessionDraft(room, draft, { models: { ...models, ...patch } }))
 })
 
 test('turning Vertex search on then off clears an otherwise unchanged room draft', () => {

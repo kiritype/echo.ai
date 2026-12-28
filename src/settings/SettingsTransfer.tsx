@@ -1,7 +1,7 @@
 import { t, locale, localizeMessage } from '../i18n/index.ts'
 import { useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { ArrowLeftRight, Download, FileUp } from 'lucide-react'
+import { ArrowLeftRight, Download, FileUp, RotateCcw } from 'lucide-react'
 import { cacheModels } from '../../shared/models/modelCatalog.ts'
 import type { Bot, Prefs, Settings } from '../../shared/types.ts'
 import { intervalLabel } from '../chat/memory/memorySchedule.ts'
@@ -27,7 +27,12 @@ type Target = { settings: Settings; disabled?: boolean } & (
       catalogs: Parameters<typeof cacheModels>[1]
       edit: (patch: ReturnType<typeof globalPatch>) => void
     }
-  | { scope: 'room'; prefs: Prefs; work?: Bot['roomDefaults']; edit: (patch: Partial<Prefs>) => void }
+  | {
+      scope: 'room'
+      prefs: Prefs
+      work?: Bot['roomDefaults']
+      edit: (patch: Partial<Prefs>) => void
+    }
 )
 type Group = [string, [SettingKey, string, string?][]]
 const globalFields = (): Group[] => [
@@ -321,7 +326,7 @@ function TransferBody({ target, mode, close }: { target: Target; mode: Mode; clo
               {t(
                 'settings.transfer.pendingChanges',
                 changes,
-                scope === 'global' ? t('settings.save.applySettings') : t('common.save'),
+                scope === 'global' ? t('globalSettings.save') : t('session.panel.saveRoom'),
               )}
             </small>
           )}
@@ -360,15 +365,43 @@ export function SettingsTransfer(target: Target) {
   const close = () => setMode(undefined)
   return (
     <>
-      <button
-        type="button"
-        className="secondary transfer-open"
-        disabled={target.disabled}
-        onClick={() => setMode('export')}
-      >
-        <ArrowLeftRight size={16} />
-        {t('settings.transfer.title')}
-      </button>
+      {target.scope === 'global' ? (
+        <div className="stack">
+          {modes().map(([id, title]) => {
+            const [Icon, hint] = (
+              {
+                export: [Download, 'settings.transfer.exportHint'],
+                import: [FileUp, 'settings.transfer.importHint'],
+                reset: [RotateCcw, 'settings.transfer.resetGlobalHint'],
+              } as const
+            )[id]
+            return (
+              <section key={id} className="ai-card ai-line">
+                <button
+                  type="button"
+                  className="secondary"
+                  disabled={target.disabled}
+                  onClick={() => setMode(id)}
+                >
+                  <Icon size={16} />
+                  {title}
+                </button>
+                <small>{t(hint)}</small>
+              </section>
+            )
+          })}
+        </div>
+      ) : (
+        <button
+          type="button"
+          className="secondary transfer-open"
+          disabled={target.disabled}
+          onClick={() => setMode('export')}
+        >
+          <ArrowLeftRight size={16} />
+          {t('settings.transfer.title')}
+        </button>
+      )}
       {mode &&
         createPortal(
           <Modal

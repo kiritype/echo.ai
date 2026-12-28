@@ -1,4 +1,13 @@
-import { Cable, ChevronRight, FlaskConical, ListChecks, Settings2, TextQuote } from 'lucide-react'
+import {
+  BookOpen,
+  Cable,
+  ChevronRight,
+  Coins,
+  FlaskConical,
+  ListChecks,
+  Settings2,
+  TextQuote,
+} from 'lucide-react'
 import { defaultCostDisplay } from '../../../shared/models/costDisplay.ts'
 import { roomLabs, labEnabled } from '../../../labs/registry.ts'
 import {
@@ -23,10 +32,16 @@ import { t, locale } from '../../i18n/index.ts'
 import { reasoningLabels } from '../../shared/ui/reasoningLabels.ts'
 import { intervalLabel } from '../memory/memorySchedule.ts'
 import { routerEngineLabel } from './routerEngineLabel.ts'
+import { modelTemperature } from './roomModelEdits.ts'
+import { modelSource, sourceLabel } from './ScopeBadge.tsx'
 import { Disclosure } from './SessionControls.tsx'
 import { roomTabs, type RoomTab, type RoomSettingsEditor } from './sessionTypes.ts'
 
-type Props = RoomSettingsEditor & { bot: Bot; defaults: Settings; go: (value: RoomTab) => void }
+type Props = RoomSettingsEditor & {
+  bot: Bot
+  defaults: Settings
+  go: (value: RoomTab, target?: string) => void
+}
 const num = (value: number) => value.toLocaleString(locale())
 const state = (on: boolean) => t(on ? 'common.enabled' : 'common.off')
 const length = (value: string) => (value ? t('scope.length', num(value.length)) : t('common.none'))
@@ -92,12 +107,30 @@ export function SettingsScope({ prefs, settings: s, defaults, go, bot, link }: P
       ' · ' +
       t('session.output.temperature') +
       ' ' +
-      (settings.separate ? m.temperature : memoryDefaults.temperature)
+      (modelTemperature(m)
+        ? t('scope.modelDefault')
+        : settings.separate
+          ? m.temperature
+          : memoryDefaults.temperature)
     )
   }
-  function row(tab: RoomTab, title: string, value: string, source = fixed, original?: string) {
+  function row(
+    tab: RoomTab,
+    target: string,
+    title: string,
+    value: string,
+    source = fixed,
+    original?: string,
+  ) {
     return (
-      <button key={title} type="button" className="scope-line" onClick={() => go(tab)}>
+      <button
+        key={target}
+        type="button"
+        className="scope-line"
+        data-scope-tab={tab}
+        data-scope-jump={target}
+        onClick={() => go(tab, target)}
+      >
         <span>
           <strong>{title}</strong>
           <small>{source}</small>
@@ -110,14 +143,14 @@ export function SettingsScope({ prefs, settings: s, defaults, go, bot, link }: P
       </button>
     )
   }
-  const fromModel = (custom: boolean, other: boolean) =>
-    custom ? fixed : other ? t('scope.inactive') : t('scope.modelDefault')
+  const fixedTemperature = modelTemperature(s.chat)
   return (
     <Disclosure title={t('scope.title')} icon={<ListChecks size={16} />}>
       <small>{t('scope.guide')}</small>
       <div className="scope-lines">
         {row(
           'output',
+          'chatModel',
           t('model.picker.chatModel'),
           modelLabel(s, 'chat'),
           fixed,
@@ -125,6 +158,7 @@ export function SettingsScope({ prefs, settings: s, defaults, go, bot, link }: P
         )}
         {row(
           'output',
+          'memoryModel',
           t('common.memoryAndRelationships'),
           modelLabel(s, 'memory'),
           fixed,
@@ -132,27 +166,41 @@ export function SettingsScope({ prefs, settings: s, defaults, go, bot, link }: P
         )}
         {row(
           'output',
+          'inputLimit',
           t('context.budget.inputLimit'),
           num(Math.min(input ?? s.contextSize, cap.maxInput ?? Infinity)),
-          fromModel(input != null, !!prefs.inputLimit),
+          sourceLabel(modelSource(input != null, !!prefs.inputLimit)),
           base + ' · ' + num(defaults.contextSize),
         )}
         {row(
           'output',
-          t('session.output.totalLimit') + ' · ' + t('session.output.temperature'),
-          num(prefs.maxTokens) + ' · ' + prefs.temperature,
+          'maxTokens',
+          t('session.output.totalLimit'),
+          num(prefs.maxTokens),
           fixed,
-          base + ' · ' + num(defaults.chat.maxTokens) + ' · ' + defaults.chat.temperature,
+          base + ' · ' + num(defaults.chat.maxTokens),
         )}
         {row(
           'output',
+          'temperature',
+          t('session.output.temperature'),
+          fixedTemperature ? unsupported : String(prefs.temperature),
+          fixedTemperature ? t('scope.modelDefault') : fixed,
+          base +
+            ' · ' +
+            (modelTemperature(defaults.chat) ? t('scope.modelDefault') : defaults.chat.temperature),
+        )}
+        {row(
+          'output',
+          'reasoning',
           t('session.reasoning.effort'),
           level({ ...s.chat, ...effort }),
-          fromModel(!!effort, !!prefs.reasoning),
+          sourceLabel(modelSource(!!effort, !!prefs.reasoning)),
           base + ' · ' + level(defaults.chat),
         )}
         {row(
           'output',
+          'memoryOutput',
           t('scope.memoryOptions'),
           budget(s) + ' · ' + level(memory),
           fixed,
@@ -160,12 +208,14 @@ export function SettingsScope({ prefs, settings: s, defaults, go, bot, link }: P
         )}
         {row(
           'output',
+          'tier',
           t('session.tier.title'),
           t('common.chat') + ' ' + tier('chat') + ' · ' + t('common.memory') + ' ' + tier('memory'),
         )}
-        {row('output', t('session.search.title'), search)}
+        {row('output', 'searchChat', t('session.search.title'), search)}
         {row(
           'output',
+          'cache',
           t('session.cache.title'),
           cache === 'prefix'
             ? t('session.cache.fixedPrefix')
@@ -176,9 +226,31 @@ export function SettingsScope({ prefs, settings: s, defaults, go, bot, link }: P
                   ? t('session.cache.automatic')
                   : t('common.off')
                 : unsupported,
+          prefs.promptCache && !cache ? t('scope.inactive') : fixed,
+        )}
+        {row(
+          'output',
+          'continuePrompt',
+          t('session.input.continuePrompt'),
+          length(prefs.continuePrompt ?? t('chat.defaultContinuePrompt')),
+          prefs.continuePrompt == null ? t('common.default') : fixed,
+        )}
+        {row('output', 'guidance', t('session.output.guidance'), length(prefs.guidance))}
+        {row(
+          'output',
+          'noImpersonation',
+          t('session.output.preventImpersonation'),
+          state(prefs.noImpersonation),
         )}
         {row(
           'memory',
+          'autoRegisterCharacters',
+          t('session.cast.autoRegister'),
+          state(prefs.autoRegisterCharacters !== false),
+        )}
+        {row(
+          'memory',
+          'memoryInterval',
           t('session.schedule.autoInterval'),
           intervalLabel(memoryInterval(prefs, s)),
           prefs.memoryInterval === undefined ? shared : fixed,
@@ -186,6 +258,7 @@ export function SettingsScope({ prefs, settings: s, defaults, go, bot, link }: P
         )}
         {row(
           'memory',
+          'memoryPromptOverride',
           t('session.instructions.memoryPrompt'),
           length(prefs.memoryPromptOverride ?? s.memoryPrompt),
           prefs.memoryPromptOverride == null ? shared : fixed,
@@ -193,6 +266,7 @@ export function SettingsScope({ prefs, settings: s, defaults, go, bot, link }: P
         )}
         {row(
           'memory',
+          'relationPromptOverride',
           t('session.instructions.relationshipPrompt'),
           length(prefs.relationPromptOverride ?? s.relationPrompt),
           prefs.relationPromptOverride == null ? shared : fixed,
@@ -200,6 +274,7 @@ export function SettingsScope({ prefs, settings: s, defaults, go, bot, link }: P
         )}
         {row(
           'reading',
+          'speakerFormat',
           t('settings.fields.speakerFormat'),
           (prefs.speakerFormat ?? bot.speakerFormat) || t('common.off'),
           prefs.speakerFormat == null ? work : fixed,
@@ -207,6 +282,7 @@ export function SettingsScope({ prefs, settings: s, defaults, go, bot, link }: P
         )}
         {row(
           'output',
+          'loreBudget',
           t('session.output.loreBudget'),
           num(prefs.loreBudget),
           t('scope.workCopy'),
@@ -214,6 +290,7 @@ export function SettingsScope({ prefs, settings: s, defaults, go, bot, link }: P
         )}
         {row(
           'memory',
+          'summaryGuide',
           t('memory.extraInstructions'),
           length(prefs.summaryGuide),
           t('scope.workCopy'),
@@ -221,19 +298,26 @@ export function SettingsScope({ prefs, settings: s, defaults, go, bot, link }: P
         )}
         {row(
           'cast',
+          'cast',
           roomTabs.cast,
           t('scope.castCount', bot.characters.length, prefs.guestCharacters?.length ?? 0),
         )}
-        {row('persona', roomTabs.persona, prefs.userName, t('scope.roomCopy'))}
+        {row('persona', 'persona', roomTabs.persona, prefs.userName, t('scope.roomCopy'))}
         {row(
           'notes',
+          'notes',
           roomTabs.notes,
-          t('scope.notes', prefs.notes.filter((n) => n.enabled).length, prefs.notes.length),
+          t(
+            'scope.notes',
+            prefs.notes.filter((n) => n.enabled).length + Number(!!prefs.note),
+            prefs.notes.length + Number(!!prefs.note),
+          ),
           t('scope.roomCopy'),
         )}
-        {row('reading', roomTabs.reading, prefs.fontSize + ' px · ' + prefs.lineHeight)}
+        {row('reading', 'reading', roomTabs.reading, prefs.fontSize + ' px · ' + prefs.lineHeight)}
         {row(
           'memory',
+          'searchMode',
           t('settings.fields.searchMode'),
           prefs.historyTurns === 0 || !(prefs.recall ?? defaultRecall).enabled
             ? t('common.off')
@@ -241,9 +325,16 @@ export function SettingsScope({ prefs, settings: s, defaults, go, bot, link }: P
               ? t('context.recall.hybridMode')
               : t('common.keywords'),
         )}
+        {row(
+          'general',
+          'externalImages',
+          t('session.general.externalImages'),
+          state(prefs.externalImages !== false),
+        )}
         {roomLabs.map(({ id, name }) =>
           row(
             'general',
+            'lab-' + id,
             t(name),
             state(labEnabled(s, id, prefs)),
             prefs.labs?.[id] == null ? shared : fixed,
@@ -251,12 +342,10 @@ export function SettingsScope({ prefs, settings: s, defaults, go, bot, link }: P
           ),
         )}
       </div>
-      <strong>
-        {shared} · {t('navigation.settings')}
-      </strong>
+      <strong>{t('navigation.settings')}</strong>
       {link(
         'connections',
-        t('settings.navigation.connections'),
+        t('globalSettings.connections'),
         <Cable size={16} />,
         t(
           'scope.catalog',
@@ -267,8 +356,14 @@ export function SettingsScope({ prefs, settings: s, defaults, go, bot, link }: P
       )}
       {link(
         'settings',
-        t('settings.navigation.models') + ' · ' + t('settings.cost.title'),
+        t('settings.navigation.models'),
         <Settings2 size={16} />,
+        base + ' · ' + modelLabel(defaults, 'chat'),
+      )}
+      {link(
+        'costs',
+        t('settings.cost.title'),
+        <Coins size={16} />,
         cost.currency +
           ' · ' +
           t('settings.fields.exchangeRate') +
@@ -285,6 +380,12 @@ export function SettingsScope({ prefs, settings: s, defaults, go, bot, link }: P
         t('settings.navigation.prompts'),
         <TextQuote size={16} />,
         t('settings.prompts.platform') + ' · ' + length(s.platformPrompt),
+      )}
+      {link(
+        'schedule',
+        t('globalSettings.memory'),
+        <BookOpen size={16} />,
+        shared + ' · ' + intervalLabel(s.interval),
       )}
       {link(
         'labs',

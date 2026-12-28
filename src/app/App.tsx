@@ -29,7 +29,7 @@ import { quickProviders } from '../settings/models/ProviderMark.tsx'
 import { ConflictError, request, errorText } from '../shared/api/api.ts'
 import { CostDisplayProvider } from '../shared/ui/CostDisplay.tsx'
 import { Navigation, isResource, resolveHash } from './Navigation.tsx'
-import { isSettingsTab, type SettingsTab } from '../settings/SettingsNavigation.tsx'
+import { isSettingsTab, type SettingsLocation } from '../settings/SettingsNavigation.tsx'
 import { SettingsPanel } from '../settings/SettingsPanel.tsx'
 import { LabProvider } from '../settings/labs/LabContext.tsx'
 import { AppMenu } from './Program.tsx'
@@ -99,6 +99,7 @@ export function App() {
   const [roomError, setRoomError] = useState('')
   const [roomAttempt, retryRoom] = useState(0)
   const [route, setRoute] = useState(() => fromHash(remote).path)
+  const [resumeSettings, setResumeSettings] = useState(() => location.hash === '#settings')
   const path = useRef(route)
   const [drawer, toggle] = useState(false)
   const [dark, theme] = useState(() => readDevicePreference('echo-theme') === 'dark')
@@ -133,7 +134,7 @@ export function App() {
   const chatMode = isRoom(route)
   const resources = isResource(page)
   const home = !chatMode && !configuring && !usage && !editing && !resources
-  const tab = isSettingsTab(id) ? id : 'models'
+  const tab = id === 'list' || isSettingsTab(id) ? id : 'models'
   const card = library?.bots.find((b) => b.id === (editing ? id : room?.botId))
   const { work: bot, pending: loadingWork, refreshError } = useWork(card, editing ? 'edit' : 'chat')
   const editorBot = editing
@@ -183,6 +184,7 @@ export function App() {
     run(refresh)
     const refreshSettings = () => run(refresh)
     const move = () => {
+      const resume = location.hash === '#settings'
       const { path: next, dialog } = fromHash(remote)
       const previous = path.current
       if (location.hash && location.hash !== '#' + next) history.replaceState(null, '', '#' + next)
@@ -194,6 +196,7 @@ export function App() {
           return
         }
       }
+      if (next.startsWith('settings/')) setResumeSettings(resume)
       if (withinSettings) {
         // Keep the settings component and its draft mounted across tabs, including browser back/forward.
         path.current = next
@@ -314,8 +317,8 @@ export function App() {
   function homePage() {
     navigate('home')
   }
-  function openSettings(section: SettingsTab = 'models') {
-    navigate('settings/' + section)
+  function openSettings(section?: SettingsLocation) {
+    navigate(section ? 'settings/' + section : 'settings')
   }
   function start(b?: Pick<Bot, 'id'>) {
     show(undefined)
@@ -573,7 +576,7 @@ export function App() {
             </button>
             {!configuring && (
               <RouteLink
-                to="settings/models"
+                to="settings"
                 className="icon"
                 title={t('navigation.settings')}
                 activate={() => openSettings()}
@@ -658,6 +661,7 @@ export function App() {
             library={library}
             onSave={update}
             tab={tab}
+            resume={resumeSettings}
             onDirty={setSettingsDirty}
             onSaving={setSavingSettings}
             pending={pending.length > 0}

@@ -1,0 +1,50 @@
+.session-panel .sp-scope > .sp-section {
+  border-top: none;
+}
+.session-panel .scope-source {
+  display: inline-block;
+  vertical-align: middle;
+  align-self: center;
+  max-width: 100%;
+  padding: 2px 6px;
+  margin-inline-start: 5px;
+  border-radius: 6px;
+  background: var(--tint);
+  color: var(--sp-ink);
+  font-size: 11px;
+  line-height: 1.4;
+  font-weight: 550;
+  overflow-wrap: anywhere;
+}
+.session-panel [data-scope-target='speakerFormat'] > .scope-source {
+  margin: 0 0 6px;
+}
+.session-panel .sp-search-mode .scope-source {
+  display: block;
+  width: fit-content;
+  margin: 3px 0 0;
+}
+@container (max-width: 345px) {
+  .session-panel .sp-search-mode {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 5px;
+  }
+  .session-panel .sp-search-mode .scope-source {
+    display: inline-block;
+    margin: 0 0 0 5px;
+  }
+}
+.session-panel .scope-source:is([data-scope-source='room'], [data-scope-source$='Copy']) {
+  background: color-mix(in srgb, var(--muted) 11%, transparent);
+  color: var(--text);
+}
+.session-panel [data-scope-target] {
+  scroll-margin-block: 12px;
+}
+.session-panel [data-scope-target]:focus,
+.session-panel [data-scope-target] :focus,
+.session-panel [data-scope-target] .sp-toggle input:focus + span,
+.session-panel .sp-toggle[data-scope-target] input:focus + span {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}

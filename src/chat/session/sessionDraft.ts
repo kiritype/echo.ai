@@ -1,6 +1,7 @@
 import type { Prefs, Room } from '../../../shared/types.ts'
 import { defaultParagraphSpacing } from '../../../shared/chat/reading.ts'
 import { sameValue } from '../../../shared/sameValue.ts'
+import { comparableModels } from '../../shared/modelDraft.ts'
 
 type Draft = Pick<Room, 'prefs' | 'title' | 'updated'>
 
@@ -29,6 +30,14 @@ export function sessionDraft(room: Draft, draft: Draft | undefined, patch: Parti
     title: title ?? before.title,
     prefs: { ...before.prefs, ...patch },
   }
+  // Keep the original snapshot even when there are other edits, so a later
+  // save or concurrent change does not treat a reverted picker as a model edit.
+  if (
+    patch.models &&
+    room.prefs.models &&
+    sameValue(comparableModels(patch.models), comparableModels(room.prefs.models))
+  )
+    next.prefs.models = room.prefs.models
   if (room.title === next.title && sameValue(comparable(room.prefs), comparable(next.prefs))) return
   return next
 }

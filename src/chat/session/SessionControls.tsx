@@ -1,6 +1,7 @@
 import { locale } from '../../i18n/index.ts'
 import type { ReactNode } from 'react'
 import { ChevronDown } from 'lucide-react'
+import { ScopeBadge, type ScopeSource } from './ScopeBadge.tsx'
 
 export function Slider({
   label,
@@ -13,6 +14,8 @@ export function Slider({
   detail,
   disabled,
   description,
+  target,
+  source,
   change,
 }: {
   label: string
@@ -25,15 +28,18 @@ export function Slider({
   detail?: string
   disabled?: boolean
   description?: string
+  target?: string
+  source?: ScopeSource
   change: (value: number) => void
 }) {
   const percent = Math.min(100, (100 * (value - min)) / Math.max(1, max - min))
   const reading = display ?? value.toLocaleString(locale()) + (unit && ' ' + unit)
   return (
-    <label className="sp-slider">
+    <label className="sp-slider" data-scope-target={target}>
       <span>
         <span>
           {label}
+          {source && <ScopeBadge source={source} />}
           {detail && <small>{detail}</small>}
         </span>
         <output>{reading}</output>
@@ -62,18 +68,23 @@ export function Toggle({
   hint,
   checked,
   disabled,
+  target,
+  source,
   change,
 }: {
   label: string
   hint?: string
   checked: boolean
   disabled?: boolean
+  target?: string
+  source?: ScopeSource
   change: (value: boolean) => void
 }) {
   return (
-    <label className="sp-toggle">
+    <label className="sp-toggle" data-scope-target={target}>
       <span>
         {label}
+        {source && <ScopeBadge source={source} />}
         {hint && <small>{hint}</small>}
       </span>
       <input
@@ -95,6 +106,7 @@ export function TextBox({
   placeholder,
   rows,
   max = 100000,
+  target,
   change,
 }: {
   label: string
@@ -102,10 +114,11 @@ export function TextBox({
   placeholder: string
   rows: number
   max?: number
+  target?: string
   change: (value: string) => void
 }) {
   return (
-    <label className="sp-textbox">
+    <label className="sp-textbox" data-scope-target={target}>
       <textarea
         aria-label={label}
         rows={rows}

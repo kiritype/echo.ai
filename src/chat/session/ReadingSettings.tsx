@@ -9,10 +9,12 @@ import {
 } from '../../../shared/chat/reading.ts'
 import type { Prefs } from '../../../shared/types.ts'
 import { SpeakerFormat } from '../../shared/ui/SpeakerFields.tsx'
+import { ScopeBadge } from './ScopeBadge.tsx'
 import type { SessionEditor } from './sessionTypes.ts'
 import './ReadingSettings.css'
 
 type StepProps = {
+  target?: string
   label: string
   min: number
   max: number
@@ -22,13 +24,13 @@ type StepProps = {
   change: (value: number) => void
 }
 
-function StepControl({ label, min, max, step, value, display, change }: StepProps) {
+function StepControl({ target, label, min, max, step, value, display, change }: StepProps) {
   function move(delta: number) {
     const next = Math.round((value + delta) * 100) / 100
     change(Math.max(min, Math.min(max, next)))
   }
   return (
-    <div className="reading-row" role="group" aria-label={label}>
+    <div className="reading-row" role="group" aria-label={label} data-scope-target={target}>
       <span>{label}</span>
       <output aria-label={label}>{display}</output>
       <button
@@ -97,6 +99,7 @@ export function ReadingSettings({ prefs, edit, workFormat }: SessionEditor & { w
       <h3>
         <Type size={15} aria-hidden="true" />
         {t('session.reading.textSettings')}
+        <ScopeBadge />
       </h3>
       <div className="sp-card reading-controls">
         <label className="reading-row">
@@ -111,6 +114,7 @@ export function ReadingSettings({ prefs, edit, workFormat }: SessionEditor & { w
           </select>
         </label>
         <StepControl
+          target="reading"
           label={t('session.reading.fontSize')}
           min={12}
           max={24}
@@ -190,7 +194,8 @@ export function ReadingSettings({ prefs, edit, workFormat }: SessionEditor & { w
           )
         })}
       </div>
-      <div className="sp-card">
+      <div className="sp-card" data-scope-target="speakerFormat">
+        <ScopeBadge source={prefs.speakerFormat == null ? 'work' : 'room'} />
         <SpeakerFormat
           room
           workFormat={workFormat}

@@ -26,23 +26,29 @@ export const roomTabs = {
   },
 } as const
 export type RoomTab = keyof typeof roomTabs
-export type SessionTab = RoomTab | 'scene' | 'receipts' | 'tier' | 'searchChat' | 'memoryOutput'
+export type SettingsTab = RoomTab | 'quick'
+export type SessionTab = SettingsTab | 'scene' | 'receipts' | 'tier' | 'searchChat' | 'memoryOutput'
 
 export function roomSection(tab: SessionTab) {
   return tab === 'tier' || tab === 'searchChat' || tab === 'memoryOutput' ? 'output' : tab
 }
 
+// The memory tool edits this room's records. Its schedule is a global setting.
+const settingsRoutes = {
+  settings: 'models',
+  connections: 'connections',
+  costs: 'costs',
+  prompts: 'prompts',
+  schedule: 'memory',
+  labs: 'labs',
+} as const
 export type Panel =
-  | 'settings'
-  | 'connections'
-  | 'prompts'
-  | 'labs'
-  | 'memory'
-  | 'rooms'
-  | 'context'
-  | 'relations'
-  | 'pdf'
-  | 'epub'
+  keyof typeof settingsRoutes | 'memory' | 'rooms' | 'context' | 'relations' | 'pdf' | 'epub'
+
+export function settingsTarget(panel: Panel) {
+  if (panel in settingsRoutes) return settingsRoutes[panel as keyof typeof settingsRoutes]
+}
+
 export type SessionEditor = {
   prefs: Prefs
   edit: (patch: Partial<Prefs>, nextTitle?: string) => void

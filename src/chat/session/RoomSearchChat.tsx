@@ -12,6 +12,8 @@ import { roomTier } from '../../../shared/models/serviceTier.ts'
 import { routerEngineLabel } from './routerEngineLabel.ts'
 import { Toggle } from './SessionControls.tsx'
 import type { RoomSettingsEditor } from './sessionTypes.ts'
+import { ModelUnavailable } from './ModelUnavailable.tsx'
+import { ChevronRight } from 'lucide-react'
 
 function RouterSearch({
   engine,
@@ -60,7 +62,10 @@ export function RoomSearchChat({
   prefs,
   settings,
   edit,
-}: Pick<RoomSettingsEditor, 'prefs' | 'settings' | 'edit'>) {
+  details,
+}: Pick<RoomSettingsEditor, 'prefs' | 'settings' | 'edit'> & {
+  details?: () => void
+}) {
   const { chat } = settings
   const info = modelInfo(settings, chat)
   const supported = supportsSearchChat(chat, info)
@@ -69,28 +74,52 @@ export function RoomSearchChat({
   const router = chat.provider === 'openrouter'
   const flex = enabled && prefs.flex?.chat && roomTier(chat, prefs.flex.chat, info.flex) === 'flex'
   const hasPreference = prefs.searchChat || prefs.vertexSearchChat || prefs.openRouterSearchChat
-  function hint() {
-    if (isLegacyRouterSearch(chat)) return t('session.search.routerLegacy')
-    if (!supported)
-      return t(hasPreference ? 'session.search.dormantPreference' : 'session.search.chooseSupportedModel')
-    if (router) return t('session.search.routerHowItWorks')
-    return t(vertex ? 'session.search.vertexHowItWorks' : 'session.search.howItWorks')
-  }
+  const label = t('session.search.title')
+  const change = (checked: boolean) => edit(searchChatPatch(chat, checked))
+  if (!supported)
+    return (
+      <ModelUnavailable label={label} target={details ? undefined : 'searchChat'}>
+        <Toggle
+          label={label}
+          hint={
+            isLegacyRouterSearch(chat)
+              ? t('session.search.routerLegacy')
+              : t(hasPreference ? 'session.search.dormantPreference' : 'session.search.chooseSupportedModel')
+          }
+          checked={false}
+          disabled
+          change={change}
+        />
+      </ModelUnavailable>
+    )
+  const hint = router
+    ? t('session.search.routerHowItWorks')
+    : t(vertex ? 'session.search.vertexHowItWorks' : 'session.search.howItWorks')
+  if (details)
+    return (
+      <div className="quick-search">
+        <Toggle label={label} checked={enabled} change={change} />
+        <button type="button" onClick={details} title={hint}>
+          {router && enabled && prefs.openRouterSearchChat
+            ? routerEngineLabel(prefs.openRouterSearchChat.engine) + ' · '
+            : ''}
+          {t('quickSettings.searchDetails')}
+          <ChevronRight size={13} />
+        </button>
+        {enabled && <small>{hint}</small>}
+        {flex && <small className="sp-search-flex">{t('session.search.flexUnavailable')}</small>}
+      </div>
+    )
   return (
     <div
       className="sp-card sp-search-chat"
       data-option="searchChat"
+      data-scope-target="searchChat"
       tabIndex={-1}
       role="group"
       aria-label={t('session.search.roomTitle')}
     >
-      <Toggle
-        label={t('session.search.title')}
-        hint={hint()}
-        checked={enabled}
-        disabled={!supported}
-        change={(checked) => edit(searchChatPatch(chat, checked))}
-      />
+      <Toggle label={label} hint={hint} source="room" checked={enabled} change={change} />
       {enabled && router && prefs.openRouterSearchChat && (
         <RouterSearch
           engine={prefs.openRouterSearchChat.engine}

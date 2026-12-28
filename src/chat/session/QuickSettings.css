@@ -1,0 +1,135 @@
+.quick-title {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.quick-title button,
+.quick-search button {
+  color: var(--sp-ink);
+  font-size: 12px;
+  font-weight: 600;
+  gap: 4px;
+  min-height: 32px;
+  white-space: normal;
+}
+.quick-title button {
+  padding: 4px 9px;
+  border-radius: 8px;
+  background: var(--sp-wash);
+}
+.quick-title button:is(:hover, [aria-pressed='true']) {
+  background: var(--tint);
+}
+.quick-field,
+.quick-search {
+  display: grid;
+  align-items: center;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 62%);
+  min-height: 44px;
+  padding-block: 5px;
+  gap: 3px 8px;
+}
+.quick-field strong {
+  font-weight: 620;
+}
+.quick-field small,
+.quick-search small {
+  grid-column: 1 / -1;
+}
+.quick-field select,
+.session-panel .quick-field .quick-tokens input[type='number'] {
+  text-align: right;
+  text-align-last: right;
+  text-overflow: ellipsis;
+  color: var(--sp-ink);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  font-size: 13px;
+  font-weight: 600;
+  min-height: 34px;
+  padding: 4px;
+}
+.quick-field select {
+  cursor: pointer;
+}
+.quick-field :is(option, optgroup) {
+  color: var(--text);
+  background: var(--surface);
+  text-align: start;
+}
+.quick-tokens {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.session-panel .quick-field .quick-tokens input[type='number'] {
+  max-width: 112px;
+  background: var(--surface);
+  border-color: var(--line);
+}
+.quick-field select:hover,
+.session-panel .quick-field :is(.quick-tokens input[type='number'], select):focus {
+  background: var(--surface);
+  border-color: var(--sp-coral);
+}
+.quick-search {
+  position: relative;
+  grid-template-columns: minmax(0, 1fr) minmax(0, auto) auto;
+}
+.quick-search .sp-toggle {
+  display: contents;
+}
+.quick-search .sp-toggle > span:last-child {
+  grid-column: 3;
+}
+.quick-search button {
+  grid-column: 2;
+  grid-row: 1;
+  max-width: 15ch;
+  text-align: end;
+}
+.quick-search button svg {
+  flex: none;
+}
+.session-panel .quick-settings > * + * {
+  border-top: 1px solid var(--line);
+}
+.session-panel .quick-settings > .sp-section {
+  margin: 0;
+}
+.session-panel .quick-settings > .sp-link,
+.quick-settings .model-unavailable summary {
+  min-height: 44px;
+}
+.quick-settings .sp-link {
+  border-radius: 0;
+}
+.quick-settings > .error {
+  display: block;
+  padding-block: 8px;
+}
+.session-panel .model-unavailable summary {
+  gap: 6px;
+}
+.model-unavailable summary small {
+  margin-inline-start: auto;
+  text-align: end;
+}
+.session-panel .model-unavailable summary > svg:last-child {
+  margin-left: 0;
+  flex: none;
+}
+@media (pointer: coarse) {
+  .quick-title button,
+  .quick-search button,
+  .quick-field select,
+  .session-panel .quick-field .quick-tokens input[type='number'] {
+    min-height: 40px;
+  }
+}
