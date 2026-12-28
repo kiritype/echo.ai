@@ -4,6 +4,7 @@ import { ChevronDown, Plus, Trash2 } from 'lucide-react'
 import type { Prefs } from '../../../shared/types.ts'
 import { VaultImport } from '../../vault/VaultCopies.tsx'
 import { TextBox } from './SessionControls.tsx'
+import { ScopeBadge } from './ScopeBadge.tsx'
 import type { SessionEditor } from './sessionTypes.ts'
 
 function Notes({ notes, change }: { notes: Prefs['notes']; change: (notes: Prefs['notes']) => void }) {
@@ -83,8 +84,12 @@ function Notes({ notes, change }: { notes: Prefs['notes']; change: (notes: Prefs
 export function NoteSettings({ prefs, edit }: SessionEditor) {
   return (
     <>
-      <div className="sp-label">{t('session.notes.count', prefs.notes.length + Number(!!prefs.note))}</div>
+      <div className="sp-label">
+        {t('session.notes.count', prefs.notes.length + Number(!!prefs.note))}
+        <ScopeBadge source="roomCopy" />
+      </div>
       <TextBox
+        target="notes"
         label={t('chat.notes')}
         rows={13}
         placeholder={t('session.notes.chatPlaceholder')}

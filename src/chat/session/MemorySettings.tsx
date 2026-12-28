@@ -7,6 +7,7 @@ import { PinnedTurns, type PinnedTurnActions } from '../messages/PinnedTurns.tsx
 import { intervalLabel, memoryGap, pendingTurns } from '../memory/memorySchedule.ts'
 import { Disclosure, Slider, TextBox, Toggle } from './SessionControls.tsx'
 import { RecallSettings } from './RecallSettings.tsx'
+import { ScopeBadge } from './ScopeBadge.tsx'
 import type { RoomSettingsEditor } from './sessionTypes.ts'
 
 function MemorySchedule({ room, prefs, settings, edit }: Omit<RoomSettingsEditor, 'link'>) {
@@ -40,6 +41,8 @@ function MemorySchedule({ room, prefs, settings, edit }: Omit<RoomSettingsEditor
       </div>
       <Slider
         label={t('session.schedule.autoInterval')}
+        target="memoryInterval"
+        source={prefs.memoryInterval === undefined ? 'shared' : 'room'}
         value={interval}
         max={100}
         display={intervalLabel(interval)}
@@ -69,22 +72,25 @@ function MemorySchedule({ room, prefs, settings, edit }: Omit<RoomSettingsEditor
 }
 
 function PromptOverride({
+  target,
   label,
   shared,
   value,
   change,
 }: {
+  target: 'memoryPromptOverride' | 'relationPromptOverride'
   label: string
   shared: string
   value: string | null
   change: (value: string | null) => void
 }) {
-  const local = value !== null
+  const local = value != null
   const source = local ? t('session.instructions.overrideHere') : t('session.schedule.useGlobal')
   return (
-    <div className="sp-prompt">
+    <div className="sp-prompt" data-scope-target={target}>
       <Toggle
         label={label}
+        source={local ? 'room' : 'shared'}
         checked={local}
         change={(enabled) => change(enabled ? shared : null)}
         hint={
@@ -140,11 +146,16 @@ export function MemorySettings({
       <div className="sp-card sp-stack">
         <Toggle
           label={t('session.cast.autoRegister')}
+          target="autoRegisterCharacters"
+          source="room"
           checked={prefs.autoRegisterCharacters !== false}
           change={(autoRegisterCharacters) => edit({ autoRegisterCharacters })}
           hint={t('session.cast.autoRegisterHint')}
         />
-        <span>{t('session.cast.storyTitleParticipant')}</span>
+        <span>
+          {t('session.cast.storyTitleParticipant')}
+          <ScopeBadge source={prefs.useWorkTitle == null ? 'default' : 'room'} />
+        </span>
         <div className="sp-options" role="group" aria-label={t('session.cast.storyTitleParticipant')}>
           {[
             { label: t('session.cache.automatic'), value: undefined },
@@ -230,9 +241,7 @@ export function MemorySettings({
         <Disclosure
           title={t('session.instructions.summaryAndRelations')}
           value={
-            prefs.memoryPromptOverride !== null ||
-            prefs.relationPromptOverride !== null ||
-            !!prefs.summaryGuide
+            prefs.memoryPromptOverride != null || prefs.relationPromptOverride != null || !!prefs.summaryGuide
               ? t('session.instructions.customizeHere')
               : t('navigation.settings')
           }
@@ -240,20 +249,26 @@ export function MemorySettings({
           <small>{t('session.instructions.overrideHint')}</small>
           <div className="sp-card sp-prompts">
             <PromptOverride
+              target="memoryPromptOverride"
               label={t('session.instructions.memoryPrompt')}
               shared={settings.memoryPrompt}
               value={prefs.memoryPromptOverride}
               change={(memoryPromptOverride) => edit({ memoryPromptOverride })}
             />
             <PromptOverride
+              target="relationPromptOverride"
               label={t('session.instructions.relationshipPrompt')}
               shared={settings.relationPrompt}
               value={prefs.relationPromptOverride}
               change={(relationPromptOverride) => edit({ relationPromptOverride })}
             />
           </div>
-          <span>{t('memory.extraInstructions')}</span>
+          <span>
+            {t('memory.extraInstructions')}
+            <ScopeBadge source="workCopy" />
+          </span>
           <TextBox
+            target="summaryGuide"
             label={t('memory.extraInstructions')}
             placeholder={t('session.instructions.summaryExample')}
             max={2000}

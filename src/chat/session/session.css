@@ -118,7 +118,7 @@
   cursor: default;
   opacity: 0.67;
 }
-.session-panel :is(.sp-heading, nav, .sp-footer) {
+.session-panel :is(.sp-heading, .sp-footer) {
   flex: none;
   display: flex;
   background: var(--surface);
@@ -144,23 +144,47 @@
   color: var(--sp-ink);
   background: var(--tint);
 }
-.session-panel nav {
-  padding: 7px 8px 0;
+.sp-tools {
+  flex: none;
+  container-type: inline-size;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 3px;
+  padding: 7px 9px;
   border-bottom: 1px solid var(--line);
-  overflow-x: auto;
-  scrollbar-width: thin;
-  column-gap: 3px;
 }
-.session-panel nav button {
-  position: relative;
-  flex: 1 0 auto;
-  flex-direction: column;
+.session-panel .sp-tools button {
   gap: 4px;
   min-width: 0;
-  padding: 9px 0 11px;
-  border-radius: 9px 9px 0 0;
+  min-height: 36px;
+  padding: 4px 1px;
+  border-radius: 8px;
   font-size: 12px;
   color: var(--muted);
+  white-space: normal;
+  line-height: 1.3;
+}
+.sp-tools svg {
+  flex: none;
+}
+.session-panel .sp-tools button:hover:enabled {
+  background: var(--sp-wash);
+  color: var(--text);
+}
+.session-panel .sp-tools button[aria-pressed='true'] {
+  background: var(--tint);
+  color: var(--sp-ink);
+  font-weight: 750;
+}
+@container (max-width: 338px) {
+  .sp-tools svg {
+    display: none;
+  }
+}
+@media (pointer: coarse) {
+  .session-panel .sp-tools button {
+    min-height: 42px;
+  }
 }
 .session-panel [data-option] {
   scroll-margin-block-start: 12px;
@@ -169,23 +193,9 @@
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
-.session-panel nav button:hover,
 .session-panel .sp-plain:hover {
   background: var(--sp-wash);
   color: var(--text);
-}
-.session-panel nav button[aria-pressed='true'] {
-  color: var(--sp-ink);
-  font-weight: 750;
-}
-.session-panel nav button[aria-pressed='true']::after {
-  position: absolute;
-  content: '';
-  height: 3px;
-  bottom: -1px;
-  inset-inline: 9px;
-  border-radius: 3px 3px 0 0;
-  background: var(--sp-coral);
 }
 .session-panel .sp-footer {
   flex-wrap: wrap;
@@ -526,7 +536,7 @@
 }
 .sp-recall .sp-slider {
   display: grid;
-  grid-template-columns: 89px minmax(0, 1fr) 62px;
+  grid-template-columns: 89px minmax(0, 1fr) minmax(62px, max-content);
   align-items: center;
   padding: 0;
   min-height: 29px;
@@ -573,7 +583,7 @@
     padding-inline: 10px;
   }
   .sp-recall .sp-slider {
-    grid-template-columns: 80px minmax(0, 1fr) 55px;
+    grid-template-columns: 80px minmax(0, 1fr) minmax(55px, max-content);
     gap: 6px;
   }
   .sp-memory-more > .sp-section > summary {
@@ -804,12 +814,6 @@
   outline-offset: 2px;
 }
 @media (max-width: 370px) {
-  .session-panel nav {
-    padding-inline: 3px;
-  }
-  .session-panel nav button {
-    font-size: 11px;
-  }
   .sp-body {
     padding-inline: 13px;
   }
@@ -817,12 +821,6 @@
 @media (max-height: 480px) {
   .sp-heading {
     padding-top: 3px;
-  }
-  .session-panel nav {
-    padding-top: 2px;
-  }
-  .session-panel nav svg {
-    display: none;
   }
   .session-panel .sp-footer {
     padding: 5px 12px;
@@ -856,12 +854,14 @@
 }
 /* A phone keyboard can shrink the panel without changing the media query height. */
 @container phone-settings (max-height: 420px) {
-  .session-panel .sp-heading,
-  .session-panel nav {
+  .session-panel .sp-heading {
     padding-top: 0;
   }
-  .session-panel nav svg {
-    display: none;
+  .session-panel .sp-tools {
+    padding-block: 3px;
+  }
+  .session-panel .sp-tools button {
+    min-height: 30px;
   }
   .session-panel .sp-footer {
     padding: 5px 12px;

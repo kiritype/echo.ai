@@ -11,6 +11,7 @@ import {
   recallPresets,
 } from '../../../shared/defaults.ts'
 import { Slider } from './SessionControls.tsx'
+import { ScopeBadge } from './ScopeBadge.tsx'
 import type { RoomSettingsEditor } from './sessionTypes.ts'
 
 const presetLabels = [
@@ -87,11 +88,15 @@ export function RecallSettings({ room, prefs, settings, edit }: Omit<RoomSetting
         />
         <div
           className="sp-search-mode"
+          data-scope-target="searchMode"
           role="group"
           aria-label={t('session.recall.searchOlderChunks')}
           aria-describedby="sp-mode-hint"
         >
-          <span>{t('session.recall.autoSearch')}</span>
+          <span>
+            {t('session.recall.autoSearch')}
+            <ScopeBadge />
+          </span>
           <div className="sp-options">
             {searchModes().map(([mode, label]) => (
               <button

@@ -8,7 +8,7 @@ import {
   UserRound,
   UsersRound,
 } from 'lucide-react'
-import { isSettingsTab } from '../settings/SettingsNavigation.tsx'
+import { isSettingsTab, settingsLanding } from '../settings/SettingsNavigation.tsx'
 import { RouteLink } from '../shared/ui/RouteLink.tsx'
 
 const resources = {
@@ -27,6 +27,8 @@ export function resolveHash(hash: string) {
   const path = hash.slice(1) || 'home'
   const [page, tab] = path.split('/')
   if (page !== 'settings') return { path }
+  if (!tab) return { path: 'settings/' + settingsLanding() }
+  if (tab === 'list') return { path: 'settings/list' }
   if (isResource(tab)) return { path: tab }
   if (tab === 'jobs' || tab === 'preview') return { path: 'home', dialog: tab }
   return { path: isSettingsTab(tab) ? path : 'settings/models' }
