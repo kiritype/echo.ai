@@ -1,8 +1,9 @@
 import { characterNameKey as normalize, type ContextChunk, type MemoryFact } from '../../shared/types.ts'
+import type { RecallPerson as Person } from '../../shared/characters/namesakeMemory.ts'
 import { localKeywords, visibleTerms, type Exchange } from './recallRank.ts'
 import { namesakeRecall } from '../../labs/namesakes/recall.ts'
 
-export type Person = { id: string; name: string; label: string; keywords: string[] }
+export type { Person }
 export type Hit = { chunk: Exchange; record: ContextChunk; score: number }
 type Participants = ReadonlyMap<string, { id?: string; name?: string } | boolean>
 
