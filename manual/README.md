@@ -5,7 +5,7 @@
 | 자료 | 운영 브랜치와 원본 | 게시 위치 |
 | --- | --- | --- |
 | 웹 매뉴얼 | [manual](https://github.com/kiritype/echo.ai/tree/manual)의 `manual/pages/`, `manual/images/` | [사용 설명서](https://echoai.cftm.net/) |
-| 추론 단계·서치챗 지원 여부·단가 | [catalog](https://github.com/kiritype/echo.ai/tree/catalog)의 `model-catalog.json` | [model-catalog-v2.json](https://catalog.echoai.cftm.net/model-catalog-v2.json) · [기존 앱용 model-catalog-v1.json](https://catalog.echoai.cftm.net/model-catalog-v1.json) |
+| 직결·OpenRouter 한도와 단가, 추론 단계·서치챗, 자동 캐시와 Flex 지원 근거 및 전송 방식 | [catalog](https://github.com/kiritype/echo.ai/tree/catalog)의 `model-catalog.json` | 새 앱용 `model-catalog-v3.json` · [v2](https://catalog.echoai.cftm.net/model-catalog-v2.json) · [v1](https://catalog.echoai.cftm.net/model-catalog-v1.json) |
 
 ## 열기와 빌드
 
@@ -35,27 +35,31 @@ git worktree add --track -b catalog ../echo-catalog origin/catalog
 1. 해당 작업 폴더에서 `git status -sb`로 브랜치와 변경을 확인합니다. 깨끗한 상태에서 `git pull --ff-only`와 `npm ci`를 실행합니다.
 2. [매뉴얼](https://github.com/kiritype/echo.ai/blob/manual/README.md)은 `npm run manual:check`와 `npm run manual:preview`로 검사합니다. [카탈로그](https://github.com/kiritype/echo.ai/blob/catalog/README.md)는 제공사 자료를 확인하고 `revision`을 올린 뒤 `npm test`와 `npm run catalog:check`로 검사합니다. 수정 전 공개본보다 기준일이 빨라지면 안 됩니다.
 3. 공개할 변경만 검토해 커밋합니다. **운영 브랜치 푸시는 즉시 배포를 시작합니다.** 매뉴얼은 `git push origin manual`, 카탈로그는 `git push origin catalog`를 사용합니다.
-4. Cloudflare에서 해당 커밋의 배포 성공을 확인합니다. 매뉴얼은 변경한 장과 검색·캡처 확대를 확인합니다. 카탈로그는 같은 원본으로 만든 v2와 v1의 `revision`과 `asOf`가 일치하고 기존 앱용 v1에서 `searchChat`이 빠졌는지 확인합니다.
-5. 앱에서 **모델 목록 새로고침** 후 **원격 확인**과 버전을 확인하고 **전체 설정 저장**을 누릅니다. 추론 단계와 단가를 대조하고, v2를 사용하는 앱은 방 설정의 서치챗 지원 여부와 영수증의 검색료 계산도 점검합니다.
+4. Cloudflare에서 해당 커밋의 배포 성공을 확인합니다. 매뉴얼은 변경한 장과 검색·캡처 확대를 확인합니다. 카탈로그는 같은 원본으로 만든 v3·v2·v1의 `revision`과 `asOf`를 대조합니다. v2와 v1에서 `openrouter`, `cacheOptimization`과 최상위 `flex`가 빠지고, v1에서는 `searchChat`도 빠져야 합니다.
+5. 앱에서 **모델 목록 새로고침** 후 **원격 확인**과 버전을 확인하고 **전체 설정 저장**을 누릅니다. 추론 단계와 단가를 대조하고 v2 이상에서 서치챗 지원 여부와 검색료를 확인합니다. v3에서는 [실험실](pages/labs.md)의 지원 모델 목록, 방별 선택과 전송 결과를 대조합니다.
 
 [Workers Builds](https://developers.cloudflare.com/workers/ci-cd/builds/build-branches/)의 **설정 → 빌드 → 브랜치 제어**에서 `echo-ai-manual`은 `manual`, `echo-ai-catalog`는 `catalog`만 운영 브랜치로 선택합니다. 양쪽 모두 미리보기 빌드를 끕니다. 루트는 `/`, 빌드 명령은 공란, 배포 명령은 `npx wrangler deploy`입니다. 각 브랜치의 Wrangler 설정이 빌드와 게시 범위를 지정합니다.
 
 ## 앱 동봉본 검증
 
-앱의 [내장 기본값](../model-catalog.json)은 원격 조회 실패 시에도 사용합니다. [검증 규칙](../server/models/referenceSchema.ts)과 512 KiB 제한을 지키세요. 기존 형식의 추론 단계와 단가는 카탈로그만 게시해도 변경할 수 있습니다.
+앱의 [내장 기본값](../model-catalog.json)은 검증한 카탈로그 커밋에서 빌드한 `dist/model-catalog-v3.json`을 사용합니다. 편집용 원고와 앱 형식이 다릅니다. [검증 규칙](../server/models/referenceSchema.ts)과 512 KiB 제한을 지키세요. 기존 형식의 추론 단계와 단가는 카탈로그만 게시해도 변경할 수 있습니다.
 
-v2에서는 Google AI Studio나 Vertex AI가 기존 Google 검색 도구를 지원하는 새 모델을 제공하면 해당 모델 ID에 `searchChat`을 추가합니다.
+OpenRouter의 공개 목록을 갱신할 때만 앱 루트에서 `node scripts/update-model-catalog.ts ../echo-catalog/model-catalog.json`을 실행하세요. 실제 원고 경로를 지정합니다. 일반 단가와 한도를 일괄 갱신하고 수동 Flex 가격과 기능별 검증 기록은 유지합니다. 기존 ID가 누락되면 저장을 중단하므로 목록과 지원 종료 여부를 확인하세요. 앱에서는 연결에서 확인한 값이 우선합니다.
+
+v3에서 공식 지원과 앱 전송 방식이 맞으면 첫 시도를 허용합니다. Vertex AI 글로벌 모델별 `cacheOptimization`과 최상위 `flex` 목록을 [실험실 등록 안내](../docs/labs.md#모델-기능)와 대조하세요. 로컬 영수증으로 확인한 Flex 적용과 캐시 적중 기록은 카탈로그에 포함하지 않습니다.
+
+v2 이상에서는 Google AI Studio나 Vertex AI가 기존 Google 검색 도구를 지원하는 새 모델을 제공하면 해당 모델 ID에 `searchChat`을 추가합니다.
 
 - 검색어당 과금하면 `billing`을 `query`로, 검색을 수행한 요청당 과금하면 `request`로 지정합니다. `unitUsd`에는 1건당 달러 단가를 넣습니다. 지원을 중단할 때는 `searchChat`을 `false`로 지정합니다.
 - Vertex AI의 지역 연결은 `vertexRegional`에 별도 지정이 없으면 `vertex`의 `searchChat`을 따릅니다. 지역에서만 검색을 막으려면 `vertexRegional`의 해당 모델에 `"searchChat": false`를 넣으세요.
 
 새 제공사 인증 방식, 도구나 요청 형식, 새로운 종류의 추론 단계는 앱에서도 지원해야 합니다.
 
-배포 후보를 만들 때 두 운영 브랜치의 확인한 커밋을 기록합니다. 다음 명령으로 해당 커밋과 동봉본의 차이를 검토하세요. 차기 버전 원고와 새 캡처를 보존하면서 필요한 변경만 반영하고 `npm run manual:check`를 실행합니다.
+배포 후보를 만들 때 두 운영 브랜치의 확인한 커밋을 기록합니다. 카탈로그 작업 폴더에서 `npm run build`를 실행하고 검증한 v3를 앱 루트의 `model-catalog.json`에 반영합니다. 아래 명령은 JSON 값 전체를 대조합니다. 차기 버전 원고와 새 캡처를 보존하면서 필요한 변경만 반영하고 `npm run manual:check`를 실행합니다.
 
 ```sh
 git diff origin/manual -- manual/pages manual/images manual/manual.css manual/manual.js manual/redirects.mjs manual/community.mjs
-git diff origin/catalog -- model-catalog.json
+npm run catalog:check -- ../echo-catalog/dist/model-catalog-v3.json
 ```
 
 ## 원고와 캡처
@@ -96,6 +100,8 @@ git diff origin/catalog -- model-catalog.json
 시작하기의 **Google AI Studio 첫 설정**과 **OpenRouter 첫 설정**은 같은 장에서 서비스별 그림을 골라 보여 줍니다. 촬영 순서나 파일명이 바뀌면 [빌드의 그림 순서](build.mjs)도 맞추세요. 브라우저 승인과 기존 키 입력은 둘 중 하나를 선택하는 단계입니다. 두 경로를 끝까지 넘긴 뒤 **그림으로 따라하기**를 열어 전체 순서가 처음부터 나오는지 확인하세요.
 
 ## 장 추가하기
+
+실험실 기능은 [실험실](pages/labs.md) 메뉴에 모아 사용법, 지원 조건, 비용과 주의점을 설명하세요. 전체 설정과 방 설정 등 관련 장에서는 진입 경로와 해당 절의 링크를 안내합니다.
 
 - `pages/`에 영문 파일명으로 Markdown 문서를 만드세요. 첫 줄은 `# 제목`이고 빈 줄 다음에 소개를 적습니다. `##`는 왼쪽 장별 목차, `##`와 `###`는 본문 목차에 표시합니다. 검색은 `####`까지 지원합니다. 같은 페이지의 제목은 서로 구별하세요.
 - [build.mjs](build.mjs)의 `menu`에 확장자를 제외한 파일명, 원고 제목과 일치하는 표시 이름, 아이콘을 추가합니다. 첫 항목은 `index.html`이 됩니다.

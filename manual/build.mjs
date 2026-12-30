@@ -9,6 +9,7 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import {
   Settings,
+  FlaskConical,
   SlidersHorizontal,
   BookOpen,
   Compass,
@@ -44,6 +45,7 @@ const menu = [
   ['memory', '기억과 관계', Users],
   ['studio', '작품 편집', WandSparkles],
   ['settings', '전체 설정', Settings],
+  ['labs', '실험실', FlaskConical],
   ['troubleshooting', '문제 해결', LifeBuoy],
   ['changelog', '변경 기록', History],
 ].map(([slug, label, symbol], i) => ({
