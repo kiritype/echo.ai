@@ -7,6 +7,7 @@ import { seeds } from '../server/storage/seeds.ts'
 import { Store } from '../server/storage/store.ts'
 import type { SessionTab } from '../src/chat/session/SessionPanel.tsx'
 import { defaultRoomModels } from '../shared/models/roomModels.ts'
+import { verifiedFlex } from './flexFixture.ts'
 
 test('paired mobile chat shares work, vault, model and room controls without credential inputs', async (t) => {
   const vite = await createServer({
@@ -73,16 +74,18 @@ test('paired mobile chat shares work, vault, model and room controls without cre
   assert.match(renderName(true), /disabled[^>]*>저장<\/button>/)
   assert.match(header, /popovertarget="echo-navigation"/i)
   assert.match(header, /title="이 방의 설정 열기"/)
-  const menu = renderToStaticMarkup(
-    createElement(Composer, {
-      room,
-      remote: true,
-      settings: phone,
-      draft: { input: '', popup: 'plus' },
-      drawer: {},
-      progress: {},
-    }),
-  )
+  const renderMenu = (settings: typeof phone) =>
+    renderToStaticMarkup(
+      createElement(Composer, {
+        room: { ...room, prefs: { ...room.prefs, models: defaultRoomModels(settings) } },
+        remote: true,
+        settings,
+        draft: { input: '', popup: 'plus' },
+        drawer: {},
+        progress: {},
+      }),
+    )
+  const menu = renderMenu(phone)
   assert.match(menu, /채팅방 설정/)
   assert.match(menu, /인물 관리/)
   assert.match(menu, /기억 관리/)
@@ -90,7 +93,17 @@ test('paired mobile chat shares work, vault, model and room controls without cre
   assert.match(menu, /작품 편집/)
   assert.match(menu, /대화 내보내기/)
   assert.match(menu, /대화 모델 빠른 전환/)
-  assert.match(menu, /이 방의 처리 등급/)
+  assert.doesNotMatch(menu, /이 방의 처리 등급/)
+  const baseUrl = 'https://api.openai.com/v1'
+  const verified = {
+    ...phone,
+    ...verifiedFlex({ provider: 'openai', model: route.model }),
+    connections: [{ ...connection, baseUrl }],
+    chat: { ...phone.chat, baseUrl },
+    memory: { ...phone.memory, baseUrl },
+  }
+  assert.doesNotMatch(renderMenu({ ...verified, labs: { flex: false } }), /이 방의 처리 등급/)
+  assert.match(renderMenu(verified), /이 방의 처리 등급/)
   assert.match(menu, /현재 장면/)
   assert.doesNotMatch(menu, /data-target="searchChat"/)
   assert.match(menu, /대화 모델 빠른 전환 · 이 방 · sample/)

@@ -21,7 +21,9 @@ import { limits, modelInfo, roomInput } from '../../../shared/models/modelCatalo
 import { roomReasoning } from '../../../shared/models/reasoning.ts'
 import { defaultRouterReasoning } from '../../../shared/models/openRouterReasoning.ts'
 import { cacheOption, roomCacheMode } from '../../../shared/models/promptCache.ts'
-import { flexUnavailable, roomTier } from '../../../shared/models/serviceTier.ts'
+import { cacheOptimizationActive, cacheOptimizationOption } from '../../../shared/models/cacheOptimization.ts'
+import { sameValue } from '../../../shared/sameValue.ts'
+import { roomFlex } from '../../../shared/models/flexAccess.ts'
 import {
   isLegacyRouterSearch,
   searchChatEnabled,
@@ -68,6 +70,7 @@ export function SettingsScope({ prefs, settings: s, defaults, go, bot, link }: P
   const cap = limits(info, prefs.maxTokens)
   const memory = activeModel(s, 'memory')
   const cache = roomCacheMode(s.chat, prefs.promptCache)
+  const optimization = cacheOptimizationOption(s)
   const web = searchChatEnabled(s, prefs, info)
   const router = s.chat.provider === 'openrouter' && prefs.openRouterSearchChat
   const unsupported = t('scope.unsupported')
@@ -91,10 +94,12 @@ export function SettingsScope({ prefs, settings: s, defaults, go, bot, link }: P
   }
   function tier(role: Role) {
     const m = activeModel(s, role)
-    const flex = modelInfo(s, m).flex
-    if (flexUnavailable(m, prefs.flex?.[role], flex)) return t('session.shortcuts.checkRequired')
-    return roomTier(m, prefs.flex?.[role], flex) === 'flex' ? 'Flex' : t('common.standard')
+    const access = roomFlex(s, m, prefs.flex?.[role], modelInfo(s, m).flex)
+    if (access.unavailable) return t('session.shortcuts.checkRequired')
+    if (access.target) return access.selected ? 'Flex' : t('common.standard')
   }
+  const chatTier = tier('chat')
+  const memoryTier = tier('memory')
   function budget(settings: Settings) {
     const m = activeModel(settings, 'memory')
     const cap = limits(modelInfo(settings, m), m.maxTokens)
@@ -206,28 +211,44 @@ export function SettingsScope({ prefs, settings: s, defaults, go, bot, link }: P
           fixed,
           base + ' · ' + budget(defaults),
         )}
-        {row(
-          'output',
-          'tier',
-          t('session.tier.title'),
-          t('common.chat') + ' ' + tier('chat') + ' · ' + t('common.memory') + ' ' + tier('memory'),
-        )}
+        {(chatTier || memoryTier) &&
+          row(
+            'output',
+            'tier',
+            t('session.tier.title'),
+            [
+              chatTier && t('common.chat') + ' ' + chatTier,
+              memoryTier && t('common.memory') + ' ' + memoryTier,
+            ]
+              .filter(Boolean)
+              .join(' · '),
+          )}
         {row('output', 'searchChat', t('session.search.title'), search)}
-        {row(
-          'output',
-          'cache',
-          t('session.cache.title'),
-          cache === 'prefix'
-            ? t('session.cache.fixedPrefix')
-            : cache === 'no-write'
-              ? t('session.cache.disableNewWrites')
-              : cacheOption(s.chat)
-                ? s.chat.provider === 'google'
-                  ? t('session.cache.automatic')
-                  : t('common.off')
-                : unsupported,
-          prefs.promptCache && !cache ? t('scope.inactive') : fixed,
-        )}
+        {optimization
+          ? row(
+              'output',
+              'cache',
+              t('session.cache.optimization'),
+              web ? t('session.cache.searchPaused') : state(cacheOptimizationActive(s, prefs)),
+              prefs.cacheOptimization && !sameValue(prefs.cacheOptimization, optimization)
+                ? t('scope.inactive')
+                : fixed,
+            )
+          : row(
+              'output',
+              'cache',
+              t('session.cache.title'),
+              cache === 'prefix'
+                ? t('session.cache.fixedPrefix')
+                : cache === 'no-write'
+                  ? t('session.cache.disableNewWrites')
+                  : cacheOption(s.chat)
+                    ? s.chat.provider === 'google'
+                      ? t('session.cache.automatic')
+                      : t('common.off')
+                    : unsupported,
+              prefs.promptCache && !cache ? t('scope.inactive') : fixed,
+            )}
         {row(
           'output',
           'continuePrompt',
@@ -315,6 +336,12 @@ export function SettingsScope({ prefs, settings: s, defaults, go, bot, link }: P
           t('scope.roomCopy'),
         )}
         {row('reading', 'reading', roomTabs.reading, prefs.fontSize + ' px · ' + prefs.lineHeight)}
+        {row(
+          'reading',
+          'showMessageImages',
+          t('session.reading.messageImages'),
+          state(prefs.showMessageImages !== false),
+        )}
         {row(
           'memory',
           'searchMode',

@@ -109,5 +109,6 @@ git push origin refs/tags/v0.1.1
 [웹 매뉴얼과 모델 카탈로그](../manual/README.md#공개-자료-갱신)는 독립적으로 게시합니다. 앱 후보를 만들 때 [동봉본 검증](../manual/README.md#앱-동봉본-검증)에 따라 기준 커밋과 차이를 확인합니다. 앱 브랜치 승격이나 태그 발행으로 웹 자료를 갱신하지 않습니다.
 
 - 정식 공개 시점에 동봉본의 원고·캡처와 변경 기록을 `manual` 브랜치에 반영하고 검증 후 푸시합니다. [변경 기록](https://echoai.cftm.net/changelog)의 날짜와 버전, 시작하기와 채팅하기의 검색·링크·캡처 확대를 확인합니다.
-- 추론 단계, 서치챗 지원 여부와 요율은 `catalog` 브랜치에서 별도 검증 후 푸시합니다. 같은 원본에서 [새 앱용 model-catalog-v2.json](https://catalog.echoai.cftm.net/model-catalog-v2.json)과 `searchChat`을 제외한 [0.1.5 호환용 model-catalog-v1.json](https://catalog.echoai.cftm.net/model-catalog-v1.json)을 매번 함께 게시합니다. 두 파일의 `revision`과 기준일을 대조하고 오류를 되돌릴 때도 새 `revision`을 사용합니다.
-- 새 앱과 0.1.5에서 각각 모델 목록을 새로고침하고 설정을 적용해 추론 단계와 단가를 대조합니다. 새 앱에서는 v2의 서치챗 지원 여부와 검색 단가도 확인합니다.
+- `catalog` 브랜치의 원고 하나에서 직결·OpenRouter 요금, 한도, 추론 단계, 서치챗과 [모델 기능](labs.md#모델-기능) 지원 근거와 검증 결과를 관리합니다. 앱 내장본과 `dist/model-catalog-v3.json`을 비교합니다. [v2](https://catalog.echoai.cftm.net/model-catalog-v2.json)는 `openrouter`, `cacheOptimization`과 최상위 `flex`를 제외하고 [v1](https://catalog.echoai.cftm.net/model-catalog-v1.json)은 `searchChat`도 제외합니다. 세 파일의 `revision`과 기준일 및 OpenRouter 목록의 독립 기준일을 대조하고 오류를 되돌릴 때도 새 `revision`을 사용합니다.
+- 실험실의 공식 지원 확인일과 별도 검증일을 구분합니다. 로컬의 **적중 확인**과 **Flex 적용 확인** 기록은 공개하지 않습니다. 최적화의 검증일은 실제 답변 품질·비용·캐시 읽기량을 비교한 뒤에, Flex 검증일은 요청 등급·실제 적용 등급·요금을 대조한 뒤에 기록합니다.
+- 형식별 앱에서 모델 목록을 새로고침하고 전체 설정을 저장해 추론 단계와 단가를 대조합니다. v2 이상에서 서치챗 지원 여부와 검색 단가를 확인합니다. v3에서는 실험실의 두 목록과 방별 선택을 대조하고, 지원이 중단된 방에서 기존 Flex 선택을 일반으로 되돌릴 수 있는지 확인합니다.

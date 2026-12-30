@@ -11,7 +11,8 @@ import { speakerDisplay } from '../../../shared/chat/speakers.ts'
 import { setOnceRecall, type useRetryDraft } from '../../app/jobs.tsx'
 import { AnswerReceiptButton } from '../context/TokenReceipts.tsx'
 import { SearchChatSources } from './SearchChatSources.tsx'
-import { VersionControls, type VersionTarget } from './AnswerVersions.tsx'
+import { VariableOutcome } from './VariableOutcome.tsx'
+import { VersionControls, type useAnswerVersions } from './AnswerVersions.tsx'
 import type { MenuAnchor } from './TurnMenu.tsx'
 import type { PairSelection } from './DeletePair.tsx'
 import type { useTranscriptScroll } from './useTranscriptScroll.ts'
@@ -22,7 +23,6 @@ const noAssets: AssetBinding[] = []
 export type MessageEdit = { pos: number; content: string; baseUpdated: number; offset: number }
 
 export function useMessageActions() {
-  const [version, previewVersion] = useState<VersionTarget>()
   const [receipt, showReceipt] = useState<number | 'room'>()
   const [more, menu] = useState<MenuAnchor>()
   const [deleting, confirmPair] = useState<PairSelection>()
@@ -30,8 +30,6 @@ export function useMessageActions() {
   const [editing, modify] = useState<MessageEdit>()
   const [copied, copy] = useState(-1)
   return {
-    version,
-    previewVersion,
     receipt,
     showReceipt,
     more,
@@ -53,6 +51,7 @@ type Props = {
   progress: ChatProgress
   busy: boolean
   actions: ReturnType<typeof useMessageActions>
+  versions: ReturnType<typeof useAnswerVersions>
   highlight: ReturnType<typeof useTranscriptScroll>['highlight']
   retryInput: ReturnType<typeof useRetryDraft>
   onceIds: string[]
@@ -66,6 +65,7 @@ export function MessageList({
   progress,
   busy,
   actions,
+  versions,
   highlight,
   retryInput,
   onceIds,
@@ -82,6 +82,7 @@ export function MessageList({
   return rendered.slice(start, end).map((m, index) => {
     const i = start + index
     const answerId = pairAt(room, i)?.answerId
+    const sent = m.role === 'user' ? room.variableInputs?.[room.messageIds?.[i] ?? ''] : undefined
     const replacing =
       generating && i === messages.length - 1 && (progress.job?.kind === 'retry' || progress.draft?.retry)
     const attribution =
@@ -141,6 +142,7 @@ export function MessageList({
           <small className="continue-marker">{t('chat.continueStory')}</small>
         )}
         <RichText
+          showMessageImages={prefs.showMessageImages}
           replyVersion={answerId ? room.answerVersions?.[answerId]?.id : undefined}
           bot={bot}
           replyId={
@@ -156,95 +158,111 @@ export function MessageList({
           speakers={m.role === 'assistant' ? speakers : undefined}
         />
         {attribution && <SearchChatSources data={attribution} />}
-        {answerId && m.role === 'assistant' && !replacing && (
-          <VersionControls room={room} answerId={answerId} open={actions.previewVersion} />
+        {sent !== undefined && (
+          <details className="variable-outcome">
+            <summary>{t('variables.sent')}</summary>
+            <div>{sent}</div>
+          </details>
         )}
-        {!generating && (
-          <div className="turn-actions row" inert={busy || !!editing}>
-            {i === messages.length - 1 && lastPair(room) && (
+        {m.role === 'assistant' && answerId && !replacing && (
+          <VariableOutcome result={room.variableResults?.[answerId]} />
+        )}
+        <div className="answer-footer">
+          {!generating && (
+            <div className="turn-actions row" inert={busy || !!editing}>
+              {i === messages.length - 1 && lastPair(room) && (
+                <button
+                  className="icon"
+                  title={t('chat.regenerate')}
+                  aria-label={t('chat.regenerate')}
+                  aria-expanded={retryInput.guidance !== undefined}
+                  onClick={() => retryInput.edit(retryInput.guidance === undefined ? '' : undefined)}
+                >
+                  <RefreshCw size={15} />
+                </button>
+              )}
               <button
                 className="icon"
-                title={t('chat.regenerate')}
-                aria-label={t('chat.regenerate')}
-                aria-expanded={retryInput.guidance !== undefined}
-                onClick={() => retryInput.edit(retryInput.guidance === undefined ? '' : undefined)}
-              >
-                <RefreshCw size={15} />
-              </button>
-            )}
-            <button
-              className="icon"
-              title={t('chat.editMessage')}
-              onClick={() =>
-                modify({
-                  pos: i,
-                  content: m.content,
-                  baseUpdated: room.updated,
-                  offset: editPosition(i, m.content),
-                })
-              }
-            >
-              <Pencil size={15} />
-            </button>
-            <button
-              className="icon"
-              data-action="more"
-              title={t('common.more')}
-              aria-expanded={more?.index === i}
-              aria-haspopup="dialog"
-              onClick={(e) => {
-                const { left, top, bottom } = e.currentTarget.getBoundingClientRect()
-                menu({ index: i, updated: room.updated, left, top, bottom })
-              }}
-            >
-              <Ellipsis size={18} />
-            </button>
-            {i > 0 && m.role === 'assistant' && (
-              <AnswerReceiptButton
-                latest={i === messages.length - 1}
-                lore={room.lastAnswerLore}
-                open={() => showReceipt(i)}
-              />
-            )}
-            {copied === i && <CheckCheck size={14} />}
-            {answerId && rule === 'pin' && (
-              <button
-                className="turn-flag"
-                title={t('chat.unpinMemory')}
-                aria-label={t('chat.unpinMemory')}
-                onClick={() => clearRule(answerId)}
-              >
-                <Pin size={13} fill="currentColor" />
-                {t('chat.pinMemory')}
-              </button>
-            )}
-            {answerId && rule === 'exclude' && (
-              <button
-                className="turn-flag excluded"
-                title={t('chat.restoreToSearch')}
-                onClick={() => clearRule(answerId)}
-              >
-                <Ban size={13} />
-                {t('chat.excludeFromSearch')}
-              </button>
-            )}
-            {answerId && selected && (
-              <button
-                className="turn-flag"
-                title={t('chat.removeOnce')}
+                title={t('chat.editMessage')}
                 onClick={() =>
-                  setOnceRecall(
-                    room,
-                    onceIds.filter((id) => id !== answerId),
-                  )
+                  modify({
+                    pos: i,
+                    content: m.content,
+                    baseUpdated: room.updated,
+                    offset: editPosition(i, m.content),
+                  })
                 }
               >
-                <CirclePlus size={13} />
-                {t('chat.thisReplyOnly')}
+                <Pencil size={15} />
               </button>
-            )}
-          </div>
-        )}
+              <button
+                className="icon"
+                data-action="more"
+                title={t('common.more')}
+                aria-expanded={more?.index === i}
+                aria-haspopup="dialog"
+                onClick={(e) => {
+                  const { left, top, bottom } = e.currentTarget.getBoundingClientRect()
+                  menu({ index: i, updated: room.updated, left, top, bottom })
+                }}
+              >
+                <Ellipsis size={18} />
+              </button>
+              {i > 0 && m.role === 'assistant' && (
+                <AnswerReceiptButton
+                  latest={i === messages.length - 1}
+                  lore={room.lastAnswerLore}
+                  open={() => showReceipt(i)}
+                />
+              )}
+              {copied === i && <CheckCheck size={14} />}
+              {answerId && rule === 'pin' && (
+                <button
+                  className="turn-flag"
+                  title={t('chat.unpinMemory')}
+                  aria-label={t('chat.unpinMemory')}
+                  onClick={() => clearRule(answerId)}
+                >
+                  <Pin size={13} fill="currentColor" />
+                  {t('chat.pinMemory')}
+                </button>
+              )}
+              {answerId && rule === 'exclude' && (
+                <button
+                  className="turn-flag excluded"
+                  title={t('chat.restoreToSearch')}
+                  onClick={() => clearRule(answerId)}
+                >
+                  <Ban size={13} />
+                  {t('chat.excludeFromSearch')}
+                </button>
+              )}
+              {answerId && selected && (
+                <button
+                  className="turn-flag"
+                  title={t('chat.removeOnce')}
+                  onClick={() =>
+                    setOnceRecall(
+                      room,
+                      onceIds.filter((id) => id !== answerId),
+                    )
+                  }
+                >
+                  <CirclePlus size={13} />
+                  {t('chat.thisReplyOnly')}
+                </button>
+              )}
+            </div>
+          )}
+          {answerId && m.role === 'assistant' && !replacing && (
+            <VersionControls
+              room={room}
+              answerId={answerId}
+              show={(ordinal) => versions.browse(i, ordinal)}
+              locked={busy || !!editing}
+            />
+          )}
+        </div>
       </article>
     )
   })
@@ -269,6 +287,7 @@ export function DraftAnswer({
       <SpeakerLabel kind="work" name={bot.title} image={bot.cover} />
       {draft.content ? (
         <RichText
+          showMessageImages={prefs.showMessageImages}
           content={draft.content}
           userName={prefs.userName}
           dialogue={prefs.dialogue}

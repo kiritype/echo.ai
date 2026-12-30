@@ -20,7 +20,7 @@ async function setup(t: TestContext) {
     assert.equal(dirname(dir), parent)
     await rm(dir, { recursive: true, maxRetries: 3 })
   })
-  return { dir, file: join(dir, 'model-catalog-v2.json'), service: createReferenceFetch(dir) }
+  return { dir, file: join(dir, 'model-catalog-v3.json'), service: createReferenceFetch(dir) }
 }
 
 test('reference refresh is explicit, anonymous and shared only while a download is pending', async (t) => {
@@ -45,7 +45,7 @@ test('reference refresh is explicit, anonymous and shared only while a download 
   assert.deepEqual(service.current(), updated)
   assert.equal(fetch.mock.callCount(), 1)
   const [url, init] = fetch.mock.calls[0].arguments
-  assert.equal(url, 'https://catalog.echoai.cftm.net/model-catalog-v2.json')
+  assert.equal(url, 'https://catalog.echoai.cftm.net/model-catalog-v3.json')
   assert.equal(init?.method ?? 'GET', 'GET')
   assert.equal(init?.credentials, 'omit')
   assert.equal(init?.cache, 'no-store')
@@ -57,7 +57,7 @@ test('reference refresh is explicit, anonymous and shared only while a download 
   fetch.mock.mockImplementation(() => Promise.resolve(Response.json(updated)))
   assert.equal((await service.refresh(signal)).source, 'remote')
   assert.equal(fetch.mock.callCount(), 2)
-  assert.deepEqual(await readdir(dir), ['model-catalog-v2.json'])
+  assert.deepEqual(await readdir(dir), ['model-catalog-v3.json'])
 })
 
 test('the last caller can cancel an unfinished download without replacing the cache', async (t) => {
@@ -111,6 +111,11 @@ test('reference refresh survives restart, rejects changed revisions and never ro
   assert.deepEqual(restarted.current(), builtin)
   for (const response of [
     Response.json(builtin),
+    Response.json({
+      ...updated,
+      revision: updated.revision + 1,
+      openrouter: { ...updated.openrouter, asOf: '2000-01-01' },
+    }),
     Response.json({ ...updated, google: { ...updated.google, changed: { levels: ['low'] } } }),
     Response.json({ ...updated, revision: updated.revision + 1, asOf: '2001-01-01' }),
     Response.json({ ...updated, version: 99, revision: updated.revision + 1 }),

@@ -15,6 +15,7 @@ export type MenuAnchor = {
 
 type Props = {
   room: Room
+  alternative?: boolean
   anchor: MenuAnchor
   onceIds: string[]
   external: boolean
@@ -29,6 +30,7 @@ type Props = {
 
 export function TurnMenu({
   room,
+  alternative,
   anchor,
   onceIds,
   external,
@@ -157,7 +159,14 @@ export function TurnMenu({
         </>
       )}
       {action(<Pencil />, t('chat.editMessage'), edit)}
-      {room.messages[index].role === 'assistant' && action(<GitBranch />, t('chat.branchHere'), branch)}
+      {room.messages[index].role === 'assistant' &&
+        action(
+          <GitBranch />,
+          alternative ? t('chat.versions.branch') : t('chat.branchHere'),
+          branch,
+          false,
+          alternative ? t('chat.versions.branchHint') : undefined,
+        )}
       {action(<Copy />, t('chat.copySource'), copy)}
       {lastPair(room, index) && (
         <>

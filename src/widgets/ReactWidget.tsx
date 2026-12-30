@@ -1,5 +1,5 @@
 import { t } from '../i18n/index.ts'
-import { createContext, useContext, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { createContext, useContext, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { Bot } from '../../shared/types.ts'
 import { widgetKey } from '../../shared/widgets/widgetKey.ts'
 import { localImageUrl } from '../../shared/works/gallery.ts'
@@ -29,6 +29,8 @@ export async function preparedScript(id: string, component: Bot['components'][nu
 export function frameSource(script: string, input: string) {
   const nonce = crypto.randomUUID()
   // Props live in inert JSON. They are never concatenated into the executable script.
+  // The wrapper also serves already prepared scripts. Start hidden until the
+  // host sends the room setting, without navigating the frame on each toggle.
   return `<!doctype html><html lang="ko"><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
 <style>
@@ -38,9 +40,17 @@ export function frameSource(script: string, input: string) {
   button,input,select,textarea {font:inherit; min-width:0}
   button:not(:disabled),select {cursor:pointer}
   img {max-width:100%}
+  html:not([data-show-images]) img {display:none!important}
+  html:not([data-show-images]) :is(picture, svg image, input[type=image]) {display:none!important}
+  html:not([data-show-images]) [style*="url(" i] {background-image:none!important}
 </style></head><body><div id="root"></div>
 <script type="application/json" id="inputs">${input.replaceAll('<', '\\u003c')}</script>
-<script nonce="${nonce}">${script.replace(/<\/script/gi, '<\\/script')}</script></body></html>`
+<script nonce="${nonce}">${script.replace(/<\/script/gi, '<\\/script')}
+;window.addEventListener('message', ({source, data}) => {
+  if (source !== parent || data?.kind !== 'image-visibility' || typeof data.visible !== 'boolean') return
+  document.documentElement.toggleAttribute('data-show-images', data.visible)
+})
+</script></body></html>`
 }
 
 export function galleryKey(source: unknown) {
@@ -76,12 +86,13 @@ export async function readWidgetImage(
   source: unknown,
   acceptsAvif: boolean,
   pack?: string,
+  signal?: AbortSignal,
 ) {
   const packed = pack && imagePackUrl(pack, widgetPackKey(source) ?? '')
   const name = galleryKey(source)
   const url = packed || (name && images.find((i) => i.name === name)?.url)
   if (!url || (!packed && !localImageUrl.test(url))) return
-  const response = await localFetch(url, { redirect: 'error' })
+  const response = await localFetch(url, { redirect: 'error', signal })
   if (!response.ok) return
   const original = await response.blob()
   if (
@@ -106,12 +117,14 @@ export function ReactWidget({
   inputs,
   images,
   pack,
+  showMessageImages = true,
 }: {
   script: string
   name: string
   inputs: Map<string, DisplayValue>
   images: Bot['images']
   pack?: string
+  showMessageImages?: boolean
 }) {
   const frame = useRef<HTMLIFrameElement>(null)
   const chat = useContext(WidgetChat)
@@ -120,8 +133,30 @@ export function ReactWidget({
   if (name === 'Guidance' && chat && !params.user) params.user = chat.user
   const input = JSON.stringify(params)
   const doc = useMemo(() => frameSource(script, input), [script, input])
+  // Prepared widgets request each image once. Hold only unresolved requests
+  // for this document, including images first mounted while reading text only.
+  const pending = useMemo(() => new Map<string, { src: string; avif: boolean }>(), [doc])
+  const send = useEffectEvent((text: string) => {
+    if (chat) chat.send(text)
+    else report(t('widgets.chatPreviewPrefix') + text)
+  })
   useLayoutEffect(() => {
     const el = frame.current!
+    const controller = new AbortController()
+    const { signal } = controller
+    function syncVisibility() {
+      el.contentWindow?.postMessage({ kind: 'image-visibility', visible: showMessageImages }, '*')
+    }
+    function load(image: { src: string; avif: boolean }, id: string) {
+      if (!showMessageImages) return
+      readWidgetImage(images, image.src, image.avif, pack, signal)
+        .catch(() => undefined)
+        .then((url) => {
+          if (signal.aborted || pending.get(id) !== image) return
+          pending.delete(id)
+          el.contentWindow?.postMessage({ kind: 'image', id, url }, '*')
+        })
+    }
     function receive(event: MessageEvent) {
       if (!el.contentWindow || event.source !== el.contentWindow || event.origin !== 'null') return
       const data = event.data
@@ -131,29 +166,33 @@ export function ReactWidget({
           el.style.height = Math.max(44, Math.min(12000, Math.ceil(data.height) + 2)) + 'px'
           el.classList.toggle('expanded', data.expanded === true)
           break
-        case 'image':
-          if (typeof data.id !== 'string') return
-          readWidgetImage(images, data.src, data.avif === true, pack)
-            .catch(() => undefined)
-            .then((url) => {
-              if (el.isConnected && el.contentWindow === event.source)
-                el.contentWindow?.postMessage({ kind: 'image', id: data.id, url }, '*')
-            })
+        case 'image': {
+          if (typeof data.id !== 'string' || typeof data.src !== 'string') return
+          const image = { src: data.src, avif: data.avif === true }
+          pending.set(data.id, image)
+          load(image, data.id)
           break
+        }
         case 'send':
           if (typeof data.text !== 'string' || !data.text.trim() || data.text.length > 100000) return
-          if (chat) chat.send(data.text)
-          else report(t('widgets.chatPreviewPrefix') + data.text)
+          send(data.text)
           break
         case 'error':
           report(t('widgets.renderFailed'))
       }
     }
     window.addEventListener('message', receive)
-    return () => window.removeEventListener('message', receive)
-  }, [chat, doc, images, pack])
+    el.addEventListener('load', syncVisibility)
+    syncVisibility()
+    pending.forEach(load)
+    return () => {
+      controller.abort()
+      window.removeEventListener('message', receive)
+      el.removeEventListener('load', syncVisibility)
+    }
+  }, [pending, images, pack, showMessageImages])
   return (
-    <div className="react-widget">
+    <div className="react-widget" hidden={name === 'Asset' && !showMessageImages}>
       <iframe
         className="echo-rich-widget"
         ref={frame}

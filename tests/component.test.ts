@@ -122,6 +122,104 @@ test('receipts separate chat body, extraction output, and per-model costs even f
   assert.doesNotMatch(button(false, counts), /로어북/)
 })
 
+test('edited replies open the receipt and lore of the selected generation only', async (t) => {
+  const { ReceiptList } = await loadRenderer(t, '/src/chat/context/TokenReceipts.tsx')
+  const reply = {
+    kind: 'retry',
+    messageId: 'answer',
+    answerVersionId: 'b',
+    position: 1,
+    turnNumber: 1,
+    at: 1000,
+    provider: 'google',
+    model: 'writer',
+    maxTokens: 512,
+    usage: { input: 153, visible: 42 },
+    loreReport: {
+      included: [{ id: 'port', title: '항구', trigger: 'state', tokens: 21 }],
+      excluded: [{ id: 'map', title: '지도', trigger: 'input', reason: 'context' }],
+    },
+  }
+  const other = {
+    ...reply,
+    usage: { input: 999, visible: 77 },
+    loreReport: { included: [{ id: 'tower', title: '등대', trigger: 'always', tokens: 10 }], excluded: [] },
+  }
+  const entries = [
+    { ...other, answerVersionId: 'c' },
+    { ...other, messageId: 'another' },
+    { ...other, failed: true },
+    { ...other, detached: true },
+    { ...other, kind: 'memory' },
+    { ...other, answerVersionId: undefined },
+    reply,
+    { ...other, kind: 'chat', answerVersionId: 'answer' },
+  ]
+  const render = (id: string, edited = true, priorInput = false) =>
+    renderToStaticMarkup(
+      createElement(ReceiptList, {
+        entries,
+        roomId: 'room',
+        position: 1,
+        messageId: 'answer',
+        answerVersion: { id, ordinal: 2, total: 3, edited, priorInput },
+      }),
+    )
+  const html = render('b')
+  assert.match(html, /답변 생성 당시의 기록/)
+  assert.match(html, /class="lore-report" open.*항구.*상태창.*지도.*입력 한도/)
+  assert.match(html.replace(/<[^>]+>/g, ' '), /본문\s+42/)
+  assert.doesNotMatch(html, /기록 없음|등대/)
+  assert.doesNotMatch(render('b', false), /답변 생성 당시의 기록/)
+  assert.match(render('b', false, true), /답변 생성 당시의 기록.*항구/)
+  assert.match(render('c'), /등대/)
+  assert.match(render('missing'), /기록 없음/)
+  assert.doesNotMatch(render('missing'), /답변 생성 당시의 기록|항구|등대/)
+})
+
+test('receipt options and details distinguish the confirmed reply from another version being read', async (t) => {
+  const { ReceiptList } = await loadRenderer(t, '/src/chat/context/TokenReceipts.tsx')
+  const base = {
+    kind: 'retry',
+    messageId: 'reply',
+    position: 1,
+    turnNumber: 1,
+    at: 1000,
+    provider: 'vertex',
+    model: 'writer',
+    maxTokens: 512,
+    usage: { input: 100 },
+  }
+  const show = (id: string, status: string) => {
+    const entries = [
+      { ...base, answerVersionId: 'c', replyVersion: { ordinal: 3, total: 3 } },
+      { ...base, answerVersionId: 'b', replyVersion: { ordinal: 2, total: 3, status } },
+      { ...base, answerVersionId: 'a', kind: 'chat', replyVersion: { ordinal: 1, total: 3 } },
+      { ...base, failed: true },
+      { ...base, kind: 'memory' },
+      { ...base, detached: true },
+      base,
+    ]
+    return renderToStaticMarkup(
+      createElement(ReceiptList, {
+        entries,
+        roomId: 'example',
+        position: 1,
+        messageId: 'reply',
+        answerVersion: { id },
+      }),
+    ).split('</select>')
+  }
+  const [options, preview] = show('a', 'confirmed')
+  assert.equal(options.match(/버전 \d\/3/g)?.length, 3)
+  assert.match(options, /버전 2\/3 · 확정본/)
+  assert.match(preview, /버전 1\/3/)
+  assert.doesNotMatch(preview, /확정본|저장본/)
+  assert.match(show('b', 'confirmed')[1], /버전 2\/3 · 확정본/)
+  assert.match(show('b', 'saved')[1], /버전 2\/3 · 저장본/)
+  assert.doesNotMatch(show('missing', 'saved')[1], /버전 \d\/3/)
+})
+
 test('receipt totals and context previews apply the current conversion once to raw dollar amounts', async (t) => {
   const vite = await createRenderer(t)
   const { CostDisplayProvider } = await vite.ssrLoadModule('/src/shared/ui/CostDisplay.tsx')
@@ -200,12 +298,13 @@ test('receipts show cache coverage, hit rate and net price differences per role 
     rates: { ...chat.rates, cacheWrite: 5 },
   }
   const legacy = { ...chat, kind: 'retry', usage: { input: 1_000, output: 100 } }
-  assert.match(render([legacy]), /입력 캐시 사용량 미제공/)
+  assert.match(render([legacy]), /입력 캐시 사용량 미제공 집계 제외 · 미제공 1건/)
+  assert.doesNotMatch(render([legacy]), /적중 요청|캐시 적중률 0%/)
   const single = render([chat])
   assert.match(single, /제공사 보고액 기준 예상 비용 122원 \(\$0\.09\)/)
   assert.match(
     single,
-    /캐시 적중률 60% 읽기 12,000토큰 · 쓰기 미제공 단가 기준 예상 절감액 62원 \(\$0\.0456\)/,
+    /캐시 적중률 60% 읽기 12,000 \/ 입력 20,000토큰 적중 요청 1\/1건 쓰기 미제공 단가 기준 예상 절감액 62원 \(\$0\.0456\)/,
   )
   assert.match(render([chat], 'KRW', 10), /예상 절감액 68원/)
   assert.match(render([chat], 'USD', 10), /예상 절감액 \$0\.0456/)
@@ -213,13 +312,59 @@ test('receipts show cache coverage, hit rate and net price differences per role 
   assert.match(render([{ ...chat, usage: { input: 20_000, cacheRead: 1 } }]), /캐시 적중률 0.1% 미만/)
   assert.match(render([{ ...chat, usage: { input: 20_000, cacheRead: 19_999 } }]), /캐시 적중률 99.9% 초과/)
   const summary = render([chat, memory, legacy])
-  assert.match(summary, /캐시 적중률 40% \(2\/3건\) 읽기 12,000토큰 \(2\/3건\) · 쓰기 2,000토큰 \(1\/3건\)/)
-  assert.match(summary, /예상 절감액 59원 \(\$0\.0436\) \(2\/3건\)/)
-  assert.match(summary, /모델별 사용량 대화 .*캐시 적중률 60% \(1\/2건\).*예상 절감액 62원 \(1\/2건\)/)
   assert.match(
     summary,
-    /기억·관계 · Google.*캐시 적중률 0% 읽기 0토큰 · 쓰기 2,000토큰 단가 기준 예상 추가 비용 3원/,
+    /캐시 적중률 40% 읽기 12,000 \/ 입력 30,000토큰 적중 요청 1\/2건 집계 제외 · 미제공 1건 쓰기 2,000토큰 \(1\/3건\)/,
   )
+  assert.match(summary, /예상 절감액 59원 \(\$0\.0436\) \(2\/3건\)/)
+  assert.match(
+    summary,
+    /모델별 사용량 대화 .*캐시 적중률 60% 읽기 12,000 \/ 입력 20,000토큰 적중 요청 1\/1건 집계 제외 · 미제공 1건 .*예상 절감액 62원 \(1\/2건\)/,
+  )
+  assert.match(
+    summary,
+    /기억·관계 · Google.*캐시 적중률 0% 읽기 0 \/ 입력 10,000토큰 적중 요청 0\/1건 쓰기 2,000토큰 단가 기준 예상 추가 비용 3원/,
+  )
+  const partial = { ...chat, estimatedInput: 500, usage: { cacheRead: 50 } }
+  const mixed = render([chat, partial])
+  assert.match(mixed, /적중률 60% 읽기 12,000 \/ 입력 20,000토큰 적중 요청 1\/1건/)
+  assert.match(mixed, /집계 제외 · 미제공 1건 전체 읽기 12,050토큰/)
+  const empty = { ...chat, usage: { input: 0, cacheRead: 0 } }
+  const invalid = { ...chat, usage: { input: 100, cacheRead: 101 } }
+  assert.match(render([empty, invalid]), /적중률 미확인 집계 제외 · 입력 0토큰 1건 · 수치 오류 1건/)
+  assert.doesNotMatch(render([invalid]), /적중 요청|적중률 0%|입력 캐시 사용량 미제공/)
+})
+
+test('cache details distinguish token share, requests with reads and missing data in all locales', async (t) => {
+  const vite = await createRenderer(t)
+  const { ReceiptDetails } = await vite.ssrLoadModule('/src/chat/context/TokenReceipts.tsx')
+  const { setPreference } = await vite.ssrLoadModule('/src/i18n/index.ts')
+  const entries = [{ cacheRead: 200 }, { cacheRead: 0 }, {}].map((usage) => ({
+    kind: 'chat',
+    provider: 'vertex',
+    model: 'gemini-4-carbon',
+    cacheOptimization: 'interactions',
+    maxTokens: 1024,
+    usage: { input: 10_000, ...usage },
+  }))
+  for (const [locale, expected] of [
+    ['ko', '캐시 적중률 1% 읽기 200 / 입력 20,000토큰 적중 요청 1/2건 집계 제외 · 미제공 1건'],
+    [
+      'en',
+      'Cache hit rate 1% Read 200 / Input 20,000 tokens Requests with hits 1/2 Excluded from hit rate · Unreported 1',
+    ],
+    [
+      'ja',
+      'キャッシュヒット率 1% 読み取り 200 / 入力 20,000 トークン ヒットしたリクエスト 1/2件 集計対象外 · 未報告 1件',
+    ],
+  ]) {
+    setPreference(locale)
+    const receipt = renderToStaticMarkup(createElement(ReceiptDetails, { entries, aggregate: true }))
+      .replace(/<[^>]+>/g, ' ')
+      .replace(/\s+/g, ' ')
+    // The room total and the single model group both use these three requests.
+    assert.equal(receipt.split(expected).length - 1, 2, locale)
+  }
 })
 
 test('a Guidance opening remains above user-first chats and never duplicates an assistant opening', async (t) => {

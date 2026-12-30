@@ -1,5 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite'
-import type { TokenReceipt } from '../../shared/chat/tokenReceipt.ts'
+import type { RoomReceipt, TokenReceipt } from '../../shared/chat/tokenReceipt.ts'
 import type { MemoryChanges, MemorySnapshot } from '../../shared/types.ts'
 import { currentFact } from '../../shared/types.ts'
 
@@ -49,9 +49,26 @@ export function linkAnswer(db: DatabaseSync, roomId: string, receipt: TokenRecei
   return { ...receipt, messageId: String(row.id), answerVersionId: String(version?.id ?? row.id) }
 }
 
+function receiptVersions(db: DatabaseSync, roomId: string) {
+  const rows = db
+    .prepare(
+      `SELECT v.id,v.answer_id,v.ordinal,v.selected,a.position,
+        max(v.ordinal) OVER (PARTITION BY v.answer_id) AS total,
+        a.position < r.count-1 AS followed
+      FROM turns a JOIN rooms r ON r.id=a.room_id JOIN answer_versions v ON v.answer_id=a.id
+      WHERE a.room_id=? AND a.role='assistant'`,
+    )
+    .all(roomId)
+  return new Map(rows.map((row) => [String(row.id), row]))
+}
+
 // Old releases could only append or replace at the same position. Resolve their
 // positional receipts before a deleted answer's position can be reused. GET stays read-only.
-export function roomReceipts(db: DatabaseSync, roomId: string, deletingAnswer?: string) {
+export function roomReceipts(
+  db: DatabaseSync,
+  roomId: string,
+  { deletingAnswer, includeVersions }: { deletingAnswer?: string; includeVersions?: boolean } = {},
+): RoomReceipt[] {
   const rows = db.prepare('SELECT id,body FROM token_receipts WHERE room_id=? ORDER BY id DESC').all(roomId)
   const entries = rows.map(({ body }) => JSON.parse(String(body)) as TokenReceipt)
   const starts = new Set<number>()
@@ -62,9 +79,26 @@ export function roomReceipts(db: DatabaseSync, roomId: string, deletingAnswer?: 
     starts.add(position)
   }
   let legacy: Map<number, string> | undefined
+  let versions: ReturnType<typeof receiptVersions> | undefined
   const update = deletingAnswer && db.prepare('UPDATE token_receipts SET body=? WHERE id=?')
   return entries.map((saved, i) => {
     if (saved.failed || saved.kind === 'memory' || saved.detached) return saved
+    // Resolve only explicit links. Legacy positional matching below cannot
+    // identify a particular generation, even if the turn is unambiguous.
+    if (includeVersions && !deletingAnswer && saved.messageId && saved.answerVersionId) {
+      versions ??= receiptVersions(db, roomId)
+      const v = versions.get(saved.answerVersionId)
+      if (v?.answer_id === saved.messageId && v.position === saved.position && Number(v.total) > 1) {
+        return {
+          ...saved,
+          replyVersion: {
+            ordinal: Number(v.ordinal),
+            total: Number(v.total),
+            ...(v.selected && { status: v.followed ? 'confirmed' : 'saved' }),
+          },
+        }
+      }
+    }
     let entry = saved
     if (!entry.messageId) {
       legacy ??= new Map(

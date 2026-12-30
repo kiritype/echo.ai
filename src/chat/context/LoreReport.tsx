@@ -15,8 +15,10 @@ const triggers = (): Record<LoreTrigger, [string, string]> => ({
   opening: [t('common.openingScene'), t('context.lore.openingMatch')],
   state: [t('context.lore.statusPanel'), t('context.lore.statusMatch')],
   inverse: [t('context.lore.noMatch'), t('context.lore.noMatchHint')],
+  session: [t('context.lore.sessionAdded'), t('context.lore.sessionAddedHint')],
 })
 const exclusions = (): Record<LoreExclusion, [string, string]> => ({
+  sessionCondition: [t('context.lore.sessionExcluded'), t('context.lore.sessionExcludedHint')],
   loreBudget: [t('context.lore.characterLimit'), t('context.lore.characterLimitExceeded')],
   context: [t('context.budget.inputLimit'), t('context.lore.insufficientTokens')],
   group: [t('context.lore.groupPriority'), t('context.lore.groupPriorityHint')],
@@ -61,7 +63,9 @@ function ReportRow({ entry, order }: { entry: Entry; order?: number }) {
               <b>{t('context.lore.exclusionReason')}</b> · {excluded[1]}
             </p>
           )}
-          <p>{detail}</p>
+          {!(entry.trigger === 'session' && 'reason' in entry && entry.reason === 'sessionCondition') && (
+            <p>{detail}</p>
+          )}
           <div className="lore-report-meta">
             {entry.chars !== undefined && <span>{t('context.lore.bodyLength', number(entry.chars))}</span>}
             {entry.group && (

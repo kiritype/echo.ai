@@ -1,8 +1,12 @@
-import type { ModelConnection, Prefs, Settings } from '../../../shared/types.ts'
+import type { Prefs, Settings } from '../../../shared/types.ts'
 import { sameValue } from '../../../shared/sameValue.ts'
-import { modelRef, needKey, uniqueChoices } from '../../../shared/models/modelChoices.ts'
-import { publicModels, requestBudget } from '../../../shared/models/modelCatalog.ts'
-import { connectedSettings, consentScope } from '../../../shared/models/modelRoutes.ts'
+import { needKey, uniqueChoices } from '../../../shared/models/modelChoices.ts'
+import { requestBudget } from '../../../shared/models/modelCatalog.ts'
+import {
+  connectedSettings,
+  consentScope,
+  type ConnectedSettings,
+} from '../../../shared/models/modelRoutes.ts'
 import { defaultRoomModels, roomModelsValid } from '../../../shared/models/roomModels.ts'
 import type { MessageKey } from '../../i18n/index.ts'
 
@@ -12,18 +16,9 @@ export function modelTemperature({ provider, model }: Settings['chat']) {
   )
 }
 
-export function roomChoices(settings: Settings, defaults: Settings, connections: ModelConnection[]) {
-  return uniqueChoices(
-    connections,
-    settings.modelFavorites ?? [],
-    settings.recentModels ?? [],
-    modelRef(settings.chat),
-    modelRef(settings.memory),
-    modelRef(defaults.chat),
-    modelRef(defaults.memory),
-    (settings.modelCatalog ?? []).map(({ connectionId, model }) => ({ connectionId, model })),
-    connections.flatMap((c) => publicModels(c).map((model) => ({ connectionId: c.id, model }))),
-  )
+// Assignments are shown separately. Never promote an unstarred current or recent model.
+export function roomChoices(settings: Pick<ConnectedSettings, 'modelFavorites' | 'connections'>) {
+  return uniqueChoices(settings.connections, settings.modelFavorites ?? [])
 }
 
 // Copy only the assignment and its generation defaults. The room's own output,

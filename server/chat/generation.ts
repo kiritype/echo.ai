@@ -1,18 +1,11 @@
 import { completedTurns, memoryInterval } from '../../shared/types.ts'
 import { memoryDefaults } from '../../shared/defaults.ts'
 import { labEnabled } from '../../labs/registry.ts'
-import type {
-  Bot,
-  Context,
-  MemoryContext,
-  ModelConfig,
-  Room,
-  TurnChunk,
-  Settings,
-} from '../../shared/types.ts'
+import type { Bot, MemoryContext, ModelConfig, Room, TurnChunk, Settings } from '../../shared/types.ts'
 import type { TokenReceipt } from '../../shared/chat/tokenReceipt.ts'
-import { requestRates, type PromptCache } from '../../shared/models/promptCache.ts'
+import { requestRates } from '../../shared/models/promptCache.ts'
 import { tierRates } from '../../shared/models/serviceTier.ts'
+import { roomFlex } from '../../shared/models/flexAccess.ts'
 import type { Store } from '../storage/store.ts'
 import { requestBudget } from '../../shared/models/modelCatalog.ts'
 import { searchChatPrice } from '../../shared/models/searchChat.ts'
@@ -21,46 +14,51 @@ import type { Work } from './jobs.ts'
 import { assertModelConsent } from '../models/connections.ts'
 import { generate } from '../models/providers.ts'
 import { SearchChat } from '../models/searchChat.ts'
-import type { RecordingOwners } from '../memory/facts.ts'
+import type { RecordingOwners } from '../../shared/characters/namesakeMemory.ts'
 import { extractionSchema, mergeExtraction } from '../memory/extraction.ts'
 import { MemoryOutputError } from '../memory/outputError.ts'
 import { participantDirectory } from '../memory/prompt.ts'
 import { tokens } from './transcript.ts'
 import { recordingContext } from './context.ts'
+import { variableResponse } from './variableEvents.ts'
+import { finalizeAnswer, type AnswerPlan } from './finalizeAnswer.ts'
 import { bindPromotions, preserveEdits, type SavedEdits } from './pendingMemory.ts'
 
-export async function generateForRoom(
-  db: Store,
-  work: Work,
-  {
-    roomId,
-    model,
-    spec,
-    promptCache,
-    kind,
-    position,
-    budget,
-    batchId,
-  }: {
-    roomId: string
-    model: ModelConfig
-    spec: Context | MemoryContext
-    promptCache?: PromptCache
-    kind: TokenReceipt['kind']
-    position: number
-    budget: ReturnType<typeof requestBudget>
-    batchId?: string
-  },
-  save: (text: string, receipt: TokenReceipt) => void,
-) {
+type Generation = {
+  settings: Settings
+  model: ModelConfig
+  budget: ReturnType<typeof requestBudget>
+  batchId?: string
+} & (
+  | AnswerPlan
+  | {
+      kind: 'memory'
+      room: Room
+      spec: MemoryContext
+      position: number
+      saveMemory: (text: string, receipt: TokenReceipt) => void
+    }
+)
+
+export async function generateForRoom(db: Store, work: Work, request: Generation) {
+  const { room, settings, model, spec, kind, budget, batchId } = request
+  const roomId = room.id
   const memory = kind === 'memory'
+  const position = memory ? request.position : room.count + (kind === 'retry' ? -1 : 1)
+  const promptCache = memory ? undefined : room.prefs.promptCache
+  const optimize = !memory && spec.route?.cacheOptimization === 'interactions'
   const at = Date.now()
   const requestedTier = spec.route?.requestedTier
+  // Automatic memory uses the same settings snapshot as the answer. Verify
+  // the route again before starting a request, including unpriced models.
+  const access = requestedTier === 'flex' && roomFlex(settings, model, undefined, budget.info.flex)
+  if (access && !access.target) throw new Error('현재 모델에서 사용할 수 있는 처리 등급을 다시 선택하세요.')
   const searchPrice = !memory && spec.route?.searchChat ? searchChatPrice(model, budget.info) : undefined
   const engine = !memory && spec.route?.searchChat ? spec.route.routerSearchEngine : undefined
   const search = searchPrice || engine ? new SearchChat(engine) : undefined
-  const standardRates = requestRates(model, budget.info.rates, memory ? undefined : promptCache, at)
+  const standardRates = requestRates(model, budget.info.rates, promptCache, at)
   const receipt: TokenReceipt = {
+    ...(optimize && { cacheOptimization: 'interactions' }),
     kind,
     batchId,
     connectionId: model.connectionId,
@@ -78,7 +76,7 @@ export async function generateForRoom(
     provider: model.provider,
     maxTokens: model.maxTokens,
     estimatedInput: spec.estimatedTokens,
-    ...('inputParts' in spec
+    ...(!memory
       ? {
           inputParts: spec.inputParts,
           loreReport: spec.loreReport,
@@ -90,12 +88,20 @@ export async function generateForRoom(
         }
       : {}),
   }
+  let saved: ReturnType<typeof finalizeAnswer>
   try {
-    const text = await work.run(memory ? 'memory' : 'answer', model, () =>
+    const variables = memory ? undefined : spec.variableRequest
+    const events = variables && variableResponse(variables, work.delta)
+    let interruption: 'limit' | 'incomplete' | undefined
+    const raw = await work.run(memory ? 'memory' : 'answer', model, () =>
       generate(
         {
           ...model,
+          ...(optimize && { featureCatalog: settings.featureCatalog }),
           info: budget.info,
+          onIncompleteAnswer: (reason) => {
+            interruption = reason
+          },
           onMemoryFinish: memory
             ? (reason) => {
                 receipt.memoryFinish = reason
@@ -104,18 +110,20 @@ export async function generateForRoom(
         },
         spec.system,
         spec.messages,
-        memory ? () => {} : work.delta,
+        memory ? () => {} : (events?.push ?? work.delta),
         work.signal,
         memory ? extractionSchema : undefined,
         (counts) => {
           receipt.usage = counts
         },
-        !memory && promptCache && 'inputParts' in spec
-          ? { preference: promptCache, prefixLength: spec.cachePrefixLength }
-          : undefined,
+        optimize
+          ? { mode: 'interactions', prefixLength: spec.cachePrefixLength }
+          : !memory && promptCache
+            ? { preference: promptCache, prefixLength: spec.cachePrefixLength }
+            : undefined,
         requestedTier && {
           requested: requestedTier,
-          info: budget.info.flex,
+          info: access ? access.info : budget.info.flex,
           received(actual) {
             receipt.serviceTier = actual
             receipt.rates = tierRates(model, standardRates, actual, at, budget.info.flex)
@@ -129,18 +137,20 @@ export async function generateForRoom(
         search,
       ),
     )
+    const parsed = events?.finish(raw, interruption)
+    const text = parsed?.text ?? raw
+    if (parsed && !text.trim()) throw new Error('모델이 답변 본문을 반환하지 않았습니다.')
     receipt.estimatedVisible = tokens(text)
     if (search) receipt.searchChat = search.usage(searchPrice)
     work.signal.throwIfAborted()
-    let answerId: string | undefined
-    const commit = () => {
-      save(text, receipt)
-      answerId = db.saveReceipt(roomId, receipt)
-      return answerId
+    if (request.kind === 'memory') {
+      db.transaction(() => {
+        request.saveMemory(text, receipt)
+        db.saveReceipt(roomId, receipt)
+      })
+      return
     }
-    if (memory) db.transaction(commit)
-    else work.commitAnswer(commit)
-    if (answerId) db.showSources(roomId, answerId, search?.attribution())
+    saved = finalizeAnswer(db, work, request, text, receipt, parsed?.result)
   } catch (error) {
     // A provider can charge for an empty reply or an unusable memory update.
     // Never invent a usage record for a call that may not have left the queue.
@@ -153,6 +163,10 @@ export async function generateForRoom(
       db.saveReceipt(roomId, { ...receipt, memoryUpdate: undefined, failed: true })
     throw error
   }
+  // Update transient sources only after a successful commit, outside failure accounting.
+  if (request.kind === 'chat' && request.pending) db.showSources(roomId, request.pending.answerId)
+  if (saved.answerId) db.showSources(roomId, saved.answerId, search?.attribution(model.provider))
+  return saved.edited
 }
 
 export async function summarize(
@@ -178,19 +192,16 @@ export async function summarize(
   const pendingTurns = completedTurns(room.messages) - throughTurn
   if (throughTurn === completedTurns(room.messages, room.processed))
     throw new Error('기억 입력 한도에 문답 한 쌍이 들어가지 않습니다. 기억 입력 한도를 늘려 주세요.')
-  await generateForRoom(
-    db,
-    work,
-    {
-      roomId: room.id,
-      model,
-      spec,
-      kind: 'memory',
-      batchId,
-      position: processed - 1,
-      budget: requestBudget(s, 'memory'),
-    },
-    (raw, receipt) => {
+  await generateForRoom(db, work, {
+    room,
+    settings: s,
+    model,
+    spec,
+    kind: 'memory',
+    batchId,
+    position: processed - 1,
+    budget: requestBudget(s, 'memory'),
+    saveMemory(raw, receipt) {
       const chunks: TurnChunk[] = []
       const memory = mergeExtraction(
         room.memory,
@@ -211,7 +222,9 @@ export async function summarize(
       )
       const latest = db.roomUnchanged(room) ? room : db.room(room.id)
       if (latest.processed !== room.processed)
-        throw new Error('요약 범위가 변경돼 직접 저장한 기억을 유지했습니다. 범위를 확인한 뒤 다시 요약하세요.')
+        throw new Error(
+          '요약 범위가 변경돼 직접 저장한 기억을 유지했습니다. 범위를 확인한 뒤 다시 요약하세요.',
+        )
       const proposed = edited ? preserveEdits(edited.base, edited.saved, memory, chunks) : memory
       const linked = latest === room ? proposed : bindPromotions(p, latest.prefs, proposed, chunks)
       const snapshot = snapshotSchema.parse({
@@ -236,5 +249,5 @@ export async function summarize(
         interval: batchId ? memoryInterval(p, s) : undefined,
       }
     },
-  )
+  })
 }

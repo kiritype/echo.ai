@@ -1,5 +1,5 @@
 import type { ModelConfig, ModelInfo, ModelRef, Rates } from '../types.ts'
-import { bundledReference, currentPrices } from './reference.ts'
+import { bundledReference, currentPrices, featureProvider, routerReference } from './reference.ts'
 import { googleModelId } from './google.ts'
 
 export type RequestedTier = 'standard' | 'flex'
@@ -17,7 +17,7 @@ export type FlexInfo = {
 }
 type Route = Pick<ModelConfig, 'provider' | 'connectionId' | 'model'> & { baseUrl?: string }
 
-// Offline fallback for existing rooms and connections without a lookup.
+// Offline price and protocol hints. Only roomFlex can authorize a room request.
 // A verified negative from the provider takes precedence over this list.
 // https://aistudio.google.com/docs/flex-inference#supported-models
 const geminiFlex = new Set(
@@ -25,11 +25,11 @@ const geminiFlex = new Set(
     .filter(([, row]) => row.flexRates)
     .map(([id]) => id),
 )
-const routerFlex = new Set(['google/gemini-4-carbon', 'google/gemini-3.8-flash'])
 
 export function flexProvider(route: Pick<Route, 'provider' | 'baseUrl'>) {
   const { provider, baseUrl } = route
-  if (provider === 'google' || provider === 'openrouter') return provider
+  if (provider === 'google') return provider
+  if (provider === 'openrouter' && featureProvider({ provider, baseUrl: baseUrl ?? '' })) return provider
   if (
     provider === 'openai' &&
     (!baseUrl || baseUrl.trim().replace(/\/+$/, '') === 'https://api.openai.com/v1')
@@ -45,12 +45,12 @@ export function flexTarget(route: Route, info?: FlexInfo): FlexTarget | undefine
     return info.supported ? { provider, model, connectionId: connectionId ?? 'legacy-chat' } : undefined
   if (
     (provider === 'google' && geminiFlex.has(googleModelId(model))) ||
-    (provider === 'openrouter' && routerFlex.has(model))
+    (provider === 'openrouter' && routerReference(bundledReference, model)?.flexRates)
   )
     return { provider, model, connectionId: connectionId ?? 'legacy-chat' }
 }
 
-function matches(route: Route, preference?: FlexTarget) {
+export function matchesFlex(route: Route, preference?: FlexTarget) {
   return (
     !!preference &&
     route.provider === preference.provider &&
@@ -59,12 +59,8 @@ function matches(route: Route, preference?: FlexTarget) {
   )
 }
 
-export function flexUnavailable(route: Route, preference?: FlexTarget, info?: FlexInfo) {
-  return matches(route, preference) && !flexTarget(route, info)
-}
-
 export function roomTier(route: Route, preference?: FlexTarget, info?: FlexInfo): RequestedTier {
-  return matches(route, preference) && flexTarget(route, info) ? 'flex' : 'standard'
+  return matchesFlex(route, preference) && flexTarget(route, info) ? 'flex' : 'standard'
 }
 
 export function currentFlex(info: FlexInfo, at = Date.now()): FlexInfo {
@@ -115,13 +111,9 @@ export function tierRates(
   if (route.provider === 'openrouter') {
     // The default router price is a blend, not the price of the Flex endpoint.
     // A reported charge still takes precedence over this estimate.
-    const price =
-      route.model === 'google/gemini-4-carbon'
-        ? { input: 2, output: 10, cacheRead: 0.1 }
-        : at < Date.UTC(2027, 0, 1)
-          ? { input: 0.375, output: 1.875, cacheRead: 0.0375 }
-          : undefined
-    return price && { ...price, cacheWrite: price.cacheRead, reasoning: price.output }
+    const row = routerReference(bundledReference, route.model)
+    if (row?.flexValidUntil && new Date(at).toISOString().slice(0, 10) > row.flexValidUntil) return
+    return row?.flexRates
   }
   if (!standard) return
   // Some published cache reads do not receive the 50% generation discount.

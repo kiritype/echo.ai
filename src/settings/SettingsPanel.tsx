@@ -257,13 +257,17 @@ export function SettingsPanel({
   const draft = edits ?? saved
   const stale = draft.baseRevision !== library.settingsRevision
   const [catalogUpdated, setCatalogUpdated] = useState(false)
-  const registry = useCatalogs(canInspect, draft, () => {
+  const registry = useCatalogs(canInspect, draft, (features) => {
     setCatalogUpdated(true)
-    setEdits((previous) => previous ?? saved)
+    setEdits((previous) => {
+      const current = previous ?? saved
+      if (!features || features.revision <= (current.featureCatalog?.revision ?? 0)) return current
+      return { ...current, featureCatalog: features }
+    })
     report(undefined)
   })
   const { loadingPrices } = registry
-  const partialPrices = Object.values(registry.catalogs).some((c) => c.partial)
+  const partialPrices = draft.labs?.flex && Object.values(registry.catalogs).some((c) => c.partial)
   const applyHint = Object.values(registry.catalogs).some((c) => c.reference)
     ? t('globalSettings.catalogHint')
     : t('settings.save.appliesToAllChats')
@@ -614,7 +618,16 @@ export function SettingsPanel({
                     disabled={saving || loadingPrices}
                   />
                 ) : tab === 'labs' ? (
-                  <LabsPanel draft={draft} edit={edit} />
+                  <LabsPanel
+                    key={library.settingsRevision}
+                    saved={saved}
+                    draft={
+                      catalogUpdated
+                        ? { ...draft, modelCatalog: cacheModels(draft, registry.catalogs) }
+                        : draft
+                    }
+                    edit={edit}
+                  />
                 ) : (
                   <PromptFields draft={draft} edit={edit} />
                 )}

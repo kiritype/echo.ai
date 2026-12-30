@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { after, before, test } from 'node:test'
+import { runInNewContext } from 'node:vm'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { createServer, type ViteDevServer } from 'vite'
@@ -134,6 +135,66 @@ test('frame props round-trip as inert JSON and only the prepared script gets a f
   }
   assert.doesNotMatch(policy, /unsafe-eval|https?:|\*/)
   assert.ok(!runtime.frameSource(script, JSON.stringify(input)).includes(nonce))
+})
+
+test('a running widget changes image visibility only on instructions from its parent', () => {
+  const input = JSON.stringify({ location: '정거장' })
+  const doc = runtime.frameSource('widget.count++', input)
+  assert.match(doc, /정거장/)
+  assert.match(doc, /html:not\(\[data-show-images\]\) img\s*\{\s*display:none!important/)
+  const script = doc.match(/<script nonce="[^"]+">([\s\S]*?)<\/script>/)![1]
+  const parent = {}
+  const widget = { count: 0 }
+  let visible = false
+  let receive!: (event: { source: object; data: object }) => void
+  runInNewContext(script, {
+    parent,
+    widget,
+    window: {
+      addEventListener(type: string, listener: typeof receive) {
+        assert.equal(type, 'message')
+        receive = listener
+      },
+    },
+    document: {
+      documentElement: {
+        toggleAttribute(name: string, value: boolean) {
+          assert.equal(name, 'data-show-images')
+          visible = value
+        },
+      },
+    },
+  })
+  const show = { kind: 'image-visibility', visible: true }
+  receive({ source: {}, data: show })
+  receive({ source: parent, data: { kind: 'image', visible: true } })
+  receive({ source: parent, data: { ...show, visible: 'false' } })
+  assert.equal(visible, false)
+  for (const value of [true, false, true]) {
+    receive({ source: parent, data: { ...show, visible: value } })
+    assert.equal(visible, value)
+    assert.equal(widget.count, 1)
+  }
+})
+
+test('the image preference never changes a prepared widget document or removes an Asset frame', () => {
+  const render = (name: string, showMessageImages: boolean) => {
+    const markup = renderToStaticMarkup(
+      createElement(runtime.ReactWidget, {
+        name,
+        script: 'void 0',
+        inputs: new Map([['room', 'A']]),
+        images: [],
+        showMessageImages,
+      }),
+    )
+    const frame = markup.match(/<iframe [^>]+>/)?.[0]
+    assert.ok(frame)
+    if (name === 'Asset') assert.equal(markup.includes(' hidden='), !showMessageImages)
+    // Separate server renders necessarily have different CSP nonces.
+    return frame.replaceAll(/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/g, 'nonce')
+  }
+  for (const name of ['Guidance', 'Status', 'Asset']) assert.equal(render(name, true), render(name, false))
 })
 
 test('the opaque React iframe receives the chat name only as a Guidance default', () => {

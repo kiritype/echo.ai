@@ -4,7 +4,9 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { createServer } from 'vite'
 import { costDisplay } from '../shared/models/costDisplay.ts'
-import { priceLabel } from '../shared/models/modelCatalog.ts'
+import { cacheModels, priceLabel } from '../shared/models/modelCatalog.ts'
+import { verifiedFlex } from './flexFixture.ts'
+import { defaultPrompts, type Settings } from '../shared/types.ts'
 import { bundledReference } from '../shared/models/reference.ts'
 import { vertexUrl } from '../shared/models/vertexTarget.ts'
 
@@ -21,7 +23,7 @@ async function renderer(t: TestContext) {
   return { ModelAssignments, RoomReasoning, useCatalogs }
 }
 
-const connection = { id: 'studio', name: 'Studio', provider: 'google', baseUrl: '', apiKey: '' }
+const connection = { id: 'studio', name: 'Studio', provider: 'google' as const, baseUrl: '', apiKey: '' }
 
 function settingsFor(model: string) {
   const route = { provider: connection.provider, connectionId: connection.id, model }
@@ -29,7 +31,7 @@ function settingsFor(model: string) {
   return {
     connections: [connection],
     chat,
-    memory: { ...chat, reasoningEffort: 'xhigh' },
+    memory: { ...chat, reasoningEffort: 'xhigh' as const },
     separate: true,
     contextSize: 16384,
     memorySize: 8192,
@@ -128,6 +130,100 @@ test('refreshed levels and prices show their source once and respect provider su
     assert.ok(html.includes(priceLabel(reference.rates, costDisplay().money)))
     assert.ok(html.includes(thinking ? '추론 지원 · 2단계' : '추론 미지원'))
     assert.equal(html.includes('aria-label="대화 생성 추론 강도"'), thinking)
+  }
+})
+
+test('Labs distinguishes a connected unpriced model, a provider denial and an unconnected grant after refresh', async (t) => {
+  const vite = await createServer({
+    configFile: false,
+    server: { middlewareMode: true, hmr: false, ws: false, watch: null },
+    optimizeDeps: { noDiscovery: true },
+  })
+  t.after(() => vite.close())
+  const { LabsPanel } = await vite.ssrLoadModule('/src/settings/labs/LabsPanel.tsx')
+  const settings: Settings = {
+    ...defaultPrompts,
+    userName: '',
+    persona: '',
+    ...settingsFor('other'),
+    ...verifiedFlex(
+      { provider: 'google', model: 'unpriced' },
+      { provider: 'google', model: 'withdrawn' },
+      { provider: 'openai', model: 'unconnected' },
+    ),
+  }
+  settings.modelCatalog = cacheModels(settings, {
+    studio: {
+      options: [
+        { id: 'unpriced' },
+        {
+          id: 'withdrawn',
+          info: { flex: { provider: 'google', supported: false, checkedAt: bundledReference.asOf } },
+        },
+      ],
+    },
+  })
+  const page = renderToStaticMarkup(createElement(LabsPanel, { draft: settings }))
+  assert.match(page, /unpriced<\/bdi>.*?연결됨/)
+  assert.match(page, /unconnected/)
+  assert.doesNotMatch(page, /withdrawn/)
+  assert.match(page, /지원 모델 2개/)
+})
+
+test('model picker does not advertise Flex from a live price without Labs and a verified route', async (t) => {
+  const { ModelAssignments } = await renderer(t)
+  const id = 'gemini-4-carbon'
+  const info = {
+    flex: { provider: 'google', supported: true, checkedAt: '2026-12-29', rates: { input: 1, output: 2 } },
+  }
+  const registry = { catalogs: { studio: { options: [{ id, info }] } }, canInspect: () => true }
+  function render(enabled: boolean, model: string) {
+    const asOf = bundledReference.asOf
+    const featureCatalog = {
+      revision: version.revision,
+      asOf,
+      flex: [{ provider: 'google', model, verifiedAt: asOf }],
+      cacheOptimization: [],
+    }
+    const draft = { ...settingsFor(id), separate: false, labs: { flex: enabled }, featureCatalog }
+    return renderToStaticMarkup(createElement(ModelAssignments, { draft, saved: draft, registry }))
+  }
+  assert.doesNotMatch(render(false, id), /Flex 지원|flex-rate/)
+  assert.doesNotMatch(render(true, id + '-preview'), /Flex 지원|flex-rate/)
+  assert.match(render(true, id), /Flex 지원/)
+})
+
+test('a refresh supplies Labs with the full catalog even when no listed model has metadata', async (t) => {
+  const { useCatalogs } = await renderer(t)
+  const asOf = bundledReference.asOf
+  const features = {
+    revision: version.revision,
+    asOf,
+    flex: [{ provider: 'openrouter', model: 'example/model', verifiedAt: asOf }],
+    cacheOptimization: [],
+  }
+  t.mock.method(globalThis, 'fetch', async () =>
+    Response.json({
+      reference: { ...version, asOf, source: 'remote', features },
+      options: [{ id: 'example/other' }],
+    }),
+  )
+  for (const provider of ['google', 'openrouter', 'custom']) {
+    const item = { ...connection, provider }
+    const draft = { ...settingsFor('example/other'), connections: [item] }
+    const refreshed = t.mock.fn()
+    let pending: Promise<unknown> | undefined
+    function Probe() {
+      const registry = useCatalogs(() => true, draft, refreshed)
+      pending ??= registry.inspect(item)
+      return null
+    }
+    renderToStaticMarkup(createElement(Probe))
+    await pending
+    assert.deepEqual(
+      refreshed.mock.calls.map((c) => c.arguments),
+      provider === 'custom' ? [] : [[features]],
+    )
   }
 })
 

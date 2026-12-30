@@ -67,6 +67,7 @@ type Props = {
   drawer: SessionDrawer
   settings: Settings
   saveSettings: (settings: Settings) => Promise<void>
+  manageFavorites?: () => void
   progress: ChatProgress
   busy: boolean
   toolsLocked?: boolean
@@ -84,6 +85,7 @@ export function Composer({
   drawer,
   settings,
   saveSettings,
+  manageFavorites,
   progress,
   busy,
   editing,
@@ -244,6 +246,7 @@ export function Composer({
       </div>
       <div className="quick row">
         <QuickModels
+          manageFavorites={manageFavorites}
           settings={settings}
           open={() => panel('output')}
           save={saveSettings}

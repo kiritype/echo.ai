@@ -1,7 +1,8 @@
 .turn-actions.row {
   flex-wrap: wrap;
 }
-.turn-actions .turn-receipt {
+.turn-actions .turn-receipt,
+.answer-history .turn-receipt {
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -14,8 +15,8 @@
   background: var(--soft);
   word-break: keep-all;
 }
-.turn-actions .turn-receipt:hover,
-.turn-actions .turn-receipt:focus-visible {
+:is(.turn-actions, .answer-history) .turn-receipt:hover,
+:is(.turn-actions, .answer-history) .turn-receipt:focus-visible {
   color: var(--accent);
 }
 .receipt-list select {
@@ -187,11 +188,21 @@
 .receipt-search b {
   color: var(--text);
 }
-.receipt-cache-rate {
+.receipt-cache-rate,
+.receipt-cache-counts {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 4px 12px;
+}
+.receipt-cache-counts {
+  row-gap: 0;
+  color: var(--text);
+}
+.receipt-cache-counts > span,
+.receipt-cache.compact > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .receipt-cache-rate .receipt-meter {
   flex: 1 0 56px;

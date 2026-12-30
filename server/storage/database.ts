@@ -254,6 +254,12 @@ export function initializeDatabase(db: DatabaseSync) {
     db.exec('PRAGMA user_version=' + version)
   }
   db.exec(factStateSchema)
+  // Older parent positions can point to the input preceding an alternative reply.
+  // Leave them without a snapshot instead of guessing the original turn or version.
+  db.exec(`CREATE TABLE IF NOT EXISTS branch_points (
+    room_id TEXT PRIMARY KEY NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
+    body TEXT NOT NULL
+  )`)
   // Existing conversations are read until the next committed generation.
   db.exec(`CREATE TABLE IF NOT EXISTS unread_answers (
     room_id TEXT PRIMARY KEY NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
@@ -284,6 +290,12 @@ export function initializeDatabase(db: DatabaseSync) {
     body TEXT NOT NULL
   );
   CREATE INDEX IF NOT EXISTS receipts_by_room ON token_receipts(room_id, id)`)
+  const newEvidence = !db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='lab_evidence'").get()
+  db.exec(`CREATE TABLE IF NOT EXISTS lab_evidence (
+    connection_id TEXT NOT NULL, provider TEXT NOT NULL, model TEXT NOT NULL, feature TEXT NOT NULL,
+    first_at INTEGER NOT NULL, last_at INTEGER NOT NULL,
+    PRIMARY KEY(connection_id, provider, model, feature)
+  ) WITHOUT ROWID`)
   db.exec(`CREATE TABLE IF NOT EXISTS answer_versions (
     id TEXT PRIMARY KEY NOT NULL,
     answer_id TEXT NOT NULL REFERENCES turns(id) ON DELETE CASCADE,
@@ -296,6 +308,22 @@ export function initializeDatabase(db: DatabaseSync) {
     revision INTEGER PRIMARY KEY REFERENCES versions(id) ON DELETE CASCADE,
     previous INTEGER REFERENCES versions(id) ON DELETE SET NULL
   )`)
+  db.exec(`CREATE TABLE IF NOT EXISTS variable_inputs (
+    input_id TEXT NOT NULL REFERENCES turns(id) ON DELETE CASCADE,
+    raw_input TEXT NOT NULL, sent_input TEXT NOT NULL,
+    PRIMARY KEY(input_id,raw_input)
+  ) WITHOUT ROWID;
+  CREATE TABLE IF NOT EXISTS variable_results (
+    answer_id TEXT NOT NULL REFERENCES turns(id) ON DELETE CASCADE,
+    version_id TEXT NOT NULL, before_state TEXT, body TEXT NOT NULL,
+    CHECK ((answer_id=version_id)=(before_state IS NOT NULL)),
+    PRIMARY KEY(answer_id,version_id)
+  ) WITHOUT ROWID;
+  CREATE TABLE IF NOT EXISTS variable_edits (
+    id INTEGER PRIMARY KEY, room_id TEXT NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
+    position INTEGER NOT NULL, at INTEGER NOT NULL, config TEXT NOT NULL, changes TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS edits_by_room ON variable_edits(room_id,position,id)`)
   db.exec(`CREATE TABLE IF NOT EXISTS turn_assets (
     turn_id TEXT PRIMARY KEY NOT NULL REFERENCES turns(id) ON DELETE CASCADE,
     body TEXT NOT NULL
@@ -313,4 +341,5 @@ export function initializeDatabase(db: DatabaseSync) {
   )`)
   if (existing !== version && db.prepare('PRAGMA foreign_key_check').get())
     throw new Error('데이터 연결을 확인하세요. 이관을 중단했습니다.')
+  return { newEvidence }
 }

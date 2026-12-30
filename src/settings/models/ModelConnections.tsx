@@ -18,7 +18,7 @@ import { localFetch, request, errorText } from '../../shared/api/api.ts'
 import { useSecurity } from '../security/Security.tsx'
 import { keyRequired } from '../../../shared/models/modelChoices.ts'
 import { retainCatalogInfo } from '../../../shared/models/modelCatalog.ts'
-import { referenceProvider, type ReferenceStatus } from '../../../shared/models/reference.ts'
+import { featureProvider, referenceProvider, type ReferenceStatus } from '../../../shared/models/reference.ts'
 import { flexProvider } from '../../../shared/models/serviceTier.ts'
 import { vertexUrl, vertexTarget } from '../../../shared/models/vertexTarget.ts'
 import { isProvider, ProviderMark, quickProviders } from './ProviderMark.tsx'
@@ -49,7 +49,7 @@ export function newConnection(
 export function useCatalogs(
   canInspect: (item: ModelConnection) => boolean,
   draft: ConnectedSettings,
-  refreshed: () => void,
+  refreshed: (features?: ReferenceStatus['features']) => void,
 ) {
   const [catalogs, set] = useState<Record<string, Catalog>>({})
   const pending = useRef(new Map<string, AbortController>())
@@ -129,6 +129,11 @@ export function useCatalogs(
       if (!Array.isArray(data?.options)) throw Error(t('model.catalog.unreadable'))
       if (controller.signal.aborted) return
       const options: ModelOption[] = data.options
+      const reference: ReferenceStatus | undefined = detail
+        ? prior?.reference
+        : featureProvider(connection)
+          ? data.reference
+          : undefined
       if (detail) {
         const latest = new Map(options.map((o) => [o.id, o.info?.flex]))
         put({
@@ -138,6 +143,7 @@ export function useCatalogs(
           }),
           reviewed: [...(prior?.reviewed ?? []), ...detail],
           partial: prior?.partial || data.partial,
+          reference,
         })
       } else {
         const old = new Map(previous.map((o) => [o.id, o.info]))
@@ -145,20 +151,25 @@ export function useCatalogs(
           const prior = old.get(o.id)
           if (prior) o.info = retainCatalogInfo(connection, o.info ?? {}, prior)
         }
-        const reference = referenceProvider(connection) ? data.reference : undefined
         put({ options, reviewed: data.reviewed, partial: data.partial, reference })
       }
       if (
+        (!detail && reference?.features) ||
         (flexProvider(connection) && options.some((o) => o.info?.flex || o.info?.thinking !== undefined)) ||
         (referenceProvider(connection) && options.some((o) => o.info?.reference))
       )
-        refreshed()
+        refreshed(reference?.features)
       return options
     } catch (e) {
       if (!controller.signal.aborted)
         put(
           detail
-            ? { options: previous, reviewed: [...(prior?.reviewed ?? []), ...detail], partial: true }
+            ? {
+                options: previous,
+                reviewed: [...(prior?.reviewed ?? []), ...detail],
+                partial: true,
+                reference: prior?.reference,
+              }
             : { options: previous, problem: errorText(e) },
         )
     } finally {

@@ -40,7 +40,7 @@ async function fixture(t: TestContext, load: (url: string, signal: AbortSignal) 
   })
   const address = server.address()
   assert.ok(address && typeof address !== 'string')
-  const get = (id: string, slot = 0) =>
+  const get = (id: string, slot: number | string = 0) =>
     fetch('http://127.0.0.1:' + address.port + '/api/reply-images/' + id + '/' + slot)
   function start(kind: 'send' | 'retry' | 'summary' = 'send') {
     let work!: Work
@@ -86,6 +86,7 @@ test('only complete Markdown from the server draft uses the transient relay, wit
   assert.equal((await get(id)).status, 404)
   assert.deepEqual(calls, [])
   work.delta(')\n문장')
+  assert.equal((await get(id, '0?version=' + randomUUID())).status, 404)
   const response = await get(id)
   assert.equal(response.headers.get('cache-control'), 'no-store')
   assert.equal(await response.text(), 'fixture')
