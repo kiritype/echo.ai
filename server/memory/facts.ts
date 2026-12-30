@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import { characterNameKey as normalize, currentFact, factKey, type MemoryFact } from '../../shared/types.ts'
+import type { RecordingOwners } from '../../shared/characters/namesakeMemory.ts'
 
-// Relative pair -> shared name -> participant labels supported by that pair.
-export type RecordingOwners = Map<number, Map<string, string[]>>
+export type { RecordingOwners }
 
 // Only the recording request knows which facts and complete pairs the model actually saw.
 // Model-supplied identifiers and absolute dates are never trusted.
@@ -30,7 +30,8 @@ export function recordedName(value: string, participants?: Participants) {
   if (!participants || !/^\[[^[\]]+\]$/u.test(value) || participants.has(value)) return value
   const name = value.slice(1, -1).trim()
   const person = participants.get(name)
-  if (typeof person !== 'object' || !person.id || person.enabled === false || person.name !== name) return value
+  if (typeof person !== 'object' || !person.id || person.enabled === false || person.name !== name)
+    return value
   const literal = normalize(value)
   for (const [label, other] of participants) {
     if (

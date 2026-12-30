@@ -12,8 +12,8 @@ import {
 } from '../../shared/types.ts'
 import type { RecordingChunk } from '../memory/extraction.ts'
 import { confirmedAppearance, evidence } from '../memory/mentions.ts'
+import { linkHistory } from '../storage/personHistory.ts'
 import { checkRoomCast } from './actors.ts'
-import { linkHistory } from './promotePerson.ts'
 
 // Server-only exclusions don't travel in copied preferences or into a work.
 export function excludedNames(db: DatabaseSync, roomId: string) {

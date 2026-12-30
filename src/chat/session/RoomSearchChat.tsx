@@ -8,7 +8,7 @@ import {
   supportsSearchChat,
   type RouterSearchEngine,
 } from '../../../shared/models/searchChat.ts'
-import { roomTier } from '../../../shared/models/serviceTier.ts'
+import { roomFlex } from '../../../shared/models/flexAccess.ts'
 import { routerEngineLabel } from './routerEngineLabel.ts'
 import { Toggle } from './SessionControls.tsx'
 import type { RoomSettingsEditor } from './sessionTypes.ts'
@@ -72,7 +72,7 @@ export function RoomSearchChat({
   const enabled = searchChatEnabled(settings, prefs, info)
   const vertex = chat.provider === 'vertex'
   const router = chat.provider === 'openrouter'
-  const flex = enabled && prefs.flex?.chat && roomTier(chat, prefs.flex.chat, info.flex) === 'flex'
+  const flex = enabled && roomFlex(settings, chat, prefs.flex?.chat, info.flex).selected
   const hasPreference = prefs.searchChat || prefs.vertexSearchChat || prefs.openRouterSearchChat
   const label = t('session.search.title')
   const change = (checked: boolean) => edit(searchChatPatch(chat, checked))
@@ -129,7 +129,10 @@ export function RoomSearchChat({
       {enabled && !router && (
         <small role="status">
           {t(vertex ? 'session.search.vertexRetentionPolicy' : 'session.search.retentionPolicy')}
-          {t('session.search.receiptNotice')}
+          {t(
+            'session.search.receiptNotice',
+            t(vertex ? 'session.search.sourceLinks' : 'session.search.sourceAndSuggestionLinks'),
+          )}
           <a
             href={
               vertex

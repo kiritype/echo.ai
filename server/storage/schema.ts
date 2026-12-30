@@ -4,7 +4,7 @@ import { routerBudgetIssue, routerSettings } from '../../shared/models/openRoute
 import { effortLevels } from '../../shared/models/reasoning.ts'
 import { vertexTarget } from '../../shared/models/vertexTarget.ts'
 import { routerSearchEngines } from '../../shared/models/searchChat.ts'
-import { savedReferenceSchema } from '../models/referenceSchema.ts'
+import { featureCatalogSchema, savedReferenceSchema } from '../models/referenceSchema.ts'
 import { galleryKey, imageFile, pathIssue } from '../../shared/works/gallery.ts'
 import { loreDependencyIssue } from '../../shared/works/lore.ts'
 import { conditionalLoreSchema, roomVariablesSchema } from '../../shared/works/conditionalLore.ts'
@@ -14,6 +14,7 @@ import { defaultPrompts } from '../../shared/types.ts'
 import { isSpeakerFormat, speakerFormatHint } from '../../shared/chat/speakers.ts'
 import { maxRecallTurns } from '../../shared/defaults.ts'
 import { labIds, roomLabIds } from '../../labs/registry.ts'
+import { sessionVariableSchema } from './sessionVariableSchema.ts'
 import type { Bot, MemorySnapshot, ModelConfig, Prefs, Settings } from '../../shared/types.ts'
 
 import { asset, portrait, titleSchema, uuidSchema } from '../../shared/validation.ts'
@@ -316,6 +317,7 @@ export const settingsSchema = z
       .array(modelRefSchema.extend({ info: catalogInfo }))
       .max(3000)
       .optional(),
+    featureCatalog: featureCatalogSchema.optional(),
     recentModels: z.array(modelRefSchema).max(12).optional(),
     externalConsent: z.string().max(12000).optional(),
     separate: z.boolean(),
@@ -356,6 +358,7 @@ const roomModelSchema = modelSchema
   .strict()
 
 export const prefsSchema = z.object({
+  sessionVariables: sessionVariableSchema.optional(),
   ...profile,
   models: z
     .strictObject({
@@ -413,6 +416,17 @@ export const prefsSchema = z.object({
       z.literal(false),
     ])
     .optional(),
+  cacheOptimization: modelRefSchema
+    .extend({
+      provider: z.literal('vertex'),
+      baseUrl: z
+        .string()
+        .max(512)
+        .refine((url) => vertexTarget(url)?.location === 'global'),
+      mode: z.literal('interactions'),
+    })
+    .strict()
+    .optional(),
   promptCache: modelRefSchema
     .extend({ provider: z.enum(['google', 'anthropic', 'openrouter']), mode: z.enum(['no-write', 'prefix']) })
     .optional(),
@@ -447,6 +461,7 @@ export const prefsSchema = z.object({
   textColors: z.object({ text: readingColor, dialogue: readingColor, thought: readingColor }).optional(),
   dialogue: z.boolean(),
   speakerFormat,
+  showMessageImages: z.boolean().optional(),
   externalImages: z.boolean().optional(),
 }) satisfies z.ZodType<Prefs>
 

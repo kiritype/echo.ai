@@ -7,6 +7,7 @@ import { flexTarget } from '../shared/models/serviceTier.ts'
 import { routerSearchEngines, searchChatPatch } from '../shared/models/searchChat.ts'
 import { vertexUrl } from '../shared/models/vertexTarget.ts'
 import type { ModelConfig, Prefs } from '../shared/types.ts'
+import { verifiedFlex } from './flexFixture.ts'
 
 const chat: ModelConfig = {
   provider: 'google',
@@ -26,8 +27,15 @@ test('room output settings offer one optional Google web search switch, independ
   })
   t.after(() => vite.close())
   const { OutputSettings, outputLimits } = await vite.ssrLoadModule('/src/chat/session/OutputSettings.tsx')
-  function render(patch: Partial<Prefs> = {}, route = chat) {
-    const settings = { chat: route, memory: chat, separate: true, contextSize: 16384 }
+  function render(patch: Partial<Prefs> = {}, route = chat, enabled = true) {
+    const settings = {
+      chat: route,
+      memory: chat,
+      separate: true,
+      contextSize: 16384,
+      ...verifiedFlex({ provider: 'google', model: chat.model }),
+      labs: { flex: enabled },
+    }
     const prefs = { maxTokens: 3000, temperature: 0.8, loreBudget: 3000, guidance: '', ...patch }
     const room = { prefs }
     const budget = outputLimits(room, prefs, settings)
@@ -36,7 +44,7 @@ test('room output settings offer one optional Google web search switch, independ
     const switches = html.match(/<input[^>]+aria-label="서치챗"[^>]*>/g) ?? []
     assert.equal(switches.length, 1)
     assert.match(switches[0], /role="switch"/)
-    return { html, input: switches[0] }
+    return { html, input: switches[0], rates: budget.info.rates }
   }
 
   const initial = render()
@@ -55,6 +63,10 @@ test('room output settings offer one optional Google web search switch, independ
   assert.match(both.html, /이후 대화와 기억 정리/)
   assert.match(both.html, /terms#grounding-with-google-search/)
   assert.match(both.html, /Flex와 함께 사용할 수 없으면 자동 재시도 없이 오류/)
+  const blocked = render({ searchChat: true, flex: { chat: target } }, chat, false)
+  assert.match(blocked.input, /checked/)
+  assert.doesNotMatch(blocked.html, /Flex와 함께/)
+  assert.equal(blocked.rates, undefined)
   assert.doesNotMatch(render({ searchChat: true, flex: { memory: target } }).html, /Flex와 함께/)
   assert.doesNotMatch(render({ searchChat: false, flex: { chat: target } }).input, /checked/)
 
@@ -167,6 +179,7 @@ test('Vertex has a separate room opt-in and Google Cloud disclosures in all thre
     assert.match(input, /checked/)
     assert.doesNotMatch(input, /disabled/)
     assert.match(html, notice)
+    assert.doesNotMatch(html, /검색 제안|suggested search links|検索候補/)
     assert.match(html, /https:\/\/cloud\.google\.com\/terms\/service-terms/)
     assert.match(html, /https:\/\/cloud\.google\.com\/model-garden\/pricing/)
     assert.doesNotMatch(html, /aistudio\.google\.com|30\s*(일|days|日)/)

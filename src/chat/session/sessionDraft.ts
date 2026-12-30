@@ -12,6 +12,7 @@ function comparable(prefs: Prefs) {
     textColors: prefs.textColors ?? {},
     fontFamily: prefs.fontFamily ?? 'pretendard',
     paragraphSpacing: prefs.paragraphSpacing ?? defaultParagraphSpacing,
+    showMessageImages: prefs.showMessageImages ?? true,
     loreVariables: prefs.loreVariables ?? {},
     labs: Object.fromEntries(Object.entries(prefs.labs ?? {}).filter(([, v]) => v != null)),
     flex: prefs.flex ?? {},

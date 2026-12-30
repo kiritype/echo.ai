@@ -3,8 +3,10 @@ import test, { type TestContext } from 'node:test'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { createServer } from 'vite'
+import { roomFlex, verifiedFlexQuote } from '../shared/models/flexAccess.ts'
 import { flexTarget } from '../shared/models/serviceTier.ts'
 import type { ModelConfig, ModelInfo, Prefs, Settings } from '../shared/types.ts'
+import { verifiedFlex } from './flexFixture.ts'
 
 const chat: ModelConfig = {
   provider: 'google',
@@ -16,7 +18,13 @@ const chat: ModelConfig = {
   maxTokens: 3000,
 }
 const memory = { ...chat, model: 'gemini-3.8-flash' }
-const settings = { chat, memory, separate: true, contextSize: 16384 }
+const settings = {
+  chat,
+  memory,
+  separate: true,
+  contextSize: 16384,
+  ...verifiedFlex({ provider: 'google', model: chat.model }, { provider: 'google', model: memory.model }),
+}
 
 async function renderer(t: TestContext) {
   const vite = await createServer({
@@ -29,7 +37,10 @@ async function renderer(t: TestContext) {
   const { outputLimits } = await vite.ssrLoadModule('/src/chat/session/OutputSettings.tsx')
   const render = (
     flex?: Prefs['flex'],
-    models: typeof settings & Pick<Settings, 'modelCatalog'> = settings,
+    models: Pick<
+      Settings,
+      'chat' | 'memory' | 'separate' | 'contextSize' | 'labs' | 'modelCatalog' | 'featureCatalog'
+    > = settings,
   ) => renderToStaticMarkup(createElement(RoomTier, { settings: models, prefs: { flex }, edit: () => {} }))
   return { render, outputLimits, vite }
 }
@@ -40,6 +51,66 @@ function tiers(html: string) {
     buttons.match(/aria-pressed="true"[^>]*>([^<]+)</)?.[1],
   ])
 }
+
+test('a room hides unapproved Flex choices but keeps the explicit standard reset for a saved tier', async (t) => {
+  const { render } = await renderer(t)
+  const off = { ...settings, labs: { flex: false } }
+  assert.doesNotMatch(render(undefined, off), /<button|Flex/)
+  const stale = render({ chat: flexTarget(chat) }, off)
+  assert.deepEqual(tiers(stale), [['대화 처리 등급', undefined]])
+  assert.match(stale, /<button[^>]*aria-pressed="false"[^>]*>일반<\/button>/)
+  assert.doesNotMatch(stale, /<button[^>]*>Flex<\/button>/)
+  assert.match(stale, /실험실.*일반을 선택하고 저장하세요/)
+})
+
+test('a provider quote alone cannot enable Flex on an unverified model', async (t) => {
+  const { render } = await renderer(t)
+  const models = {
+    ...settings,
+    ...verifiedFlex({ provider: 'google', model: memory.model }),
+    modelCatalog: [{ connectionId: 'studio', model: chat.model, info: { flex: discovered } }],
+  }
+  assert.deepEqual(tiers(render(undefined, models)), [['기억·관계 처리 등급', '일반']])
+  assert.doesNotMatch(render(undefined, { ...models, separate: false }), /<button|Flex/)
+})
+
+test('an official Flex entry is usable before the first receipt even without prices', async (t) => {
+  const { render } = await renderer(t)
+  const route = { ...chat, model: 'gemini-new' }
+  const { featureCatalog } = verifiedFlex()
+  const entry = { provider: 'google' as const, model: route.model, officialAt: featureCatalog.asOf }
+  const draft = { ...settings, featureCatalog: { ...featureCatalog, flex: [entry] }, chat: route }
+  assert.equal(roomFlex(draft, route).info?.checkedAt, entry.officialAt)
+  assert.equal(verifiedFlexQuote(draft, route, { rates: { input: 4, output: 20 } })?.rates, undefined)
+  const html = render({ chat: { provider: 'google', model: route.model, connectionId: 'studio' } }, draft)
+  assert.deepEqual(tiers(html), [['대화 처리 등급', 'Flex']])
+  assert.match(html, /단가 미확인/)
+  assert.doesNotMatch(html, /확인 필요|일반을 선택하고 저장하세요/)
+})
+
+test('verified new IDs can use catalog Flex rates before a live price is available', async (t) => {
+  const { outputLimits } = await renderer(t)
+  const route = { ...chat, model: 'gemini-new' }
+  const approved = verifiedFlex({ provider: 'google', model: route.model })
+  const reference = {
+    revision: approved.featureCatalog.revision,
+    asOf: approved.featureCatalog.asOf,
+    rates: { input: 4, output: 20 },
+    flexRates: { input: 1.5, output: 8 },
+  }
+  const draft = {
+    ...settings,
+    ...approved,
+    chat: route,
+    modelCatalog: [{ model: route.model, connectionId: 'studio', info: { reference } }],
+  }
+  const room = { prefs: { maxTokens: 3000 } }
+  const prefs = {
+    ...room.prefs,
+    flex: { chat: { provider: 'google', connectionId: 'studio', model: route.model } },
+  }
+  assert.deepEqual(outputLimits(room, prefs, draft).info.rates, reference.flexRates)
+})
 
 test('room tier controls default to standard and keep independent roles on shared or separate models', async (t) => {
   const { render } = await renderer(t)
@@ -67,12 +138,10 @@ test('room tier controls default to standard and keep independent roles on share
   assert.deepEqual(tiers(render({ memory: flexTarget(chat) })), allStandard)
   const local = { ...memory, provider: 'lmstudio' as const, model: 'local' }
   const mixed = render({ memory: flexTarget(memory) }, { ...settings, memory: local })
-  assert.deepEqual(tiers(mixed), allStandard)
-  assert.match(mixed, /Flex 미지원/)
-  assert.match(mixed, /<button[^>]*disabled[^>]*>Flex<\/button>/)
+  assert.deepEqual(tiers(mixed), [allStandard[0]])
+  assert.doesNotMatch(mixed, /기억·관계 처리 등급/)
   const localOnly = render(undefined, { ...settings, chat: local, memory: local })
-  assert.match(localOnly, /<details [^>]*data-scope-target="tier"[^>]*><summary><strong>Flex<\/strong>/)
-  assert.doesNotMatch(localOnly, /<details[^>]*open|<button/)
+  assert.equal(localOnly, '')
 })
 
 test('room input price follows the pending chat tier without changing limits or billing it for memory', async (t) => {
@@ -95,12 +164,13 @@ const discovered = {
   rates: { input: 1.2, output: 7 },
 } satisfies ModelInfo['flex']
 
-test('a cached Flex offer enables new models and blocks a withdrawn offer until explicitly cleared', async (t) => {
+test('a verified Flex model uses live rates and keeps an explicit reset after provider withdrawal', async (t) => {
   const { render, outputLimits } = await renderer(t)
   const fresh = { ...chat, model: 'gemini-test' }
   function catalog(model: string, flex: ModelInfo['flex']) {
     return {
       ...settings,
+      ...verifiedFlex({ provider: 'google', model }),
       chat: { ...chat, model },
       separate: false,
       modelCatalog: [{ model, connectionId: 'studio', info: { flex } }],
@@ -121,14 +191,10 @@ test('a cached Flex offer enables new models and blocks a withdrawn offer until 
 
   const withdrawn = catalog(chat.model, { ...discovered, supported: false, rates: undefined })
   const stale = render({ chat: flexTarget(chat) }, withdrawn)
-  assert.deepEqual(tiers(stale), [
-    ['대화 처리 등급', undefined],
-    ['기억·관계 처리 등급', '일반'],
-  ])
-  assert.match(stale, /Flex 미지원 · 자동 조회 2026-12-19/)
+  assert.deepEqual(tiers(stale), [['대화 처리 등급', undefined]])
   assert.match(stale, /일반을 선택하고 저장하세요/)
   assert.doesNotMatch(render(flex, withdrawn), /일반을 선택하고 저장하세요/)
-  assert.equal(tiers(render({}, withdrawn))[0][1], '일반')
+  assert.deepEqual(tiers(render({}, withdrawn)), [])
 })
 
 test('OpenAI offers use provider-neutral timing and do not follow the model to a custom endpoint', async (t) => {
@@ -138,6 +204,7 @@ test('OpenAI offers use provider-neutral timing and do not follow the model to a
   const official = { ...chat, provider: flex.provider, model, baseUrl: 'https://api.openai.com/v1' }
   const models = {
     ...settings,
+    ...verifiedFlex({ provider: 'openai', model }),
     chat: official,
     separate: false,
     modelCatalog: [{ model, connectionId: 'studio', info: { flex } }],

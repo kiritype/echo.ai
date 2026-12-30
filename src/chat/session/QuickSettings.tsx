@@ -1,12 +1,12 @@
 import { useMemo, useState } from 'react'
 import { ChevronRight, Columns2, SlidersHorizontal } from 'lucide-react'
 import { limits, modelInfo } from '../../../shared/models/modelCatalog.ts'
-import { needKey, sameModel, selectModel, shareMemory } from '../../../shared/models/modelChoices.ts'
+import { needKey } from '../../../shared/models/modelChoices.ts'
 import { connectedSettings, type Role } from '../../../shared/models/modelRoutes.ts'
 import { defaultRoomModels, roomModelsValid } from '../../../shared/models/roomModels.ts'
 import type { Settings } from '../../../shared/types.ts'
 import { locale, t } from '../../i18n/index.ts'
-import { roomChoices } from './roomModelEdits.ts'
+import { ManageFavorites, RoomModelChoice } from './RoomModelChoice.tsx'
 import { RoomApproval } from './RoomModels.tsx'
 import { RoomReasoning } from './RoomReasoning.tsx'
 import { ScopeBadge } from './ScopeBadge.tsx'
@@ -19,32 +19,10 @@ type Props = RoomSettingsEditor & {
   go: (tab: SessionTab) => void
 }
 
-export function QuickSettings({ settings, prefs, edit, defaults, go }: Props) {
+export function QuickSettings({ settings, prefs, edit, defaults, go, manageFavorites }: Props) {
   const [compare, setCompare] = useState(false)
-  // A pinned drawer also re-renders while the answer streams. Both pickers
-  // can share one catalog until the settings change.
-  const { s, base, choices, groups } = useMemo(() => {
-    const s = connectedSettings(settings)
-    const base = connectedSettings(defaults)
-    const choices = roomChoices(s, base, s.connections)
-    const groups = s.connections.map(({ id, name }) => {
-      const options = choices.flatMap(({ connectionId, model }, index) =>
-        connectionId === id
-          ? [
-              <option key={model} value={index}>
-                {model}
-              </option>,
-            ]
-          : [],
-      )
-      return options.length ? (
-        <optgroup key={id} label={name}>
-          {options}
-        </optgroup>
-      ) : null
-    })
-    return { s, base, choices, groups }
-  }, [settings, defaults])
+  const s = useMemo(() => connectedSettings(settings), [settings])
+  const base = useMemo(() => connectedSettings(defaults), [defaults])
   const unbound = !!(prefs.models?.chat.model && !s.chat.model)
   const valid = roomModelsValid(s, prefs.models ?? defaultRoomModels(s))
   const missing = needKey(s)
@@ -65,8 +43,6 @@ export function QuickSettings({ settings, prefs, edit, defaults, go }: Props) {
   function picker(role: Role) {
     const memory = role === 'memory'
     const label = memory ? t('quickSettings.memory') : t('model.picker.chatModel')
-    const selected = choices.findIndex((ref) => sameModel(ref, s[role]))
-    const sharing = memory && !s.separate
     const description = (source: typeof s) => {
       const config = source[role]
       if (!config.model) return t('common.modelNotSet')
@@ -74,31 +50,11 @@ export function QuickSettings({ settings, prefs, edit, defaults, go }: Props) {
       return [connection?.name, config.model].filter(Boolean).join(' · ')
     }
     return (
-      <label className="quick-field">
+      <div className="quick-field quick-model">
         <strong>{label}</strong>
-        <select
-          aria-label={label}
-          title={sharing ? shared : description(s)}
-          value={sharing ? 'shared' : selected}
-          onChange={(event) => {
-            const value = event.currentTarget.value
-            if (value === 'detail') return go('output')
-            if (value === 'shared') return assign(shareMemory(s, true))
-            const ref = choices[Number(value)]
-            if (ref) assign(selectModel(s, role, ref))
-          }}
-        >
-          {memory && <option value="shared">{shared}</option>}
-          {selected < 0 && (
-            <option disabled value="-1">
-              {t('common.chooseModel')}
-            </option>
-          )}
-          {groups}
-          <option value="detail">{t('model.assignment.enterModelId')}…</option>
-        </select>
+        <RoomModelChoice settings={s} role={role} label={label} assign={assign} allowShared />
         {original(memory && !base.separate ? shared : description(base))}
-      </label>
+      </div>
     )
   }
 
@@ -109,10 +65,13 @@ export function QuickSettings({ settings, prefs, edit, defaults, go }: Props) {
           {t('quickSettings.title')}
           <ScopeBadge />
         </span>
-        <button type="button" aria-pressed={compare} onClick={() => setCompare(!compare)}>
-          <Columns2 size={14} />
-          {compare ? t('quickSettings.hide') : t('quickSettings.compare')}
-        </button>
+        <div className="quick-actions">
+          <ManageFavorites manageFavorites={manageFavorites} />
+          <button type="button" aria-pressed={compare} onClick={() => setCompare(!compare)}>
+            <Columns2 size={14} />
+            {compare ? t('quickSettings.hide') : t('quickSettings.compare')}
+          </button>
+        </div>
       </div>
       <div className="sp-card quick-settings">
         {unbound ? (

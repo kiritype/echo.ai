@@ -1,4 +1,5 @@
-import type { Bot, ContextChunk, Memory, MemoryFact, Prefs, Turn } from '../../shared/types.ts'
+import type { Bot, Context, ContextChunk, Memory, MemoryFact, Prefs, Turn } from '../../shared/types.ts'
+import { interpolateWorkVariables, variablePrompt } from '../../shared/chat/sessionVariables.ts'
 import {
   activationKeywords,
   characterNameKey as normalize,
@@ -15,7 +16,7 @@ import { maskNames, type NameRange } from '../../shared/chat/names.ts'
 import { characterLabels } from '../../shared/characters/characterNames.ts'
 import { displayNames } from '../../labs/namesakes/logic.ts'
 import { allowsExpressions } from '../../shared/characters/actors.ts'
-import { enabledLore, selectLore } from '../../shared/works/lore.ts'
+import { enabledLore, selectLore, sessionLoreConditions } from '../../shared/works/lore.ts'
 import { prepareLore, workInstructions } from '../../shared/works/conditionalLore.ts'
 import { withoutGalleryImages } from '../../shared/works/gallery.ts'
 import { widgetSources } from '../../shared/widgets/widgetCall.ts'
@@ -67,7 +68,7 @@ function latestWidget(bot: Bot, messages: Turn[], first?: string) {
     const { role, content } = messages[index]
     if (role !== 'assistant' || !names.some((name) => content.includes('<' + name))) continue
     const blocks: string[] = []
-    narrative(index === 0 ? first ?? content : content, blocks)
+    narrative(index === 0 ? (first ?? content) : content, blocks)
     for (const jsx of blocks.flatMap((block) => widgetSources(block, registered)).reverse()) {
       if (!names.some((name) => jsx.startsWith('<' + name))) continue
       try {
@@ -113,6 +114,8 @@ type ContextOptions = {
   factLimit?: number
   loreBudget?: number
   loreVariables?: Prefs['loreVariables']
+  variableRequest?: Context['variableRequest']
+  resolvedInputs?: ReadonlyMap<number, string>
 }
 
 // Count from the newest exchange, including a draft. The initial assistant
@@ -168,7 +171,11 @@ export function buildContext(bot: Bot, memory: Memory, original: Turn[], options
   let pair = 0
   const messages = original.map((message, index) => {
     if (index === 0 && first) return message
-    if (message.role === 'user') pair++
+    if (message.role === 'user') {
+      pair++
+      const saved = options.resolvedInputs?.get(index)
+      if (saved !== undefined) return { ...message, content: saved }
+    }
     if (options.selection?.get(pair) === 'pin') return message
     const content = render(message.content)
     return content === message.content ? message : { ...message, content }
@@ -263,10 +270,11 @@ export function buildContext(bot: Bot, memory: Memory, original: Turn[], options
   // Keep the existing budget: mandatory lines round just once as a group.
   // Attribute separators and rounding to the next line, never to a skipped item.
   let bytes = 0
+  const withLine = (line: string) => bytes + (line ? (bytes ? 2 : 0) + Buffer.byteLength(line) : 0)
   function reserve(kind: keyof InputParts, line: string) {
     if (!line) return
     const previous = Math.ceil(bytes / 3)
-    bytes += (bytes ? 2 : 0) + Buffer.byteLength(line)
+    bytes = withLine(line)
     inputParts[kind] += Math.ceil(bytes / 3) - previous
   }
   const system: string[] = []
@@ -275,7 +283,19 @@ export function buildContext(bot: Bot, memory: Memory, original: Turn[], options
     reserve(kind, line)
   }
   instruction('system', render(platformPrompt.trim()))
-  const workPrompt = render(instructions.content) || `${bot.title}의 등장인물로 대화하세요.`
+  const request = options.variableRequest
+  const references = request ? (request.references ??= new Set<string>()) : undefined
+  const workReferences = new Set<string>()
+  const beforeWork = system.length
+  const workText =
+    request && instructions.content.includes('{{variables::')
+      ? interpolateWorkVariables(instructions.content, request.config, workReferences, {
+          title: bot.title,
+          userName,
+        })
+      : render(instructions.content)
+  for (const key of workReferences) references?.add(key)
+  const workPrompt = workText || `${bot.title}의 등장인물로 대화하세요.`
   if (instructions.last) reserve('work', workPrompt)
   else instruction('work', workPrompt)
   if (options.roomPrompt) instruction('room', render(options.roomPrompt))
@@ -309,11 +329,25 @@ export function buildContext(bot: Bot, memory: Memory, original: Turn[], options
     )
   for (const profile of profiles) if (profile.required) reserve('characters', profile.text)
   reserve('persona', userProfile)
+  const sessionConditions = sessionLoreConditions(request?.config)
+  const characterName = (id: string) => (byId.has(id) ? internalLabels.get(id) : undefined)
+  const variableSection = (keys?: Set<string>) =>
+    request ? variablePrompt(request.config, request.nonce, characterName, keys) : ''
+  // A lore-only reference may also enable a rule. Keep this last reservation adjustable
+  // until admission, counting its separator and rounding with the other required lines.
+  const sectionCost = (text: string) => Math.ceil(withLine(text) / 3) - Math.ceil(bytes / 3)
+  let section = variableSection(references)
+  inputParts.variables = sectionCost(section)
   const activatedCharacters = new Set<string>()
   const activatedFacts: string[] = []
   let start = inputIndex
-  let used = Math.ceil(bytes / 3) + 6 + (messages[start] ? turnCost(messages[start]) : 0)
+  let used =
+    Math.ceil(bytes / 3) + inputParts.variables + 6 + (messages[start] ? turnCost(messages[start]) : 0)
   if (!Number.isFinite(contextSize) || used > contextSize) {
+    if (section || references?.size)
+      throw new Error(
+        '세션 변수를 포함한 필수 입력이 컨텍스트를 초과합니다. 변수 안내문이나 규칙을 줄이거나 입력 한도를 늘려 주세요.',
+      )
     if (bot.autoImageKeys === false && bot.prompt)
       throw Error(
         '작품 메인 프롬프트와 이미지 출력 규칙을 포함한 필수 입력이 컨텍스트를 초과합니다. ' +
@@ -390,6 +424,8 @@ export function buildContext(bot: Bot, memory: Memory, original: Turn[], options
     for (const p of profiles) if (!p.required) reserveForScene += tokens('\n\n' + p.text)
     for (const l of lore) {
       if (reserveForScene >= cap) break
+      const gate = sessionConditions?.get(l.id)
+      if (gate?.mode === 'restrict' && !gate.matched) continue
       if (l.enabled && l.always && l.content.length <= loreBudget)
         reserveForScene += tokens(
           '\n\n[로어북 · ' + l.title + '] ' + render(l.content, ownerName(l.characterId)),
@@ -413,9 +449,12 @@ export function buildContext(bot: Bot, memory: Memory, original: Turn[], options
   const variableGuestRule =
     unlinked.some((c) => c.portable) && !profiles.some((p) => p.portable && p.required)
   const firstConditional = unlinked.findIndex((c) => c.always === false)
-  const fixedParts = variableGuestRule
-    ? beforeGuestRule
-    : system.length + (firstConditional < 0 ? unlinked.length : firstConditional)
+  const fixedParts =
+    workReferences.size && !instructions.last
+      ? beforeWork
+      : variableGuestRule
+        ? beforeGuestRule
+        : system.length + (firstConditional < 0 ? unlinked.length : firstConditional)
   // Reserve mandatory profiles first, then insert whole matched profiles in cast order.
   for (const profile of profiles) {
     if (profile.required) system.push(profile.text)
@@ -429,11 +468,10 @@ export function buildContext(bot: Bot, memory: Memory, original: Turn[], options
   if (!searching && !historyShortfall) takeHistory(used + (contextSize - used) / 2)
   // A leading assistant message is the opening scene, not a valid first role on every API.
   const opening =
-    start === 1 && messages[0].role === 'assistant'
-      ? '[첫 대사] ' + JSON.stringify(messages[0].content)
-      : ''
+    start === 1 && messages[0].role === 'assistant' ? '[첫 대사] ' + JSON.stringify(messages[0].content) : ''
   let openingSent = !!opening && add(opening, 'history')
   system.push(...replyInstructions)
+  const sectionIndex = system.length
 
   // Match the original transcript even when an independent history limit hides older turns.
   const recent = scanned.slice(0, scanDepth)
@@ -543,7 +581,7 @@ export function buildContext(bot: Bot, memory: Memory, original: Turn[], options
     return {
       id: item.id,
       title: item.title,
-      trigger: item.always ? 'always' : item.inverse ? 'inverse' : triggersById.get(item.id)!,
+      trigger: item.always ? 'always' : item.inverse ? 'inverse' : (triggersById.get(item.id) ?? 'session'),
       ...(item.dependsOn?.length && { dependencies: item.dependsOn.length }),
       ...(item.group?.trim() && { group: item.group.trim() }),
       ...(item.characterId && { linked: true }),
@@ -559,21 +597,44 @@ export function buildContext(bot: Bot, memory: Memory, original: Turn[], options
     insertFactsAbove(score)
     const person = item.characterId ? byId.get(item.characterId) : undefined
     const body = person ? profileText(person, item.content) : item.content
-    const content = render(body, person?.name)
+    let content: string
+    let proposed: Set<string> | undefined
+    if (request && body.includes('{{variables::')) {
+      proposed = new Set(references)
+      try {
+        content = interpolateWorkVariables(body, request.config, proposed, {
+          title: bot.title,
+          userName,
+          self: person?.name,
+        })
+      } catch {
+        return exclude(item, 'variable')
+      }
+    } else content = render(body, person?.name)
     const chars = content.length
-    if (person && !content.trim()) return exclude(item, 'empty', chars)
+    if ((person || proposed) && !content.trim()) return exclude(item, 'empty', chars)
     if (person && linkedBodies.get(person.id)?.has(content)) return exclude(item, 'duplicate', chars)
     const label = person ? `[등장인물] ${labels.get(person.id)} ` : ''
     const line = `[로어북 · ${item.title}] ${label}${content}`
+    const next = proposed && proposed.size !== references?.size ? variableSection(proposed) : section
+    const extra = next === section ? 0 : sectionCost(next) - inputParts.variables
+    const cost = tokens('\n\n' + line)
+    const overBudget = used + cost + extra > contextSize
     if (chars > charsLeft) {
-      const both = item.conditional && used + tokens('\n\n' + line) > contextSize
+      const both = item.conditional && overBudget
       return exclude(item, both ? 'bothBudgets' : 'loreBudget', chars)
     }
+    if (overBudget) return exclude(item, 'context', chars)
+    if (proposed) for (const key of proposed) references?.add(key)
+    section = next
+    inputParts.variables += extra
+    inputParts.lore += cost
+    used += cost + extra
     const last = results.get(item.id)?.last
-    const before = inputParts.lore
-    if (!add(line, 'lore', last ? lastLines : system)) return exclude(item, 'context', chars)
+    const lines = last ? lastLines : system
+    lines.push(line)
     const entries = last ? lastItems : loreReport.included
-    entries.push({ ...trace(item, chars), tokens: inputParts.lore - before })
+    entries.push({ ...trace(item, chars), tokens: cost })
     charsLeft -= chars
     if (person) {
       const sent = linkedBodies.get(person.id) ?? new Set<string>()
@@ -583,7 +644,8 @@ export function buildContext(bot: Bot, memory: Memory, original: Turn[], options
     }
     return true
   }
-  selectLore(lore, loreScore, insertLore, exclude)
+  selectLore(lore, loreScore, insertLore, exclude, sessionConditions)
+  if (section) system.splice(sectionIndex, 0, section)
   loreReport.included.push(...lastItems)
   const activatedLore = loreReport.included.map((item) => item.id)
   insertFactsAbove(0.5)
@@ -592,7 +654,15 @@ export function buildContext(bot: Bot, memory: Memory, original: Turn[], options
   const sceneNames = new Set(
     enabled.filter((c) => activatedCharacters.has(c.id)).map((c) => normalize(labels.get(c.id)!)),
   )
-  const relations = visibleRelations(bot, memory, userName, internalLabels, distinguishNamesakes, directory, options)
+  const relations = visibleRelations(
+    bot,
+    memory,
+    userName,
+    internalLabels,
+    distinguishNamesakes,
+    directory,
+    options,
+  )
     .filter(
       (r) =>
         !bot.initialRelations?.length ||

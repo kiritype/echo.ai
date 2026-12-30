@@ -3,7 +3,8 @@ import { FilePenLine } from 'lucide-react'
 import { limits, modelInfo, roomInput } from '../../../shared/models/modelCatalog.ts'
 import { runsLocally } from '../../../shared/models/modelRoutes.ts'
 import { roomReasoning } from '../../../shared/models/reasoning.ts'
-import { roomTier, tierRates } from '../../../shared/models/serviceTier.ts'
+import { roomFlex } from '../../../shared/models/flexAccess.ts'
+import { tierRates } from '../../../shared/models/serviceTier.ts'
 import type { Bot, Prefs, Room, Settings } from '../../../shared/types.ts'
 import { ConditionalSettings } from './ConditionalSettings.tsx'
 import { InputBudget } from '../context/InputBudget.tsx'
@@ -19,8 +20,11 @@ import type { RoomSettingsEditor } from './sessionTypes.ts'
 export function outputLimits(room: Room, prefs: Prefs, settings: Settings) {
   const model = settings.chat.model.trim()
   const base = modelInfo(settings, settings.chat)
-  const tier = roomTier(settings.chat, prefs.flex?.chat, base.flex)
-  const info = { ...base, rates: tierRates(settings.chat, base.rates, tier, Date.now(), base.flex) }
+  const flex = roomFlex(settings, settings.chat, prefs.flex?.chat, base.flex)
+  const rates = flex.unavailable
+    ? undefined
+    : tierRates(settings.chat, base.rates, flex.selected ? 'flex' : 'standard', Date.now(), flex.info)
+  const info = { ...base, rates }
   const roomCaps = limits(info, prefs.maxTokens)
   const customInput = roomInput(settings, prefs.inputLimit)
   const desired = customInput ?? settings.contextSize

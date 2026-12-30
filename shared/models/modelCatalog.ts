@@ -1,6 +1,13 @@
 import { defaultMessage } from '../i18n.ts'
-import router from '../../openrouter-models.json' with { type: 'json' }
-import { bundledReference, currentPrices, referenceEntry, referenceProvider } from './reference.ts'
+import {
+  appliedFeatures,
+  bundledReference,
+  currentPrices,
+  featureProvider,
+  referenceEntry,
+  referenceProvider,
+  routerReference,
+} from './reference.ts'
 import type {
   ModelBudget,
   ModelConfig,
@@ -36,7 +43,7 @@ export function cachedModelInfo(s: Pick<Settings, 'modelCatalog'>, m: Route) {
   return s.modelCatalog?.find(matchesCatalogEntry(m))?.info
 }
 export const publicModels = (c: ModelConnection) => {
-  if (c.provider === 'openrouter') return Object.keys(router.models)
+  if (c.provider === 'openrouter') return Object.keys(bundledReference.openrouter?.models ?? {})
   if (c.provider === 'google' || c.provider === 'vertex')
     return Object.entries(bundledReference[c.provider])
       .filter(([, row]) => row.rates || row.contextWindow || row.maxInput || row.maxOutput)
@@ -44,12 +51,6 @@ export const publicModels = (c: ModelConnection) => {
   return []
 }
 function builtin(m: Route): ModelInfo {
-  if (m.provider === 'openrouter') {
-    if (!Object.hasOwn(router.models, m.model)) return {}
-    const rows: Record<string, ModelInfo> = router.models
-    const entry = rows[m.model]
-    return { ...entry, checkedAt: entry.checkedAt ?? router.asOf }
-  }
   const provider = referenceProvider(m)
   if (!provider) return {}
   const entry = referenceEntry(bundledReference, provider, m.model)
@@ -86,7 +87,17 @@ export function liveInfo(c: Pick<ModelConnection, 'provider'>, o: ModelOption, p
   }
   return retainCatalogInfo(c, info, prior)
 }
-export function modelInfo(s: Pick<Settings, 'modelCatalog'>, m: Route, option?: ModelOption): ModelInfo {
+type CatalogSettings = Pick<Settings, 'modelCatalog' | 'featureCatalog'>
+
+export function catalogFlex(s: CatalogSettings, route: Route, info?: ModelInfo['flex']) {
+  const provider = featureProvider(route)
+  const observed = info ?? cachedModelInfo(s, route)?.flex
+  if (observed && observed.provider === provider && !observed.supported) return
+  const id = catalogModelId(route)
+  return appliedFeatures(s.featureCatalog).flex.find((row) => row.provider === provider && row.model === id)
+}
+
+export function modelInfo(s: CatalogSettings, m: Route, option?: ModelOption): ModelInfo {
   const fixed = builtin(m)
   const cached = cachedModelInfo(s, m)
   const fresh = option && option.id === catalogModelId(m) ? liveInfo(m, option, cached) : undefined
@@ -103,6 +114,28 @@ export function modelInfo(s: Pick<Settings, 'modelCatalog'>, m: Route, option?: 
     }
   } else delete info.flex
   const row = info.reference
+  if (m.provider === 'openrouter' && featureProvider(m)) {
+    // The authenticated listing and endpoint quotes take precedence, including
+    // zero, partial, variable or explicitly unavailable prices.
+    const router =
+      row && row.revision >= bundledReference.revision ? row : routerReference(bundledReference, m.model)
+    if (!router) return info
+    info.contextWindow ??= router.contextWindow
+    info.maxOutput ??= router.maxOutput
+    if (!info.rates && router.rates) {
+      info.rates = router.rates
+      info.checkedAt = router.asOf
+    }
+    if (!info.flex && catalogFlex(s, m))
+      info.flex = {
+        provider: 'openrouter',
+        supported: true,
+        rates: router.flexRates,
+        checkedAt: router.asOf,
+        validUntil: router.flexValidUntil,
+      }
+    return info
+  }
   if (row && row.revision >= bundledReference.revision && referenceProvider(m)) {
     const { rates, flexRates } = currentPrices(row)
     // Prefer newer direct quotes. Older verified prices must not mask a catalog update.
@@ -110,7 +143,7 @@ export function modelInfo(s: Pick<Settings, 'modelCatalog'>, m: Route, option?: 
       info.rates = rates
       info.checkedAt = row.asOf
     }
-    const target = flexTarget(m, info.flex)
+    const target = flexTarget(m, info.flex) ?? (flexRates && catalogFlex(s, m, info.flex))
     if (target && flexRates && (!info.flex?.rates || info.flex.checkedAt <= row.asOf))
       info.flex = {
         provider: target.provider,
@@ -127,9 +160,11 @@ export function modelInfo(s: Pick<Settings, 'modelCatalog'>, m: Route, option?: 
 }
 export function cacheModels(s: Settings, catalogs: Record<string, { options: ModelOption[] }>) {
   const entries: CatalogEntry[] = []
+  const grants = new Set(appliedFeatures(s.featureCatalog).flex.map((row) => row.provider + ':' + row.model))
   const validId = (id: string) => id && id.length <= 200 && id === id.trim()
   const dated = new Date().toISOString().slice(0, 10)
   for (const c of s.connections ?? []) {
+    const provider = featureProvider(c)
     const previous = new Map<string, CatalogEntry>()
     for (const entry of s.modelCatalog ?? []) {
       if (entry.connectionId !== c.id || !validId(entry.model)) continue
@@ -140,7 +175,8 @@ export function cacheModels(s: Settings, catalogs: Record<string, { options: Mod
     for (const o of catalogs[c.id]?.options ?? []) {
       if (seen.has(o.id) || !validId(o.id)) continue
       const info = liveInfo(c, o, previous.get(o.id)?.info)
-      if (!Object.keys(info).length) continue
+      // A listed model may have a verified feature before its first quote.
+      if (!Object.keys(info).length && !grants.has(provider + ':' + o.id)) continue
       entries.push({ connectionId: c.id, model: o.id, info: { ...info, checkedAt: dated } })
       seen.add(o.id)
       previous.delete(o.id)

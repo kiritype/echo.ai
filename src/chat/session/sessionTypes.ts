@@ -27,7 +27,8 @@ export const roomTabs = {
 } as const
 export type RoomTab = keyof typeof roomTabs
 export type SettingsTab = RoomTab | 'quick'
-export type SessionTab = SettingsTab | 'scene' | 'receipts' | 'tier' | 'searchChat' | 'memoryOutput'
+export type SessionTab =
+  SettingsTab | 'scene' | 'variables' | 'receipts' | 'tier' | 'searchChat' | 'memoryOutput'
 
 export function roomSection(tab: SessionTab) {
   return tab === 'tier' || tab === 'searchChat' || tab === 'memoryOutput' ? 'output' : tab
@@ -55,6 +56,7 @@ export type SessionEditor = {
 }
 
 export type RoomSettingsEditor = SessionEditor & {
+  manageFavorites?: () => void
   room: Room
   settings: Settings
   link: (panel: Panel, label: string, icon: ReactNode, hint?: string) => ReactNode

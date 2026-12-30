@@ -4,15 +4,17 @@ import { mkdirSync } from 'node:fs'
 import { registerMedia, sendUpload } from './media/media.ts'
 import { registerReplyImages } from './media/replyImages.ts'
 import type { UsageEntry } from '../shared/securityTypes.ts'
-import { activeModel, runsLocally } from '../shared/models/modelRoutes.ts'
-import { defaultRoomModels, roomModelsValid, roomSettings } from '../shared/models/roomModels.ts'
-import { routerBudgetIssue } from '../shared/models/openRouterReasoning.ts'
-import { roomTier } from '../shared/models/serviceTier.ts'
+import { runsLocally } from '../shared/models/modelRoutes.ts'
+import { roomSettings } from '../shared/models/roomModels.ts'
+import {
+  checkVariableLinks,
+  readRoomPreferenceEdit,
+  resolveRoomModelPreferences,
+} from './chat/roomPreferences.ts'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { completedTurns, maxOnceTurns, memoryInterval } from '../shared/types.ts'
-import { roomOverrides } from '../labs/registry.ts'
 import type { Room, Turn, Settings } from '../shared/types.ts'
 import { SaveConflict, Store } from './storage/store.ts'
 import { usageReport } from './chat/usageReport.ts'
@@ -21,18 +23,13 @@ import { workBodyLimit } from '../shared/works/size.ts'
 import { createEmbeddings } from './embeddings/embeddings.ts'
 import { galleryFile, readGallery, saveGallery } from './media/gallery.ts'
 import { displayAssets, galleryKey, localImagePath, referencedPaths } from '../shared/works/gallery.ts'
-import { allowsExpressions } from '../shared/characters/actors.ts'
 import { guestChangeSchema, readActors, saveActors, withGuests } from './works/actors.ts'
 import { roster } from './works/people.ts'
 import { promotePerson } from './works/promotePerson.ts'
 import { forRoom, toggleCast } from '../shared/characters/cast.ts'
-import { modelInfo, requestBudget, roomInput } from '../shared/models/modelCatalog.ts'
-import { roomReasoning } from '../shared/models/reasoning.ts'
-import { roomCacheMode } from '../shared/models/promptCache.ts'
-import { searchChatEnabled } from '../shared/models/searchChat.ts'
-import { setStatusTurn } from './chat/statusTurn.ts'
+import { requestBudget } from '../shared/models/modelCatalog.ts'
 import { lastPair, pairAt } from '../shared/chat/conversationPair.ts'
-import { answerPreview, captureAnswer, markEdited } from './storage/answerVersions.ts'
+import { answerPreview, captureAnswer, editAlternative, markEdited } from './storage/answerVersions.ts'
 import { registerOpenRouter } from './models/openRouter.ts'
 import { createOpenRouterCredits } from './models/openRouterCredits.ts'
 import { routerTargets } from '../shared/models/openRouterCredits.ts'
@@ -43,7 +40,6 @@ import {
   roomSelectionSchema,
   vaultCommandSchema,
   modelSchema,
-  prefsSchema,
   settingsSchema,
   snapshotSchema,
   titleSchema,
@@ -62,9 +58,8 @@ import { createFlexCatalog } from './models/flexCatalog.ts'
 import { createModelReference } from './models/modelReference.ts'
 import { relationTimeline } from './memory/relations.ts'
 import { memoryChanges } from './chat/turnReceipts.ts'
-import { config, roomInstructions, turnSelection, compose, recordingContext } from './chat/context.ts'
+import { config, turnSelection, compose, recordingContext } from './chat/context.ts'
 import { generateForRoom, summarize } from './chat/generation.ts'
-import type { SavedEdits } from './chat/pendingMemory.ts'
 
 function message(error: unknown) {
   if (error instanceof z.ZodError) {
@@ -192,6 +187,7 @@ export function createApp(
     res.json(req.query.feed === '1' ? jobs.feedSnapshot() : jobs.snapshot())
   })
   app.get('/api/jobs/events', (_, res) => jobs.subscribe(res))
+  app.get('/api/labs/evidence', (_, res) => res.json(db.labEvidence()))
   app.post('/api/rooms/:id/stop', (req, res) => {
     jobs.stop(req.params.id, uuidSchema.parse(req.body.jobId))
     res.json({ ok: true })
@@ -264,8 +260,8 @@ export function createApp(
       next.memory = approval.authorize(next.memory)
     }
     const saved = db.settings
-    flexCatalog.validate(next, saved)
     modelReference.validate(next, saved)
+    flexCatalog.validate(next, saved)
     db.transaction(() => {
       if (baseRevision !== undefined && baseRevision !== settingsRevision())
         throw new SaveConflict(
@@ -365,7 +361,7 @@ export function createApp(
     res.json(usageReport(db.db))
   })
   app.get('/api/rooms/:id/receipts', (req, res) => {
-    res.json(db.receipts(req.params.id))
+    res.json(db.receipts(req.params.id, { includeVersions: req.query.view === 'versions' }))
   })
   app.get('/api/rooms/:id/receipts/memory/:revision', (req, res) => {
     const revision = z.coerce.number().int().positive().parse(req.params.revision)
@@ -379,99 +375,26 @@ export function createApp(
   app.post('/api/rooms/:id/prefs', (req, res) => {
     const room = db.roomSettings(req.params.id)
     checkEdit(room, req.body.baseUpdated)
-    const prefs = prefsSchema.parse(req.body.prefs)
-    if (prefs.autoRegisterCharacters === undefined)
-      prefs.autoRegisterCharacters = room.prefs.autoRegisterCharacters
-    // A pre-upgrade tab omits the field. New clients send {} to clear both.
-    if (prefs.flex === undefined) prefs.flex = room.prefs.flex
-    if (prefs.models === undefined) prefs.models = room.prefs.models
-    const modelsChanged = !isDeepStrictEqual(prefs.models, room.prefs.models)
-    const settings = roomSettings(db.settings, prefs)
-    if (modelsChanged) {
-      if (!roomModelsValid(db.settings, prefs.models))
-        throw new Error('채팅방 설정 → 입출력에서 연결과 모델을 다시 선택하세요.')
-      // Never persist an arbitrary approval string or an inactive memory assignment.
-      prefs.models = defaultRoomModels(settings)
-      const issue = routerBudgetIssue(settings)
-      if (issue) throw new Error(issue.message)
-      requestBudget(settings, 'memory')
-    }
-    if (prefs.searchChat === undefined) prefs.searchChat = room.prefs.searchChat
-    if (prefs.continuePrompt === undefined) prefs.continuePrompt = room.prefs.continuePrompt
-    if (prefs.continuePrompt == null) delete prefs.continuePrompt
-    if (prefs.vertexSearchChat === undefined) prefs.vertexSearchChat = room.prefs.vertexSearchChat
-    if (prefs.openRouterSearchChat === undefined) prefs.openRouterSearchChat = room.prefs.openRouterSearchChat
-    const enableStudio = prefs.searchChat && !room.prefs.searchChat
-    const enableVertex =
-      prefs.vertexSearchChat && !isDeepStrictEqual(prefs.vertexSearchChat, room.prefs.vertexSearchChat)
-    const enableRouter =
-      prefs.openRouterSearchChat &&
-      !isDeepStrictEqual(prefs.openRouterSearchChat, room.prefs.openRouterSearchChat)
-    if (
-      (enableStudio && settings.chat.provider !== 'google') ||
-      (enableVertex && settings.chat.provider !== 'vertex') ||
-      (enableRouter && settings.chat.provider !== 'openrouter') ||
-      ((enableStudio || enableVertex || enableRouter) && !searchChatEnabled(settings, prefs))
-    )
-      throw new Error('현재 대화 모델에서 서치챗을 사용할 수 없습니다.')
-    if (!prefs.searchChat) delete prefs.searchChat
-    if (!prefs.vertexSearchChat) delete prefs.vertexSearchChat
-    if (!prefs.openRouterSearchChat) delete prefs.openRouterSearchChat
-    for (const role of ['chat', 'memory'] as const) {
-      const target = prefs.flex?.[role]
-      const model = activeModel(settings, role)
-      if (
-        target &&
-        !isDeepStrictEqual(target, room.prefs.flex?.[role]) &&
-        roomTier(model, target, modelInfo(settings, model).flex) !== 'flex'
+    const { prefs, variablesChanged } = readRoomPreferenceEdit(req.body.prefs, room.prefs)
+    if (variablesChanged && prefs.sessionVariables) {
+      if (jobs.has(room.id) || req.body.baseUpdated !== room.updated)
+        throw new SaveConflict('채팅방 상태가 바뀌었거나 응답을 생성 중입니다. 세션 변수를 다시 확인하세요.')
+      checkVariableLinks(
+        forRoom(db.bot(room.botId), room.prefs),
+        prefs.sessionVariables,
+        room.prefs.sessionVariables,
       )
-        throw new Error('현재 모델에서 사용할 수 있는 처리 등급을 다시 선택하세요.')
     }
-    if (!prefs.flex?.chat && !prefs.flex?.memory) delete prefs.flex
-    if (
-      prefs.promptCache &&
-      !isDeepStrictEqual(prefs.promptCache, room.prefs.promptCache) &&
-      !roomCacheMode(settings.chat, prefs.promptCache)
-    )
-      throw new Error('현재 대화 모델에서 사용할 수 있는 입력 캐싱 방식을 다시 선택하세요.')
-    if (
-      prefs.reasoning &&
-      !isDeepStrictEqual(prefs.reasoning, room.prefs.reasoning) &&
-      !roomReasoning(settings, prefs.reasoning)
-    )
-      throw new Error('현재 대화 모델에서 사용할 수 있는 추론 강도를 다시 선택하세요.')
-    const limit = prefs.inputLimit
-    const old = room.prefs.inputLimit
-    const inputChanged =
-      limit?.connectionId !== old?.connectionId ||
-      limit?.model !== old?.model ||
-      limit?.tokens !== old?.tokens
-    if (modelsChanged || inputChanged || prefs.maxTokens !== room.prefs.maxTokens) {
-      const { input } = requestBudget(settings, 'chat', prefs.maxTokens, limit)
-      if (inputChanged && limit && roomInput(settings, limit) === undefined)
-        throw new Error('대화 모델이 바뀌었습니다. 채팅방 설정을 다시 열어 주세요.')
-      if (inputChanged && limit && limit.tokens > input)
-        throw new Error('입력 한도를 ' + input.toLocaleString('ko-KR') + '토큰 이하로 조정하세요.')
-    }
+    const nextPrefs = resolveRoomModelPreferences(db.settings, room.prefs, prefs)
     const title = titleSchema.parse(req.body.title)
-    const nextPrefs = {
-      ...prefs,
-      labs: roomOverrides(prefs.labs, room.prefs.labs),
-      chunkTurns: prefs.chunkTurns ?? room.prefs.chunkTurns,
-      sensitivity: prefs.sensitivity ?? room.prefs.sensitivity,
-      searchMode: prefs.searchMode ?? room.prefs.searchMode,
-      recall: prefs.recall ?? room.prefs.recall,
-      disabledCharacterIds: room.prefs.disabledCharacterIds,
-      guestCharacters: room.prefs.guestCharacters,
-      guestImages: room.prefs.guestImages,
-    }
     const updated = db.savePrefs(room, title, nextPrefs)
     if (req.query.view !== 'changes') return res.json(db.room(room.id))
     const chunks =
       nextPrefs.summaryLength === room.prefs.summaryLength
         ? undefined
         : (req.query.chunks === 'all' ? db.room(room.id) : db.recentRoom(room.id)).chunks
-    res.json({ title, prefs: nextPrefs, updated, chunks })
+    const variableHistory = variablesChanged ? (db.recentRoom(room.id).variableHistory ?? []) : undefined
+    res.json({ title, prefs: nextPrefs, updated, chunks, variableHistory })
   })
   app.post('/api/rooms/:id/guests', (req, res) => {
     const change = guestChangeSchema.parse(req.body)
@@ -551,22 +474,21 @@ export function createApp(
       throw new SaveConflict('대화 또는 기억이 변경되었습니다. 최신 기록을 확인해 주세요.')
     return detail
   }
+  function lastVersion(room: Room, answerId: string, target: z.infer<typeof versionTarget>) {
+    const { position, version, current } = checkedVersion(room, answerId, target)
+    if (position !== room.count - 1 || lastPair(room)?.answerId !== answerId)
+      throw new SaveConflict('마지막 답변만 변경할 수 있습니다. 이전 답변에서는 분기해 주세요.')
+    return version.id === current.id ? undefined : { answerId, version }
+  }
   app.post('/api/rooms/:id/answers/:answerId/select', (req, res) => {
     const target = versionTarget.parse(req.body)
     const id = uuidSchema.parse(req.params.id)
     const answerId = uuidSchema.parse(req.params.answerId)
     const saved = db.transaction(() => {
       const room = db.room(id)
-      const { position, version, current } = checkedVersion(room, answerId, target)
-      if (position !== room.count - 1 || lastPair(room)?.answerId !== answerId)
-        throw new SaveConflict('마지막 답변만 변경할 수 있습니다. 이전 답변에서는 분기해 주세요.')
-      if (version.id === current.id) return false
-      db.replaceAnswer(
-        room,
-        { role: 'assistant', content: version.content },
-        { copied: { [position]: version.assets } },
-        version.id,
-      )
+      const selected = lastVersion(room, answerId, target)
+      if (!selected) return false
+      db.selectAnswer(room, selected.version)
       return true
     })
     if (saved) db.showSources(id, answerId)
@@ -598,10 +520,11 @@ export function createApp(
           throw new SaveConflict('분기할 답변이 변경되었습니다. 채팅방을 다시 열어 최신 답변을 확인하세요.')
         // Only the prefix has a valid recording. No alternative or receipt
         // is copied from the parent when the new ending is appended.
-        const prefix = db.create(db.bot(room.botId), room, position)
+        const prefix = db.create(db.bot(room.botId), room, count, version)
         db.replaceAfter(prefix.id, position, [{ role: 'assistant', content: version.content }], {
           copied: { [position]: version.assets },
         })
+        db.copyVariableAlternative(room, prefix.id, position, version.id)
         const mode = room.turnRecall?.[id]
         if (mode) {
           const saved = db.room(prefix.id)
@@ -614,26 +537,38 @@ export function createApp(
     res.json(branch)
   })
   app.post('/api/rooms/:id/edit', (req, res) => {
-    const room = writable(req.params.id, req.body.baseUpdated)
+    const choice =
+      req.body.answerSelection === undefined
+        ? undefined
+        : versionTarget.extend({ answerId: uuidSchema }).parse({
+            ...req.body.answerSelection,
+            baseUpdated: req.body.baseUpdated,
+          })
+    const room = writable(req.params.id, choice ? undefined : req.body.baseUpdated)
+    const alternative = choice && lastVersion(room, choice.answerId, choice)
     const pos = z
       .int()
       .min(0)
       .max(room.count - 1)
       .parse(req.body.pos)
     const next = content.parse(req.body.content)
+    if (choice && (!alternative || pos !== room.count - 1))
+      throw new SaveConflict('대화 또는 기억이 변경되었습니다. 최신 기록을 확인해 주세요.')
+    const previous = alternative?.version.content ?? room.messages[pos].content
     // Textareas normalize line breaks. Saving the same text must not invalidate later memory or sources.
-    if (next.replace(/\r\n?/g, '\n') === room.messages[pos].content.trim().replace(/\r\n?/g, '\n'))
-      return res.json(room)
+    if (next.replace(/\r\n?/g, '\n') === previous.trim().replace(/\r\n?/g, '\n')) return res.json(room)
     const turns = room.messages.slice(pos)
     turns[0] = { ...turns[0], content: next }
     db.transaction(() => {
       const paths = new Set(referencedPaths(turns[0].content).map(galleryKey))
-      const original = room.turnAssets?.[pos] ?? []
+      const original = alternative?.version.assets ?? room.turnAssets?.[pos] ?? []
       const matched = new Map(
         [...displayAssets(roomBot(room)), ...original]
           .filter((a) => paths.has(galleryKey(a.path)))
           .map((a) => [galleryKey(a.path), a]),
       )
+      if (choice)
+        return editAlternative(db.db, room.id, choice.answerId, choice.versionId, next, [...matched.values()])
       const continuations = { ...room.continuations }
       delete continuations[pos]
       const pair = pairAt(room, pos)
@@ -646,7 +581,7 @@ export function createApp(
       if (pos === room.count - 1 && room.unreadVersion) db.markRead(room.id, room.unreadVersion)
     })
     const edited = room.messageIds?.[pos]
-    if (edited) db.showSources(room.id, edited)
+    if (edited && !choice) db.showSources(room.id, edited)
     res.json(db.room(room.id))
   })
   app.post('/api/rooms/:id/turn-recall', (req, res) => {
@@ -691,6 +626,7 @@ export function createApp(
     retryGuidance: z.string().max(1000, '추가 지침은 1,000자까지 입력할 수 있습니다.').trim().optional(),
     retryMessageId: uuidSchema.optional(),
     retryVersionId: uuidSchema.optional(),
+    answerSelection: versionTarget.omit({ baseUpdated: true }).extend({ answerId: uuidSchema }).optional(),
     onceIds: z.array(uuidSchema).max(maxOnceTurns).optional(),
     baseUpdated: z.int().optional(),
   })
@@ -710,6 +646,14 @@ export function createApp(
         (room.prefs.continuePrompt && room.prefs.continuePrompt !== request.content))
     )
       throw new Error('채팅방이 변경되었습니다. 다시 열어 주세요.')
+    let pending: ReturnType<typeof lastVersion>
+    if (request.answerSelection) {
+      if (retry || baseUpdated === undefined) throw new Error('입력과 답변을 다시 선택하세요.')
+      pending = lastVersion(room, request.answerSelection.answerId, {
+        ...request.answerSelection,
+        baseUpdated,
+      })
+    }
     if ((baseUpdated !== undefined || request.onceIds?.length) && room.updated !== baseUpdated)
       throw new Error('채팅방이 변경되었습니다. 다시 열어 주세요.')
     if (retry) {
@@ -727,19 +671,27 @@ export function createApp(
     // Rewind both the transcript and its memory for the preview and the call.
     // The existing answer stays in storage until a replacement succeeds.
     const pos = room.count - (retry ? 1 : 0)
-    const source = retry ? { ...room, ...db.beforeAnswer(room, pos) } : room
+    const source = retry
+      ? {
+          ...room,
+          ...db.beforeAnswer(room, pos),
+          prefs: { ...room.prefs, sessionVariables: db.variableStart(room, pos) },
+        }
+      : pending
+        ? db.previewSelection(room, pending.version)
+        : room
     const turns: Turn[] = !retry && request.content ? [{ role: 'user', content: request.content }] : []
     const bot = roomBot(source)
-    const selection = turnSelection(room, pos, request.onceIds)
+    const selection = turnSelection(source, pos, request.onceIds)
     const version = generation
     const initialSettings = db.settings
-    const messages = room.messages.slice(0, pos).concat(turns)
+    const messages = source.messages.slice(0, pos).concat(turns)
     const context = await compose(engine, bot, source, s, messages, selection, retryGuidance)
     // Locking, changing the model or editing the story while a cold worker starts invalidates this request.
     if (version !== generation || db.settings !== initialSettings || !isDeepStrictEqual(roomBot(source), bot))
       throw new Error('설정이나 작품이 변경되었습니다. 채팅방을 다시 열어 주세요.')
     if (!db.roomUnchanged(room)) throw new Error('대화가 변경되었습니다. 다시 확인해 주세요.')
-    return { pos, turns, bot, context }
+    return { turns, bot, context, pending, memory: source.memory }
   }
   app.post('/api/rooms/:id/context', async (req, res) => {
     const request = contextRequest.parse(req.body)
@@ -759,7 +711,7 @@ export function createApp(
     if (count !== room.count) throw new Error('대화가 변경되었습니다. 채팅방을 다시 열어 주세요.')
     if (!retry && !request.content) throw new Error('보낼 내용을 입력해 주세요.')
     assertModelConsent(s, 'chat')
-    const { pos, turns, bot, context } = await prepareChat(room, s, request)
+    const { turns, bot, context, pending, memory } = await prepareChat(room, s, request)
     if (res.destroyed) return
     if (jobs.has(room.id)) throw new Error('이 채팅방에서 응답을 생성 중입니다.')
     const { pinShortfall } = context
@@ -798,50 +750,28 @@ export function createApp(
       turns[0]?.content ?? '',
       jobId,
       async (work) => {
-        let edited: SavedEdits | undefined
-        await generateForRoom(
-          db,
-          work,
-          {
-            roomId: room.id,
-            model,
-            spec: context,
-            promptCache: room.prefs.promptCache,
-            budget: requestBudget(s, 'chat', model.maxTokens, room.prefs.inputLimit),
-            kind: retry ? 'retry' : 'chat',
-            batchId,
-            position: pos + turns.length,
-          },
-          (answer) => {
-            turns.push({ role: 'assistant', content: setStatusTurn(bot, answer, context.turnNumber) })
-            const activated = new Set(context.activatedCharacters)
-            const available = displayAssets(
-              { ...bot, characters: bot.characters.filter((c) => activated.has(c.id)) },
-              allowsExpressions({
-                ...bot,
-                prompt: [bot.prompt || bot.title, roomInstructions(room)].filter(Boolean).join('\n\n'),
+        const edited = await generateForRoom(db, work, {
+          room,
+          bot,
+          settings: s,
+          model,
+          spec: context,
+          budget: requestBudget(s, 'chat', model.maxTokens, room.prefs.inputLimit),
+          batchId,
+          ...(retry
+            ? { kind: 'retry' as const }
+            : {
+                kind: 'chat' as const,
+                input: turns[0],
+                pending,
+                memory,
+                continuation: request.continuation,
               }),
-            )
-            if (retry) {
-              // Only changes that survived the rewind may override the new recording.
-              edited = db.replaceAnswer(room, turns[0], { available })
-              return
-            }
-            if (!db.roomUnchanged(room)) {
-              const current = db.room(room.id)
-              if (!isDeepStrictEqual(room.memory, current.memory))
-                edited = { base: room.memory, saved: current.memory }
-            }
-            db.replaceAfter(room.id, pos, turns, {
-              available,
-              continuations: request.continuation ? { [pos]: true } : undefined,
-            })
-          },
-        )
+        })
         const saved = db.room(room.id)
-        const pending = completedTurns(saved.messages, saved.messages.length, saved.processed)
+        const pendingTurns = completedTurns(saved.messages, saved.messages.length, saved.processed)
         const interval = memoryInterval(saved.prefs, s)
-        if (interval > 0 && pending >= interval)
+        if (interval > 0 && pendingTurns >= interval)
           await summarize(db, saved, s, roomBot(saved), work, batchId, edited)
       },
       message,

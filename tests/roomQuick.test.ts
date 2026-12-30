@@ -6,6 +6,7 @@ import { createServer } from 'vite'
 import { flexTarget } from '../shared/models/serviceTier.ts'
 import { vertexUrl } from '../shared/models/vertexTarget.ts'
 import type { CatalogEntry, ModelConfig, Prefs } from '../shared/types.ts'
+import { verifiedFlex } from './flexFixture.ts'
 
 test('room shortcuts point to the matching output controls and show saved values, not pending edits', async (t) => {
   const vite = await createServer({
@@ -27,14 +28,19 @@ test('room shortcuts point to the matching output controls and show saved values
     maxTokens: 3000,
   }
   const memory = { ...chat, model: 'gemini-3.8-flash' }
+  const features = verifiedFlex(
+    { provider: 'google', model: chat.model },
+    { provider: 'google', model: memory.model },
+  )
   function render(
     saved: Partial<Prefs>,
     draft = saved,
     route = chat,
     separate = true,
     modelCatalog?: CatalogEntry[],
+    options = features,
   ) {
-    const settings = { chat: route, memory, separate, modelCatalog }
+    const settings = { chat: route, memory, separate, modelCatalog, ...options }
     const room = { title: '예시', prefs: saved }
     const props = { settings, prefs: draft, edit() {} }
     return {
@@ -45,6 +51,15 @@ test('room shortcuts point to the matching output controls and show saved values
     }
   }
   const draft = { searchChat: true, flex: { chat: flexTarget(chat) } }
+  const off = { ...features, labs: { flex: false } }
+  assert.doesNotMatch(render({}, {}, chat, false, undefined, off).shortcuts, /data-target="tier"/)
+  assert.match(render(draft, draft, chat, false, undefined, off).shortcuts, /처리 등급 · 확인 필요/)
+  assert.doesNotMatch(render({}, {}, chat, false, undefined, verifiedFlex()).shortcuts, /data-target="tier"/)
+  const savedMemory = { flex: { memory: flexTarget(memory) } }
+  const reset = render(savedMemory, savedMemory, chat, true, undefined, off)
+  assert.match(reset.shortcuts, /처리 등급 · 확인 필요/)
+  assert.match(reset.controls, /기억·관계 처리 등급/)
+  assert.doesNotMatch(reset.controls, /대화 처리 등급|>Flex<\/button>/)
   const preview = render({}, draft)
   assert.match(preview.shortcuts, /처리 등급 · 일반/)
   assert.match(preview.shortcuts, /data-target="tier"/)

@@ -1,5 +1,5 @@
 import { characterNameKey as normalize, type Character, type Turn } from '../../shared/types.ts'
-import type { RecordingOwners } from '../../server/memory/facts.ts'
+import type { RecordingOwners } from '../../shared/characters/namesakeMemory.ts'
 
 type Hint = { name: string; aliases: string[]; turn?: number }
 

@@ -430,6 +430,15 @@ test('uploaded AVIF images are available only to paired phones', async (t) => {
   assert.deepEqual(await buffer(allowed), image)
 })
 
+test('paired phones can read the same lab evidence but cannot submit results', async (t) => {
+  const { phone, start, pair } = await setup(t)
+  const code = await start()
+  await phone('labs/evidence', undefined, 401)
+  await pair(code)
+  assert.deepEqual(await phone('labs/evidence'), [])
+  await phone('labs/evidence', {}, 403)
+})
+
 test('only a paired phone can request a valid image pack key', async (t) => {
   const { phone, start, pair } = await setup(t)
   const base = 'image-packs/' + randomUUID() + '/'

@@ -67,6 +67,8 @@ async function download(signal: AbortSignal) {
 
 function acceptable(candidate: ReferenceDocument, known: ReferenceDocument) {
   if (candidate.revision === known.revision) return isDeepStrictEqual(candidate, known)
+  if (candidate.openrouter && known.openrouter && candidate.openrouter.asOf < known.openrouter.asOf)
+    return false
   return candidate.revision > known.revision && candidate.asOf >= known.asOf
 }
 

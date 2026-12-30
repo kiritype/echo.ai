@@ -133,6 +133,29 @@ function cleanMarkup(html: string | DocumentFragment, framed: boolean) {
   )
 }
 
+// Remove only the rendered image and its own line or empty wrapper. This runs
+// in the inert tree, before any request, fallback label or retry button exists.
+function removeMessageImage(img: HTMLImageElement) {
+  let node: Element = img
+  while (true) {
+    const parent = node.parentElement
+    const before = node.previousSibling
+    const after = node.nextSibling
+    if (!before || before.nodeName === 'BR') {
+      if (after?.nodeName === 'BR') after.remove()
+      else if (!after) before?.remove()
+    }
+    node.remove()
+    if (
+      !parent?.matches('p,a,span,div,figure,strong,em,b,i,blockquote,li,ul,ol') ||
+      parent.childElementCount ||
+      parent.textContent?.trim()
+    )
+      return
+    node = parent
+  }
+}
+
 function sanitize(
   html: string,
   images: Bot['images'],
@@ -140,6 +163,7 @@ function sanitize(
   replies: Map<string, ReplyImage>,
   pool: StreamImages | undefined,
   release: (() => void)[],
+  showMessageImages: boolean,
   pack?: string,
 ) {
   // Parse off-screen in an inert document so even rejected image URLs stay inert.
@@ -158,6 +182,10 @@ function sanitize(
   const frameImages = new Map<HTMLImageElement, string | Promise<string | undefined>>()
   // Never mount a URL supplied by a message as an image, even a local one.
   for (const img of fragment.querySelectorAll('img')) {
+    if (!showMessageImages) {
+      removeMessageImage(img)
+      continue
+    }
     const src = img.getAttribute('src') ?? ''
     const reply = replies.get(src)
     const asset = reply ? undefined : resolveLocalImage(src, images, assets, pack)
@@ -211,6 +239,7 @@ function Markup({
   assets,
   replies,
   dialogue,
+  showMessageImages,
 }: {
   html: string
   speaker?: string
@@ -220,6 +249,7 @@ function Markup({
   assets: AssetBinding[]
   replies: Map<string, ReplyImage>
   dialogue: boolean
+  showMessageImages: boolean
 }) {
   const pool = useContext(StreamImageContext)
   const container = useRef<HTMLDivElement>(null)
@@ -234,6 +264,7 @@ function Markup({
       replies,
       pool,
       releases,
+      showMessageImages,
       pack,
     )
     if (dialogue) highlightDialogue(fragment)
@@ -243,7 +274,7 @@ function Markup({
       cleanup?.()
       for (const release of releases) release()
     }
-  }, [html, images, assets, replies, dialogue, pack, pool])
+  }, [html, images, assets, replies, dialogue, showMessageImages, pack, pool])
   const body = <div ref={container} className="echo-rich-markup" />
   return speaker ? (
     <div className="speaker-bubble">
@@ -382,11 +413,13 @@ function Widget({
   components,
   bot,
   preview,
+  showMessageImages = true,
 }: {
   source: string
   components: Bot['components']
   bot?: Bot
   preview?: boolean
+  showMessageImages?: boolean
 }) {
   const frame = useRef<HTMLIFrameElement>(null)
   const [state, setState] = useState<WidgetState>(() => new Map())
@@ -456,8 +489,10 @@ function Widget({
         inputs={result.props}
         images={bot.images}
         pack={bot.imagePack}
+        showMessageImages={showMessageImages}
       />
     )
+  if (!showMessageImages && result.name === 'Asset') return null
   if (result.kind === 'summary') return <WidgetSummary result={result} bot={bot} preview={preview} />
   return (
     <iframe
@@ -517,6 +552,7 @@ export const RichText = memo(function RichText({
   snapshot,
   replyId,
   replyVersion,
+  showMessageImages = true,
   streaming = false,
   speakers,
   dialogue = true,
@@ -528,6 +564,7 @@ export const RichText = memo(function RichText({
   snapshot?: AssetBinding[]
   replyId?: string
   replyVersion?: string
+  showMessageImages?: boolean
   streaming?: boolean
   speakers?: SpeakerDisplay
   dialogue?: boolean
@@ -538,19 +575,20 @@ export const RichText = memo(function RichText({
       // Marked creates these opaque placeholders only for Markdown images.
       // The server re-reads its own draft or saved reply, never a URL from the client.
       const replies = new Map<string, ReplyImage>()
-      const image = replyId
-        ? (href: string) => {
-            const ref = 'asset:reply-' + crypto.randomUUID()
-            const path =
-              '/api/reply-images/' +
-              encodeURIComponent(replyId) +
-              '/' +
-              replies.size +
-              (replyVersion ? '?version=' + encodeURIComponent(replyVersion) : '')
-            replies.set(ref, { id: replyId, href, path, streaming })
-            return ref
-          }
-        : undefined
+      const image =
+        replyId && showMessageImages
+          ? (href: string) => {
+              const ref = 'asset:reply-' + crypto.randomUUID()
+              const path =
+                '/api/reply-images/' +
+                encodeURIComponent(replyId) +
+                '/' +
+                replies.size +
+                (replyVersion ? '?version=' + encodeURIComponent(replyVersion) : '')
+              replies.set(ref, { id: replyId, href, path, streaming })
+              return ref
+            }
+          : undefined
       return {
         parts: displayBlocks(content, bot, userName, image, speakers?.format, nameRanges),
         replies,
@@ -566,6 +604,7 @@ export const RichText = memo(function RichText({
     nameRanges,
     replyId,
     replyVersion,
+    showMessageImages,
     speakers?.format,
     streaming,
   ])
@@ -574,7 +613,13 @@ export const RichText = memo(function RichText({
       {rendered ? (
         rendered.parts.map((part, i) =>
           part.jsx !== undefined ? (
-            <Widget key={i + part.jsx} source={part.jsx} components={bot.components} bot={bot} />
+            <Widget
+              key={i + part.jsx}
+              source={part.jsx}
+              components={bot.components}
+              bot={bot}
+              showMessageImages={showMessageImages}
+            />
           ) : (
             // A plain block owns DOM inserted by replaceChildren. Never reuse
             // that node as the bubble wrapper when a streamed label completes.
@@ -588,6 +633,7 @@ export const RichText = memo(function RichText({
               assets={assets}
               replies={rendered.replies}
               dialogue={dialogue}
+              showMessageImages={showMessageImages}
             />
           ),
         )

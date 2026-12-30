@@ -10,7 +10,7 @@ import { readGallery, saveGallery } from '../server/media/gallery.ts'
 import { createSecureApp } from '../server/security/security.ts'
 import { answerPreview } from '../server/storage/answerVersions.ts'
 import { seeds } from '../server/storage/seeds.ts'
-import { Store } from '../server/storage/store.ts'
+import { SaveConflict, Store } from '../server/storage/store.ts'
 import type { TokenReceipt } from '../shared/chat/tokenReceipt.ts'
 import type { AnswerPreview, Room } from '../shared/types.ts'
 import { imageMarkdown } from '../shared/works/gallery.ts'
@@ -72,6 +72,40 @@ function makeVersions(store: Store) {
   return { roomId, inputId, answerId, versions, ids }
 }
 
+test('room receipts resolve the stored and confirmed answer by version ID without rewriting usage', (t) => {
+  const store = new Store(':memory:')
+  t.after(() => store.db.close())
+  const { roomId, answerId } = makeVersions(store)
+  const receiptVersions = () =>
+    store.receipts(roomId, { includeVersions: true }).map((entry) => entry.replyVersion)
+  const saved = [
+    { ordinal: 4, total: 4, status: 'saved' },
+    { ordinal: 3, total: 4 },
+    { ordinal: 2, total: 4 },
+    { ordinal: 1, total: 4 },
+  ]
+  assert.deepEqual(receiptVersions(), saved)
+  const previous = store.receipts(roomId)
+  const room = store.room(roomId)
+  const { version } = answerPreview(store.db, roomId, answerId, 2)
+  store.previewSelection(room, version)
+  assert.deepEqual(receiptVersions(), saved)
+  store.transaction(() => {
+    store.selectAnswer(room, version)
+    store.replaceAfter(roomId, room.count, [
+      { role: 'user', content: 'Continue' },
+      { role: 'assistant', content: 'Next' },
+    ])
+  })
+  assert.deepEqual(receiptVersions(), [
+    { ordinal: 4, total: 4 },
+    { ordinal: 3, total: 4 },
+    { ordinal: 2, total: 4, status: 'confirmed' },
+    { ordinal: 1, total: 4 },
+  ])
+  assert.deepEqual(store.receipts(roomId), previous)
+})
+
 test('a failed receipt insert rolls back the replacement, selection and version list together', (t) => {
   const store = new Store(':memory:')
   t.after(() => store.db.close())
@@ -100,6 +134,44 @@ test('a failed receipt insert rolls back the replacement, selection and version 
   assert.deepEqual(store.room(roomId), room)
   assert.deepEqual(store.receipts(roomId), before)
   assert.throws(() => answerPreview(store.db, roomId, answerId, 5))
+})
+
+test('previewing the next turn restores every binding and rejects a stale candidate at commit', (t) => {
+  const store = new Store(':memory:')
+  t.after(() => store.db.close())
+  const { roomId, answerId, versions, ids } = makeVersions(store)
+  const before = store.room(roomId)
+  const { version } = answerPreview(store.db, roomId, answerId, 1)
+  let commits = 0
+  store.onCommit = () => commits++
+  const projected = store.previewSelection(before, version)
+  assert.equal(projected.messages[1].content, versions[0].content)
+  assert.deepEqual(projected.turnAssets, { 1: versions[0].assets })
+  assert.equal(projected.answerVersions![answerId].id, ids[0])
+  assert.equal(commits, 0)
+  assert.equal(store.db.isTransaction, false)
+  assert.deepEqual(store.room(roomId), before)
+  assert.throws(
+    () =>
+      store.transaction(() => {
+        store.selectAnswer(before, version)
+        store.replaceAfter(roomId, before.count, [
+          { role: 'user', content: 'Continue' },
+          { role: 'assistant', content: 'Next' },
+        ])
+        throw new Error('abort before saving the next receipt')
+      }),
+    /abort before saving the next receipt/,
+  )
+  assert.equal(commits, 0)
+  assert.deepEqual(store.room(roomId), before)
+
+  store.replaceAnswer(before, { role: 'assistant', content: 'Another version' }, {})
+  const changed = store.room(roomId)
+  assert.throws(() => store.previewSelection(before, version), SaveConflict)
+  assert.equal(store.db.isTransaction, false)
+  assert.throws(() => store.transaction(() => store.selectAnswer(before, version)), SaveConflict)
+  assert.deepEqual(store.room(roomId), changed)
 })
 
 test('all version assets retain gallery references across restart until pair deletion detaches receipts', (t) => {
@@ -141,6 +213,7 @@ test('all version assets retain gallery references across restart until pair del
     ids,
   )
   assert.ok(receipts.every((receipt) => receipt.detached && receipt.messageId === answerId))
+  assert.deepEqual(store.receipts(roomId, { includeVersions: true }).reverse(), receipts)
   assert.deepEqual(store.db.prepare('PRAGMA foreign_key_check').all(), [])
 })
 

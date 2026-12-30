@@ -17,13 +17,14 @@ import { connectedSettings, consentScope, googleStudioUrl } from '../shared/mode
 import { defaultRoomModels } from '../shared/models/roomModels.ts'
 import { vertexUrl } from '../shared/models/vertexTarget.ts'
 import { routerSearchEngines, searchChatEnabled, searchChatPatch } from '../shared/models/searchChat.ts'
-import type { SearchPrice } from '../shared/models/reference.ts'
+import type { FeatureCatalog, SearchPrice } from '../shared/models/reference.ts'
 import { characterLabels } from '../shared/characters/characterNames.ts'
 import { labEnabled, roomLabs } from '../labs/registry.ts'
 import { cacheModels, costUsd } from '../shared/models/modelCatalog.ts'
 import { seedIds, seeds } from '../server/storage/seeds.ts'
 import { phoneCall, phoneWork } from './tupleFixture.ts'
-import { summarizeReceipts, type TokenReceipt } from '../shared/chat/tokenReceipt.ts'
+import { summarizeReceipts, type RoomReceipt, type TokenReceipt } from '../shared/chat/tokenReceipt.ts'
+import type { LabEvidence } from '../shared/models/labEvidence.ts'
 import type { UsageReport } from '../shared/chat/usage.ts'
 import type {
   AnswerPreview,
@@ -38,7 +39,7 @@ import type {
   Room,
 } from '../shared/types.ts'
 
-const referenceUrl = 'https://catalog.echoai.cftm.net/model-catalog-v2.json'
+const referenceUrl = 'https://catalog.echoai.cftm.net/model-catalog-v3.json'
 const uuidV4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
 
 function assertBranchedMemory(branch: Memory, original: Memory) {
@@ -200,7 +201,7 @@ async function setup(t: TestContext, stories = seeds, options?: Parameters<typeo
   const server = createServer(app)
   const calls: Call[] = []
   const routes: string[] = []
-  const replies: (string | null | (() => Promise<string>))[] = []
+  const replies: (string | null | (() => Promise<string | { text: string; finish: string }>))[] = []
   const reports: object[] = []
   const model = createServer(async (req, res) => {
     if (!replies.length || (req.url !== '/v1/chat/completions' && req.url !== '/memory/v1/chat/completions'))
@@ -208,13 +209,22 @@ async function setup(t: TestContext, stories = seeds, options?: Parameters<typeo
     routes.push(req.url)
     calls.push((await json(req)) as Call)
     const reply = replies.shift()
-    const text = typeof reply === 'function' ? await reply() : reply
+    const response = typeof reply === 'function' ? await reply() : reply
+    const text = typeof response === 'object' && response ? response.text : response
     const chunk = (content: string) =>
       'data: ' + JSON.stringify({ choices: [{ delta: { content } }] }) + '\n\n'
     res.setHeader('Content-Type', 'text/event-stream')
     if (text == null) return res.end(chunk('미완성')) // EOF without [DONE]
-    res.write(chunk(text.slice(0, 1)))
-    res.write(chunk(text.slice(1)))
+    if (text.includes('<echo-events')) {
+      for (const char of text) res.write(chunk(char))
+    } else {
+      res.write(chunk(text.slice(0, 1)))
+      res.write(chunk(text.slice(1)))
+    }
+    if (response && typeof response === 'object')
+      res.write(
+        'data: ' + JSON.stringify({ choices: [{ delta: {}, finish_reason: response.finish }] }) + '\n\n',
+      )
     const usage = reports.shift()
     if (usage) res.write('data: ' + JSON.stringify({ choices: [], usage }) + '\n\n')
     res.end('data: [DONE]\n\n')
@@ -279,6 +289,7 @@ async function setup(t: TestContext, stories = seeds, options?: Parameters<typeo
     base,
     api,
     selectDefaults,
+    db,
     request,
     initial,
     path,
@@ -836,6 +847,282 @@ test('Studio refresh replaces verified levels and prices without restarting or r
   )
 })
 
+async function carbonRoom(t: TestContext, trial: boolean) {
+  const fixture = await setup(t, [phoneWork])
+  const { api, path, selectDefaults, initial } = fixture
+  const settings = connectedSettings((await api<Library>('library')).settings)
+  const baseUrl = vertexUrl('example-project', 'global')
+  const model = 'gemini-4-carbon'
+  const provider = 'vertex' as const
+  const chat = { ...settings.chat, provider, baseUrl, model, reasoningEffort: 'high' as const }
+  const connectionId = chat.connectionId!
+  const connections = settings.connections.map((c) =>
+    c.id === connectionId ? { ...c, provider, apiKey: 'mock', baseUrl } : c,
+  )
+  const draft = {
+    ...settings,
+    chat,
+    memory: chat,
+    connections,
+    separate: false,
+    labs: { cacheOptimization: trial },
+  }
+  const save = async () => {
+    const result = await selectDefaults({ ...draft, externalConsent: consentScope(draft) })
+    draft.modelCatalog = result.settings.modelCatalog
+    return result.settings
+  }
+  await save()
+  const grant = { provider, connectionId, baseUrl, model, mode: 'interactions' as const }
+  const modify = (extra: Partial<Room['prefs']> = {}) => ({
+    title: initial.title,
+    prefs: { ...initial.prefs, cacheOptimization: grant, memoryInterval: 0, ...extra },
+  })
+  const preview = (content = '장면 진행') => api<Context>(path + '/context', { content })
+  return { ...fixture, chat, draft, grant, save, modify, preview }
+}
+
+test('refresh applies the complete verified feature list, never a client-supplied model or a price', async (t) => {
+  const { api, base, chat, draft, save } = await carbonRoom(t, false)
+  const local = globalThis.fetch
+  let revision = referenceCatalog.revision + 1
+  const asOf = referenceCatalog.asOf
+  const flex = [{ provider: 'openrouter' as const, model: 'example/model', verifiedAt: asOf }]
+  const verified = { cacheOptimization: { mode: 'interactions', verifiedAt: asOf } }
+  let enabled = true
+  t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+    if (String(url).startsWith(base + '/api/')) return local(url, init)
+    if (String(url) === referenceUrl)
+      return Response.json({
+        ...referenceCatalog,
+        revision,
+        flex: enabled ? flex : [],
+        vertex: enabled ? { [chat.model]: verified, 'other-model': verified } : {},
+      })
+    assert.match(String(url), /^https:\/\/aiplatform\.googleapis\.com\//)
+    return Response.json({ publisherModels: [{ name: 'publishers/google/models/gemini-example' }] })
+  })
+  const refresh = async () => {
+    const result = await api<{ reference: { features: FeatureCatalog } }>('models', {
+      slot: 'chat',
+      config: { ...chat, apiKey: 'mock' },
+      inspect: true,
+    })
+    draft.featureCatalog = result.reference.features
+    return result.reference.features
+  }
+  const expected = { revision, asOf, flex, cacheOptimization: [{ model: chat.model, verifiedAt: asOf }] }
+  const next = await refresh()
+  assert.deepEqual(next, expected)
+  next.flex[0].model = 'example/forged'
+  assert.deepEqual((await save()).featureCatalog, expected)
+  enabled = false
+  revision++
+  await refresh()
+  assert.deepEqual((await save()).featureCatalog, { revision, asOf, flex: [], cacheOptimization: [] })
+  draft.featureCatalog = expected
+  assert.equal((await save()).featureCatalog?.revision, revision)
+})
+
+test('Carbon optimization needs an authentic catalog grant, exact global route and room choice', async (t) => {
+  const { api, request, base, path, chat, grant, draft, save, modify, preview, temp, initial } =
+    await carbonRoom(t, false)
+  const local = globalThis.fetch
+  const approval = { mode: 'interactions', verifiedAt: referenceCatalog.asOf } as const
+  let revision = referenceCatalog.revision
+  let entry: object | undefined
+  t.mock.method(globalThis, 'fetch', async (url: string | URL, init: RequestInit) => {
+    const address = String(url)
+    if (address.startsWith(base + '/api/')) return local(url, init)
+    if (address === referenceUrl)
+      return Response.json({ ...referenceCatalog, revision, vertex: entry ? { [chat.model]: entry } : {} })
+    assert.ok(address.startsWith('https://aiplatform.googleapis.com/v1beta1/publishers/google/models?'))
+    return Response.json({ publisherModels: [{ name: 'publishers/google/models/' + chat.model }] })
+  })
+  const refresh = async (row?: object) => {
+    entry = row
+    revision++
+    const catalog = await api<{ options: ModelOption[]; reference: { features: FeatureCatalog } }>('models', {
+      slot: 'chat',
+      config: { ...chat, apiKey: 'mock' },
+      inspect: true,
+    })
+    draft.featureCatalog = catalog.reference.features
+    draft.modelCatalog = cacheModels(draft, { [grant.connectionId]: catalog })
+    await save()
+  }
+  const mode = async () => (await preview()).route?.cacheOptimization
+  assert.equal((await request(path + '/prefs', modify())).status, 400)
+  await refresh({ cacheOptimization: approval })
+  assert.equal((await request(path + '/prefs', modify())).status, 400)
+  draft.labs.cacheOptimization = true
+  await save()
+  assert.equal(await mode(), undefined)
+  for (const bad of [
+    { baseUrl: vertexUrl('example-project', 'us-east1') },
+    { baseUrl: vertexUrl('other-project', 'global') },
+    { model: 'gemini-4-argon' },
+    { connectionId: 'different' },
+  ]) {
+    assert.equal(
+      (await request(path + '/prefs', modify({ cacheOptimization: { ...grant, ...bad } }))).status,
+      400,
+    )
+  }
+  await api(path + '/prefs', modify())
+  assert.equal(await mode(), 'interactions')
+  const { db } = createApp(temp)
+  try {
+    assert.deepEqual(db.roomSettings(initial.id).prefs.cacheOptimization, grant)
+    assert.deepEqual(db.settings.modelCatalog?.[0].info.reference?.cacheOptimization, approval)
+  } finally {
+    db.db.close()
+  }
+  await api(path + '/prefs', modify(searchChatPatch(chat, true)))
+  assert.equal(await mode(), undefined)
+  await api(path + '/prefs', modify(searchChatPatch(chat, false)))
+  assert.equal(await mode(), 'interactions')
+  await refresh()
+  assert.equal(await mode(), undefined)
+  await refresh({ cacheOptimization: false })
+  draft.modelCatalog![0].info.reference!.cacheOptimization = approval
+  draft.labs.cacheOptimization = true
+  await save()
+  assert.equal(draft.modelCatalog![0].info.reference?.cacheOptimization, false)
+  assert.equal(await mode(), undefined)
+})
+
+test('bundled Carbon supports opt-in before a hit, splits chat and retry, preserves lore and never resends failures', async (t) => {
+  const { api, base, request, path, initial, chat, grant, draft, save, modify, preview, send } =
+    await carbonRoom(t, true)
+  const evidence = () => api<LabEvidence[]>('labs/evidence')
+  assert.deepEqual(await evidence(), [])
+  const original = await preview()
+  assert.equal(original.route?.cacheOptimization, undefined)
+  await api(path + '/prefs', modify({ memoryInterval: 1 }))
+  const active = await preview()
+  assert.equal(active.route?.cacheOptimization, 'interactions')
+  for (const key of [
+    'inputParts',
+    'system',
+    'messages',
+    'activatedLore',
+    'loreReport',
+    'memoryUsage',
+  ] as const)
+    assert.deepEqual(active[key], original[key])
+  type Wire = {
+    system_instruction: string
+    input: { type: string; content: { text: string }[] }[]
+    store: boolean
+    previous_interaction_id?: string
+  }
+  const outgoing: Wire[] = []
+  const ordinary: string[] = []
+  const local = globalThis.fetch
+  let fail = false
+  t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+    if (url.startsWith(base + '/api/')) return local(url, init)
+    const payload = JSON.parse(String(init.body))
+    assert.equal(new Headers(init.headers).get('Authorization'), 'Bearer mock')
+    assert.equal(init.redirect, 'error')
+    if (!url.endsWith('/interactions')) {
+      assert.equal(url, chat.baseUrl + '/models/' + chat.model + ':streamGenerateContent?alt=sse')
+      const memory = !!payload.generationConfig.responseJsonSchema
+      ordinary.push(memory ? 'memory' : 'chat')
+      const text = memory ? JSON.stringify({ summary: '기록', facts: [], relations: [] }) : '일반 답변'
+      return Response.json({ candidates: [{ content: { parts: [{ text }] }, finishReason: 'STOP' }] })
+    }
+    assert.equal(
+      url,
+      'https://aiplatform.googleapis.com/v1beta1/projects/example-project/locations/global/interactions',
+    )
+    outgoing.push(payload)
+    const text = outgoing.length === 1 ? phoneCall('해변') : phoneCall('정원')
+    const usage = {
+      total_input_tokens: 11000,
+      total_cached_tokens: 7300,
+      total_output_tokens: 250,
+      total_thought_tokens: 39,
+    }
+    const frames = [
+      { event_type: 'step.start', step: { type: 'model_output' }, index: 0 },
+      { event_type: 'step.delta', index: 0, delta: { type: 'text', text } },
+      { event_type: 'step.stop', index: 0 },
+      { event_type: 'interaction.completed', interaction: { status: 'completed', usage } },
+    ]
+    const body = frames
+      .slice(0, fail ? 2 : 4)
+      .map((frame) => 'data: ' + JSON.stringify(frame) + '\n\n')
+      .join('')
+    return new Response(body, { headers: { 'Content-Type': 'text/event-stream' } })
+  })
+  assert.ok((await send(initial.count, '장면 진행')).at(-1)?.done)
+  const first = outgoing[0]
+  assert.equal(first.store, false)
+  assert.equal(first.previous_interaction_id, undefined)
+  assert.equal(first.system_instruction + first.input.at(-2)!.content[0].text, active.system)
+  assert.equal(first.input.at(-1)?.content[0].text, '장면 진행')
+  const count = initial.count + 2
+  const branch = await api(path + '/branch', { count })
+  const retry = await request(path + '/send', {
+    count,
+    retry: true,
+    retryGuidance: '한 문단으로',
+    content: '',
+  })
+  assert.match(await retry.text(), /"done":true/)
+  assert.equal(outgoing[1].system_instruction, first.system_instruction)
+  assert.match(outgoing[1].input.at(-2)!.content[0].text, /한 문단으로/)
+  assert.doesNotMatch(JSON.stringify(outgoing[1]), /해변/)
+  const receipts = (await api<TokenReceipt[]>(path + '/receipts')).reverse()
+  assert.deepEqual(
+    receipts.map((r) => r.cacheOptimization),
+    ['interactions', undefined, 'interactions', undefined],
+  )
+  assert.deepEqual(receipts[0].usage, {
+    input: 11000,
+    cacheRead: 7300,
+    output: 289,
+    reasoning: 39,
+    visible: 250,
+  })
+  assert.deepEqual(receipts[0].loreReport, active.loreReport)
+  const confirmed = await evidence()
+  assert.deepEqual(confirmed, [
+    {
+      feature: 'cacheOptimization',
+      connectionId: grant.connectionId,
+      provider: 'vertex',
+      model: chat.model,
+      firstAt: receipts[0].at,
+      lastAt: receipts[2].at,
+    },
+  ])
+  assert.deepEqual(ordinary, ['memory', 'memory'])
+  await api(path + '/edit', { pos: count - 1, content: '수정된 답변' })
+  const edited = await preview('계속')
+  assert.equal(edited.messages.at(-2)?.content, '수정된 답변')
+  const branched = await api<Context>('rooms/' + branch.id + '/context', { content: '계속' })
+  assert.match(branched.messages.at(-2)!.content, /해변/)
+  fail = true
+  const interrupted = await send(count, '계속')
+  assert.ok(interrupted.at(-1)?.error)
+  assert.match(JSON.stringify(outgoing[2].input), /수정된 답변/)
+  assert.doesNotMatch(JSON.stringify(outgoing[2].input), /한 문단으로/)
+  assert.equal(outgoing.length, 3)
+  assert.deepEqual(ordinary, ['memory', 'memory'])
+  assert.equal((await api(path)).count, count)
+  draft.labs.cacheOptimization = false
+  await save()
+  assert.equal((await preview()).route?.cacheOptimization, undefined)
+  assert.deepEqual((await api(path)).prefs.cacheOptimization, grant)
+  await api(path + '/prefs', modify({ cacheOptimization: undefined }))
+  assert.ok((await send(count, '마침')).at(-1)?.done)
+  assert.deepEqual(ordinary, ['memory', 'memory', 'chat'])
+  assert.deepEqual(await evidence(), confirmed)
+})
+
 test('Vertex catalog refresh enables, reprices and revokes SearchChat on a new model without an app update', async (t) => {
   const { api, selectDefaults, base, path, initial, request, send, temp } = await setup(t)
   const settings = connectedSettings((await api<Library>('library')).settings)
@@ -1166,16 +1453,20 @@ async function exerciseRoomSearch(t: TestContext, location: string) {
   assert.ok((await send(initial.count, '계속')).at(-1)?.done)
   const room = await api(path)
   const answerId = room.messageIds!.at(-1)!
-  assert.deepEqual(room.searchAttributions, { [answerId]: { sources: [web], suggestions } })
+  const attribution = provider === 'vertex' ? { sources: [web] } : { sources: [web], suggestions }
+  assert.deepEqual(room.searchAttributions, { [answerId]: attribution })
   assert.doesNotMatch(JSON.stringify(room.messages), metadata)
   assert.doesNotMatch(JSON.stringify(await preview()), metadata)
   assert.equal((await api('rooms/' + other.id)).searchAttributions, undefined)
+  await selectDefaults({ ...settings, externalConsent: consentScope(settings) })
+  assert.deepEqual((await api(path)).searchAttributions?.[answerId], attribution)
+  await selectDefaults({ ...next, externalConsent: consentScope(next) })
   grounded = false
   assert.ok((await send(room.count, '', true)).at(-1)?.done)
   assert.equal((await api(path)).searchAttributions, undefined)
   grounded = true
   assert.ok((await send(room.count, '', true)).at(-1)?.done)
-  assert.deepEqual((await api(path)).searchAttributions?.[answerId], { sources: [web], suggestions })
+  assert.deepEqual((await api(path)).searchAttributions?.[answerId], attribution)
   await api(path + '/prefs', prefs(false))
   assert.equal((await preview()).route?.searchChat, undefined)
   assert.ok((await send(room.count, '', true)).at(-1)?.done)
@@ -1213,6 +1504,7 @@ test('Gemini room Flex is independent for answers, retries and automatic or manu
     model: 'gemini-4-carbon',
   }
   const memory = { ...chat, model: 'gemini-3.8-flash' }
+  const future = { ...chat, model: 'gemini-future-text' }
   const connections = settings.connections.map((c) =>
     c.id === chat.connectionId
       ? { ...c, provider: chat.provider, apiKey: 'mock', baseUrl: googleStudioUrl }
@@ -1224,14 +1516,18 @@ test('Gemini room Flex is independent for answers, retries and automatic or manu
     separate: true,
     chat: { ...settings.chat, ...chat, baseUrl: googleStudioUrl },
     memory: { ...settings.memory, ...memory, baseUrl: googleStudioUrl },
+    labs: { flex: true },
   }
   const calls: string[] = []
   let reportStandard = false
+  let expectedChat = chat.model
+  let approved: (typeof chat)[] = []
+  let revision = referenceCatalog.revision + 1
   function packet(url: string, body: string, flex: boolean) {
     const { generationConfig, service_tier } = JSON.parse(body)
     assert.equal(service_tier, flex ? 'flex' : undefined)
     const recording = generationConfig.responseJsonSchema || generationConfig.responseSchema
-    const model = recording ? memory.model : chat.model
+    const model = recording ? memory.model : expectedChat
     assert.ok(url.startsWith(googleStudioUrl + '/models/' + model + ':streamGenerateContent'))
     calls.push((recording ? 'memory' : 'chat') + '/' + (service_tier ?? 'standard'))
     const text = recording ? JSON.stringify({ summary: '다음 장면', facts: [], relations: [] }) : '대답'
@@ -1249,6 +1545,20 @@ test('Gemini room Flex is independent for answers, retries and automatic or manu
   const localFetch = globalThis.fetch
   t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
     if (url.startsWith(base + '/api/')) return localFetch(url, init)
+    if (url === referenceUrl)
+      return Response.json({
+        ...referenceCatalog,
+        revision,
+        flex: approved.map(({ provider, model }) => ({ provider, model, officialAt: referenceCatalog.asOf })),
+      })
+    if (url.startsWith('https://aistudio.google.com/docs/')) return new Response(null, { status: 503 })
+    if (url === googleStudioUrl + '/models?pageSize=1000')
+      return Response.json({
+        models: [chat, memory].map(({ model }) => ({
+          name: 'models/' + model,
+          supportedGenerationMethods: ['generateContent'],
+        })),
+      })
     return Response.json(packet(url, String(init.body), false))
   })
   t.mock.method(
@@ -1270,6 +1580,23 @@ test('Gemini room Flex is independent for answers, retries and automatic or manu
     prefs: { ...initial.prefs, flex, memoryInterval },
   })
   const preview = async (room = path) => (await api<Context>(room + '/context', { content: '계속' })).route
+  await selectDefaults({ ...next, labs: { flex: false }, externalConsent: consentScope(next) })
+  assert.equal((await request(path + '/prefs', prefs({ chat }))).status, 400)
+  assert.equal((await request(path + '/prefs', prefs({ memory }))).status, 400)
+  const refresh = async () => {
+    const result = await api<{ reference: { features: FeatureCatalog } }>('models', {
+      slot: 'chat',
+      config: { ...next.chat, apiKey: 'mock' },
+      inspect: true,
+    })
+    return result.reference.features
+  }
+  next.featureCatalog = await refresh()
+  await selectDefaults({ ...next, externalConsent: consentScope(next) })
+  assert.equal((await request(path + '/prefs', prefs({ chat }))).status, 400)
+  approved = [chat, memory, future]
+  revision++
+  next.featureCatalog = await refresh()
   await selectDefaults({ ...next, externalConsent: consentScope(next) })
   assert.equal((await preview())?.requestedTier, 'standard')
   for (const invalid of [{ chat: memory }, { memory: chat }, { chat: { ...chat, connectionId: 'other' } }])
@@ -1279,6 +1606,17 @@ test('Gemini room Flex is independent for answers, retries and automatic or manu
   assert.equal((await preview())?.requestedTier, 'flex')
   const other = await api('bots/' + initial.botId + '/rooms', {})
   assert.equal((await preview('rooms/' + other.id))?.requestedTier, 'standard')
+  const disabled = { ...next, labs: { flex: false }, externalConsent: consentScope(next) }
+  await selectDefaults(disabled)
+  assert.deepEqual((await api(path + '/prefs', prefs())).prefs.flex, { chat })
+  assert.equal((await request(path + '/prefs', prefs({ chat, memory }))).status, 400)
+  const blocked = await request(path + '/send', { count: initial.count, content: '계속', retry: false })
+  assert.equal(blocked.status, 400)
+  assert.match((await blocked.json()).error, /Flex.*일반/)
+  assert.equal((await request(path + '/context', { content: '계속' })).status, 400)
+  assert.deepEqual(calls, [])
+  const evidence = () => api<LabEvidence[]>('labs/evidence')
+  assert.deepEqual(await evidence(), [])
   const changed = { ...next, chat: next.memory }
   await selectDefaults({ ...changed, externalConsent: consentScope(changed) })
   assert.equal((await preview())?.requestedTier, 'standard')
@@ -1289,6 +1627,12 @@ test('Gemini room Flex is independent for answers, retries and automatic or manu
   await api(path + '/prefs', prefs({ memory }, 0))
   assert.ok((await send(initial.count + 2, '다음')).at(-1)?.done)
   assert.equal((await api<MemoryContext>(path + '/memory-context')).route?.requestedTier, 'flex')
+  await selectDefaults(disabled)
+  assert.equal((await request(path + '/memory-context')).status, 400)
+  assert.equal((await request(path + '/summarize', {})).status, 400)
+  assert.deepEqual((await api(path)).prefs.flex, { memory })
+  assert.equal(calls.length, 5)
+  await selectDefaults({ ...next, externalConsent: consentScope(next) })
   reportStandard = true // A reported tier overrides the requested tier for pricing.
   await api(path + '/summarize', {})
   assert.deepEqual(calls, [
@@ -1307,6 +1651,13 @@ test('Gemini room Flex is independent for answers, retries and automatic or manu
     calls,
   )
   const [answer, , retry, automatic, , manual] = receipts
+  const confirmed = (route: typeof chat, at: number) => ({
+    ...route,
+    feature: 'flex',
+    firstAt: at,
+    lastAt: at,
+  })
+  assert.deepEqual(await evidence(), [confirmed(memory, automatic.at), confirmed(chat, answer.at)])
   assert.equal(retry.kind, 'retry')
   assert.equal(answer.serviceTier, 'flex')
   assert.equal(answer.rates?.input, 2)
@@ -1317,9 +1668,41 @@ test('Gemini room Flex is independent for answers, retries and automatic or manu
   assert.equal(manual.standardRates, undefined)
   assert.ok(automatic.rates?.input && manual.rates?.input)
   assert.equal(automatic.rates.input * 2, manual.rates.input)
+
+  // The approved catalog also covers an ID with no price or provider lookup yet.
+  expectedChat = future.model
+  reportStandard = false
+  const unpriced = { ...next, chat: { ...next.chat, ...future } }
+  await selectDefaults({ ...unpriced, externalConsent: consentScope(unpriced) })
+  await api(path + '/prefs', prefs({ chat: future }, 0))
+  assert.equal((await preview())?.requestedTier, 'flex')
+  assert.ok((await send(initial.count + 4, '다음')).at(-1)?.done)
+  assert.equal(calls.at(-1), 'chat/flex')
+  const [receipt] = await api<TokenReceipt[]>(path + '/receipts')
+  assert.equal(receipt.serviceTier, 'flex')
+  assert.equal(receipt.rates, undefined)
+  const beforeWithdrawal = await evidence()
+  assert.deepEqual(beforeWithdrawal.at(-1), confirmed(future, receipt.at))
+
+  approved = []
+  revision++
+  await selectDefaults({
+    ...unpriced,
+    featureCatalog: await refresh(),
+    externalConsent: consentScope(unpriced),
+  })
+  assert.deepEqual((await api(path)).prefs.flex, { chat: future })
+  const retryRequest = { count: initial.count + 6, content: '', retry: true }
+  assert.equal((await request(path + '/send', retryRequest)).status, 400)
+  assert.deepEqual(await evidence(), beforeWithdrawal)
+  assert.equal(calls.length, 7)
+  assert.equal((await api(path + '/prefs', prefs({}, 0))).prefs.flex, undefined)
+  assert.equal((await request(path + '/prefs', prefs({ chat: future }))).status, 400)
+  assert.ok((await send(initial.count + 6, '', true)).at(-1)?.done)
+  assert.equal(calls.at(-1), 'chat/standard')
 })
 
-test('Google refresh discovers a new Flex model, protects its quote and blocks a withdrawn tier', async (t) => {
+test('Google refresh protects a verified Flex quote and blocks a withdrawn provider offer', async (t) => {
   const { api, selectDefaults, base, path, initial, request, send } = await setup(t)
   const settings = connectedSettings((await api<Library>('library')).settings)
   const connectionId = settings.chat.connectionId!
@@ -1329,7 +1712,7 @@ test('Google refresh discovers a new Flex model, protects its quote and blocks a
   const connections = settings.connections.map((c) =>
     c.id === connectionId ? { ...c, provider: route.provider, apiKey: 'mock', baseUrl: googleStudioUrl } : c,
   )
-  const next = { ...settings, connections, chat, memory: chat, separate: false }
+  const next = { ...settings, connections, chat, memory: chat, separate: false, labs: { flex: true } }
   const save = async (modelCatalog: Library['settings']['modelCatalog']) =>
     (await selectDefaults({ ...next, externalConsent: consentScope(next), modelCatalog })).settings
   const prefs = (flex: object) => ({
@@ -1401,7 +1784,12 @@ test('Google refresh discovers a new Flex model, protects its quote and blocks a
   t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
     const address = String(url)
     if (address.startsWith(base + '/api/')) return localFetch(url, init)
-    if (address === referenceUrl) return new Response(null, { status: 503 })
+    if (address === referenceUrl)
+      return Response.json({
+        ...referenceCatalog,
+        revision: referenceCatalog.revision + 1,
+        flex: [{ provider: 'google', model, verifiedAt: referenceCatalog.asOf }],
+      })
     const headers = new Headers(init.headers)
     if (address.startsWith('https://aistudio.google.com/docs/')) {
       assert.equal(init.method ?? 'GET', 'GET')
@@ -1436,11 +1824,12 @@ test('Google refresh discovers a new Flex model, protects its quote and blocks a
   )
 
   const refresh = async () => {
-    const catalog = await api<{ options: ModelOption[]; partial: boolean }>('models', {
-      slot: 'chat',
-      config: stored.chat,
-      inspect: true,
-    })
+    const catalog = await api<{
+      options: ModelOption[]
+      partial: boolean
+      reference: { features: FeatureCatalog }
+    }>('models', { slot: 'chat', config: stored.chat, inspect: true })
+    next.featureCatalog = catalog.reference.features
     assert.equal(catalog.partial, false)
     assert.equal(catalog.options[0]?.info?.flex?.supported, supported)
     return cacheModels(next, { [connectionId]: catalog })
@@ -1466,6 +1855,10 @@ test('Google refresh discovers a new Flex model, protects its quote and blocks a
   supported = false
   await save(await refresh())
   assert.equal((await save(verified)).modelCatalog?.[0].info.flex?.supported, false)
+  // An older editor may omit model metadata entirely. Losing the explicit
+  // denial must not silently re-enable a previously selected tier.
+  await save([])
+  assert.equal((await request(path + '/context', { content: '확인' })).status, 400)
   const blocked = await request(path + '/send', { count: initial.count + 2, content: '다음', retry: false })
   assert.equal(blocked.status, 400)
   assert.match((await blocked.json()).error, /Flex.*일반/)
@@ -1689,6 +2082,15 @@ test('separate chat and recording routes preserve prices, limits and per-answer 
   const entries = await api<TokenReceipt[]>(path + '/receipts')
   const [manual, replacement] = entries
   assert.deepEqual(entries.slice(2), first)
+  const labeled = await api<RoomReceipt[]>(path + '/receipts?view=versions')
+  assert.deepEqual(
+    labeled.map((entry) => entry.replyVersion),
+    [undefined, { ordinal: 2, total: 2, status: 'saved' }, undefined, { ordinal: 1, total: 2 }],
+  )
+  assert.deepEqual(
+    labeled.map(({ replyVersion, ...usage }) => usage),
+    entries,
+  )
   assert.deepEqual(
     entries.map((e) => e.kind),
     ['memory', 'retry', 'memory', 'chat'],
@@ -1734,6 +2136,34 @@ test('separate chat and recording routes preserve prices, limits and per-answer 
     entries.map((e) => costUsd(e.rates, e.usage)),
     [160 / 1e6, 4900 / 1e6, 130 / 1e6, 2600 / 1e6 + 0.002],
   )
+
+  // Edit the older version so selecting the newest receipt by message ID alone would be wrong.
+  replies.push('unexpected model call')
+  const select = (current: Room, target: TokenReceipt) =>
+    api(path + '/answers/' + answer.messageId + '/select', {
+      baseUpdated: current.updated,
+      inputId: current.messageIds!.at(-2),
+      expectedVersionId: current.answerVersions![answer.messageId!].id,
+      versionId: target.answerVersionId,
+    })
+  const original = await select(saved, answer)
+  assert.deepEqual(original.lastAnswerLore, room.lastAnswerLore)
+  const edited = await api(path + '/edit', { pos: original.count - 1, content: '직접 편집한 답변' })
+  assert.deepEqual(edited.lastAnswerLore, room.lastAnswerLore)
+  assert.equal(edited.lastAnswerTokens, undefined)
+  const rerolled = await select(edited, replacement)
+  assert.deepEqual(rerolled.lastAnswerLore, saved.lastAnswerLore)
+  assert.deepEqual(rerolled.lastAnswerTokens, saved.lastAnswerTokens)
+  const preview = (n: number) =>
+    api<AnswerPreview>(path + '/answers/' + answer.messageId + '/versions?ordinal=' + n)
+  assert.deepEqual((await preview(1)).version.lore, room.lastAnswerLore)
+  assert.deepEqual((await preview(2)).version.lore, saved.lastAnswerLore)
+  const restored = await select(rerolled, answer)
+  assert.equal(restored.last, '직접 편집한 답변')
+  assert.deepEqual(restored.lastAnswerLore, room.lastAnswerLore)
+  assert.equal(restored.lastAnswerTokens, undefined)
+  assert.deepEqual(await api(path + '/receipts'), entries)
+  assert.equal(calls.length, 4)
 })
 
 test('same-name models use their own connection and role budgets, including a switch to shared recording', async (t) => {
@@ -1784,7 +2214,7 @@ test('empty replies with charged reasoning are recorded without adding a turn', 
 })
 
 test('a retry keeps the original cost, marks estimates, and does not charge a new branch', async (t) => {
-  const { api, path, initial, send, replies, reports } = await setup(t)
+  const { api, path, initial, send, replies, reports } = await setup(t, [{ ...seeds[0], lore: [] }])
   const { settings } = await api<Library>('library')
   await api('settings', { ...settings, interval: 0 })
   replies.push('abc', '가나다')
@@ -1811,7 +2241,10 @@ test('a retry keeps the original cost, marks estimates, and does not charge a ne
   assert.equal(total.parts.lore, entries[0].inputParts!.lore + entries[1].inputParts!.lore)
   const branch = await api(path + '/branch', { count: initial.count + 2 })
   assert.deepEqual(await api('rooms/' + branch.id + '/receipts'), [])
-  await api(path + '/edit', { pos: initial.count + 1, content: '수정한 본문' })
+  assert.equal(branch.lastAnswerLore, undefined)
+  const edited = await api(path + '/edit', { pos: initial.count + 1, content: '수정한 본문' })
+  assert.equal(edited.lastAnswerTokens, undefined)
+  assert.deepEqual(edited.lastAnswerLore, { count: 0, linked: 0, excluded: 0 })
   assert.deepEqual(await api(path + '/receipts'), entries)
   await api(path + '/delete', { baseUpdated: (await api(path)).updated })
   assert.deepEqual(await api(path + '/receipts'), [])
@@ -1859,6 +2292,41 @@ test('context, send, recording and retry use this persona and work, while pins a
   assert.match(await (await request(path + '/send', retry)).text(), /"done":true/)
   assert.deepEqual(calls[1].messages, [{ role: 'system', content: spec.system }, ...spec.messages])
   assert.equal((await api(path)).messages.at(-2)?.content, input)
+})
+
+test('editing a displayed alternative changes only that version and rejects stale edits', async (t) => {
+  const { api, path, initial, send, replies, request, calls } = await setup(t)
+  await api(path + '/prefs', { title: initial.title, prefs: { ...initial.prefs, memoryInterval: 0 } })
+  replies.push('first candidate', 'selected candidate')
+  await send(initial.count, 'question')
+  await send(initial.count + 2, '', true)
+  const before = await api(path)
+  const answerId = before.messageIds!.at(-1)!
+  const preview = () => api<AnswerPreview>(path + '/answers/' + answerId + '/versions?ordinal=1')
+  const first = await preview()
+  const edit = {
+    baseUpdated: before.updated,
+    pos: first.position,
+    content: 'edited first',
+    answerSelection: {
+      answerId,
+      inputId: first.inputId,
+      expectedVersionId: first.current.id,
+      versionId: first.version.id,
+    },
+  }
+  const after = await api(path + '/edit', edit)
+  assert.deepEqual(after.messages, before.messages)
+  assert.deepEqual(after.memory, before.memory)
+  assert.deepEqual(after.answerVersions, before.answerVersions)
+  assert.equal((await preview()).version.content, edit.content)
+  assert.equal((await preview()).version.edited, true)
+  assert.equal((await request(path + '/edit', edit)).status, 409)
+  assert.equal(
+    (await request(path + '/edit', { ...edit, pos: edit.pos - 1, baseUpdated: after.updated })).status,
+    409,
+  )
+  assert.equal(calls.length, 2)
 })
 
 test('answer versions survive rerolls, manual edits, switching and branching without extra calls', async (t) => {
@@ -1939,7 +2407,30 @@ test('answer versions survive rerolls, manual edits, switching and branching wit
   const old = await preview(2)
   assert.equal((await request(answers + '/select', change(old))).status, 409)
   const parent = await api(path)
+  const { baseUpdated, ...target } = change(old)
+  const stale = {
+    baseUpdated,
+    content: '다음',
+    count: parent.count,
+    retry: false,
+    answerSelection: { answerId, ...target },
+  }
+  for (const route of ['/context', '/send']) assert.equal((await request(path + route, stale)).status, 409)
+  const overwrite = {
+    baseUpdated,
+    pos: old.position,
+    answerSelection: { answerId, ...target },
+    content: 'changed historical candidate',
+  }
+  assert.equal((await request(path + '/edit', overwrite)).status, 409)
+  assert.deepEqual(await preview(2), old)
+  const confirmed = await api(path + '/branch', { count, answerId, baseUpdated })
   const branch = await api(path + '/branch', { count, answerId, ...change(old) })
+  assert.equal(confirmed.parentPosition, count)
+  assert.equal(branch.parentPosition, count)
+  assert.deepEqual(confirmed.branchPoint, { turn: 1, ordinal: 4, total: 4 })
+  assert.deepEqual(branch.branchPoint, { turn: 1, ordinal: 2, total: 4 })
+  assert.equal(confirmed.last, 'edited D')
   assert.equal(branch.last, 'answer-B')
   assert.equal(branch.messages.at(-2)?.content, 'edited input')
   assert.equal(branch.count, count)
@@ -1949,6 +2440,124 @@ test('answer versions survive rerolls, manual edits, switching and branching wit
   assert.deepEqual(await api(path), parent)
   assert.equal(calls.length, 5)
   assert.equal((await api<TokenReceipt[]>(path + '/receipts')).length, 5)
+})
+
+test('branch labels freeze the source turn and chosen version even without an opening', async (t) => {
+  const { api, path, initial, send, replies } = await setup(t, [{ ...seeds[0], greeting: '' }])
+  await api(path + '/prefs', { title: initial.title, prefs: { ...initial.prefs, memoryInterval: 0 } })
+  assert.equal(initial.count, 0)
+  replies.push('first', 'second A', 'second B', 'second C', 'second D', 'child reply')
+  await send(0, 'one')
+  await send(2, 'two')
+  await send(4, '', true)
+  await send(4, '', true)
+  const parent = await api(path)
+  const answerId = parent.messageIds![3]
+  const a = await api<AnswerPreview>(path + '/answers/' + answerId + '/versions?ordinal=1')
+  const selected = await api(path + '/branch', { count: 4, answerId })
+  const other = await api(path + '/branch', {
+    count: 4,
+    answerId,
+    baseUpdated: a.updated,
+    inputId: a.inputId,
+    expectedVersionId: a.current.id,
+    versionId: a.version.id,
+  })
+  assert.deepEqual(await api(path), parent)
+  assert.deepEqual([selected.last, other.last], ['second C', 'second A'])
+  assert.deepEqual([selected.parentPosition, other.parentPosition], [4, 4])
+  await send(4, '', true)
+  await send(4, '', true, 'rooms/' + other.id)
+  assert.equal((await api(path)).last, 'second D')
+  assert.equal((await api('rooms/' + other.id)).last, 'child reply')
+  const { rooms } = await api<Library>('library?view=cards')
+  assert.deepEqual(rooms.find((r) => r.id === selected.id)?.branchPoint, { turn: 2, ordinal: 3, total: 3 })
+  assert.deepEqual(rooms.find((r) => r.id === other.id)?.branchPoint, { turn: 2, ordinal: 1, total: 3 })
+})
+
+test('sending from another version commits it with the next reply, never on failure or stop', async (t) => {
+  const { api, path, initial, send, request, replies, calls } = await setup(t)
+  await api(path + '/prefs', { title: initial.title, prefs: { ...initial.prefs, memoryInterval: 0 } })
+  replies.push('answer A', 'answer B', null)
+  await send(initial.count, 'first')
+  await send(initial.count + 2, '', true)
+  const room = await api(path)
+  const answerId = room.messageIds!.at(-1)!
+  const answerSelection = {
+    answerId,
+    inputId: room.messageIds!.at(-2)!,
+    expectedVersionId: room.answerVersions![answerId].id,
+    versionId: answerId,
+  }
+  const next = {
+    content: 'continue',
+    continuation: true,
+    retry: false,
+    count: room.count,
+    baseUpdated: room.updated,
+    answerSelection,
+  }
+  for (const route of ['/context', '/send']) {
+    for (const invalid of [
+      { baseUpdated: undefined },
+      { baseUpdated: room.updated - 1 },
+      { retry: true, continuation: undefined },
+      { answerSelection: { ...answerSelection, inputId: randomUUID() } },
+      { answerSelection: { ...answerSelection, expectedVersionId: randomUUID() } },
+      { answerSelection: { ...answerSelection, versionId: randomUUID() } },
+    ]) {
+      assert.ok([400, 409].includes((await request(path + route, { ...next, ...invalid })).status))
+    }
+  }
+  const preview = await api<Context>(path + '/context', next)
+  assert.match(JSON.stringify(preview.messages), /answer A/)
+  assert.doesNotMatch(JSON.stringify(preview.messages), /answer B/)
+  assert.deepEqual(await api(path), room)
+  assert.equal(calls.length, 2)
+  const failed = await request(path + '/send', next)
+  assert.match(await failed.text(), /"error":/)
+  assert.deepEqual(await api(path), room)
+  const model = new EventEmitter()
+  const started = once(model, 'started')
+  replies.push(async () => {
+    model.emit('started')
+    await once(model, 'finish')
+    return 'stopped'
+  })
+  const jobId = randomUUID()
+  const stopping = request(path + '/send', { ...next, jobId })
+  await started
+  try {
+    assert.deepEqual(await api(path), room)
+    await api(path + '/stop', { jobId })
+  } finally {
+    model.emit('finish')
+  }
+  assert.match(await (await stopping).text(), /"error":/)
+  assert.deepEqual(await api(path), room)
+  replies.push(async () => {
+    await api(path + '/memory', {
+      baseUpdated: room.updated,
+      memory: { ...room.memory, summary: '전송 중 메모' },
+      processed: room.processed,
+    })
+    return 'next answer'
+  })
+  const sent = await request(path + '/send', next)
+  assert.match(await sent.text(), /"done":true/)
+  const saved = await api(path)
+  assert.equal(saved.answerVersions![answerId].ordinal, 1)
+  assert.equal(saved.answerVersions![answerId].total, 2)
+  assert.deepEqual(
+    saved.messages.slice(-3).map((m) => m.content),
+    ['answer A', 'continue', 'next answer'],
+  )
+  assert.ok(saved.continuations?.[room.count])
+  assert.equal(saved.memory.summary, '전송 중 메모')
+  assert.equal(calls.length, 5)
+  for (const call of calls.slice(2)) {
+    assert.deepEqual(call.messages, [{ role: 'system', content: preview.system }, ...preview.messages])
+  }
 })
 
 test('a preview during a retry is read-only, failed retries and deleted turns leave no phantom versions', async (t) => {
@@ -2007,7 +2616,7 @@ test('a preview during a retry is read-only, failed retries and deleted turns le
 })
 
 test('switching an answer rewinds its recording, preserves direct edits and excludes discarded guests', async (t) => {
-  const { api, path, initial, send, replies, calls } = await setup(t)
+  const { api, path, initial, send, request, replies, calls } = await setup(t)
   await api(path + '/prefs', {
     title: initial.title,
     prefs: { ...initial.prefs, autoRegisterCharacters: true, memoryInterval: 1 },
@@ -2042,12 +2651,17 @@ test('switching an answer rewinds its recording, preserves direct edits and excl
   })
   const answers = path + '/answers/' + answerId
   const view = await api<AnswerPreview>(answers + '/versions?ordinal=1')
-  const switched = await api(answers + '/select', {
-    inputId: view.inputId,
+  const before = await api(path)
+  const history = await api(path + '/history')
+  const target = { inputId: view.inputId, expectedVersionId: view.current.id, versionId: view.version.id }
+  const preview = await api<Context>(path + '/context', {
+    content: '다음',
     baseUpdated: view.updated,
-    expectedVersionId: view.current.id,
-    versionId: view.version.id,
+    answerSelection: { answerId, ...target },
   })
+  assert.deepEqual(await api(path), before)
+  assert.deepEqual(await api(path + '/history'), history)
+  const switched = await api(answers + '/select', { ...target, baseUpdated: view.updated })
   assert.equal(switched.memory.summary, '수동으로 적은 공통 메모')
   assert.doesNotMatch(
     JSON.stringify([switched.messages, switched.memory, switched.chunks, switched.prefs.guestCharacters]),
@@ -2057,7 +2671,36 @@ test('switching an answer rewinds its recording, preserves direct edits and excl
   assert.ok(switched.processed < switched.count)
   const next = await api<Context>(path + '/context', { content: '다음' })
   assert.doesNotMatch(JSON.stringify(next), /해람/)
+  assert.deepEqual(preview, next)
   assert.equal(calls.length, 4)
+
+  // Once the next answer is saved, a separate recording failure cannot undo the choice.
+  const selection = {
+    answerId,
+    inputId: view.inputId,
+    expectedVersionId: view.version.id,
+    versionId: view.current.id,
+  }
+  const requestBody = {
+    content: '항구를 본다',
+    retry: false,
+    count: switched.count,
+    baseUpdated: switched.updated,
+    answerSelection: selection,
+  }
+  const planned = await api<Context>(path + '/context', requestBody)
+  replies.push('배가 다가온다.', null)
+  const sent = await request(path + '/send', requestBody)
+  const events = await sent.text()
+  assert.match(events, /"done":true/)
+  assert.match(events, /"warning":/)
+  const saved = await api(path)
+  assert.equal(saved.answerVersions![answerId].id, selection.versionId)
+  assert.equal(saved.last, '배가 다가온다.')
+  assert.equal(saved.memory.summary, '수동으로 적은 공통 메모')
+  assert.deepEqual(calls[4].messages, [{ role: 'system', content: planned.system }, ...planned.messages])
+  assert.match(JSON.stringify(calls[5].messages), /해람/)
+  assert.doesNotMatch(JSON.stringify(calls[5].messages), /은솔/)
 })
 
 test('guided retry preview rewinds the answer and summary and the instruction is used only once', async (t) => {
@@ -3351,6 +3994,586 @@ test('a room cannot override a global-only lab', async (t) => {
   const body = { title: initial.title, prefs: { ...initial.prefs, labs: { namesakes: true } } }
   assert.equal((await request(path + '/prefs', body)).status, 400)
   assert.equal((await api(path)).prefs.labs, undefined)
+})
+
+const sessionConfig = {
+  variables: [
+    {
+      id: 'p',
+      key: 'potion',
+      label: '회복 물약',
+      kind: 'integer' as const,
+      initial: 3,
+      value: 3,
+      min: 0,
+      maxDelta: 1,
+    },
+    { id: 'a', key: 'affinity', label: '호감도', kind: 'integer' as const, initial: 45, value: 45, max: 100 },
+  ],
+  rules: [
+    {
+      id: 'gift',
+      enabled: true,
+      event: '유나에게 물약을 건넸다',
+      effects: [
+        { variableId: 'p', delta: -1 },
+        { variableId: 'a', delta: 5 },
+      ],
+    },
+  ],
+  links: [],
+  outputTemplate: '물약 {{getvar::potion}}개',
+}
+
+test('session variables are isolated to the selected room and invalid or stale edits cannot replace them', async (t) => {
+  const { api, path, initial, request } = await setup(t)
+  const other = await api('bots/' + initial.botId + '/rooms', {})
+  const save = (config: object, baseUpdated = initial.updated) =>
+    request(path + '/prefs', {
+      title: initial.title,
+      baseUpdated,
+      prefs: { ...initial.prefs, labs: { sessionVariables: true }, sessionVariables: config },
+    })
+  assert.equal((await save(sessionConfig)).status, 200)
+  const saved = await api(path)
+  assert.deepEqual(saved.prefs.sessionVariables, sessionConfig)
+  assert.equal((await api('rooms/' + other.id)).prefs.sessionVariables, undefined)
+  assert.equal((await save({ ...sessionConfig, rules: [] })).status, 409)
+  for (const patch of [
+    { variables: [sessionConfig.variables[0], sessionConfig.variables[0]] },
+    { variables: [{ ...sessionConfig.variables[0], value: -1 }, sessionConfig.variables[1]] },
+    { inputTemplate: '{{getvar::missing}}' },
+    { rules: [{ ...sessionConfig.rules[0], effects: [{ variableId: 'p', delta: -3 }] }] },
+    { links: [{ loreId: 'absent', mode: 'add', conditions: [{ variableId: 'a', op: 'gte', value: 50 }] }] },
+  ])
+    assert.equal((await save({ ...sessionConfig, ...patch }, saved.updated)).status, 400)
+  const oldClient = await api(path + '/prefs', { title: saved.title, prefs: initial.prefs })
+  assert.deepEqual(oldClient.prefs.sessionVariables, sessionConfig)
+})
+
+test('room preferences preserve dangling references without authorizing new links to removed material', async (t) => {
+  const person = seeds[0].characters[0]
+  const lore = {
+    id: 'instruction',
+    title: '기준',
+    content: '설명',
+    enabled: true,
+    always: true,
+    keywords: [],
+  }
+  const story = { ...seeds[0], lore: [lore] }
+  const { api, initial, path, request } = await setup(t, [story])
+  const config = {
+    ...sessionConfig,
+    variables: [sessionConfig.variables[0], { ...sessionConfig.variables[1], characterId: person.id }],
+    links: [{ loreId: lore.id, mode: 'add', conditions: [{ variableId: 'a', op: 'gte', value: 50 }] }],
+  }
+  const save = (room: Room, variables: object) => ({
+    title: room.title,
+    baseUpdated: room.updated,
+    prefs: { ...room.prefs, sessionVariables: variables },
+  })
+  await api(path + '/prefs', save(initial, config))
+  await api('bots', { ...story, lore: [], characters: story.characters.slice(1) })
+  const current = await api(path)
+  const corrected = { ...config, variables: [{ ...config.variables[0], value: 2 }, config.variables[1]] }
+  const saved = await api(path + '/prefs', save(current, corrected))
+  assert.deepEqual(saved.prefs.sessionVariables, corrected)
+  for (const change of [
+    { variables: [{ ...corrected.variables[0], characterId: person.id }, corrected.variables[1]] },
+    { links: [{ ...corrected.links[0], mode: 'restrict' }] },
+  ])
+    assert.equal((await request(path + '/prefs', save(saved, { ...corrected, ...change }))).status, 400)
+  assert.deepEqual(await api(path), saved)
+})
+
+async function variableRoom(t: TestContext) {
+  const fixture = await setup(t)
+  const { initial, path, api } = fixture
+  const room = await api(path + '/prefs', {
+    title: initial.title,
+    baseUpdated: initial.updated,
+    prefs: {
+      ...initial.prefs,
+      labs: { sessionVariables: true },
+      sessionVariables: sessionConfig,
+      memoryInterval: 0,
+    },
+  })
+  return { ...fixture, room }
+}
+
+test('a room fills only unquoted variable slots, keeping the original work and chat intact', async (t) => {
+  const { api, path, request, initial, room } = await variableRoom(t)
+  const inspect = (content: string) => api<Context>(path + '/context', { content })
+  const preview = await inspect('물약 {{getvar::potion}}개, `{{getvar::potion}}`\n> {{getvar::potion}}')
+  assert.equal(preview.messages.at(-1)?.content, '물약 3개, `{{getvar::potion}}`\n> {{getvar::potion}}')
+  assert.match(preview.system, /\[세션 변수\]/)
+  assert.match(preview.system, /R1.*유나에게 물약을 건넸다/)
+  assert.equal(preview.variableRequest, undefined)
+  assert.equal((await request(path + '/context', { content: '{{getvar::missing}}' })).status, 400)
+  assert.deepEqual((await api(path)).messages, initial.messages)
+  const bot = (await api<Library>('library')).bots.find((b) => b.id === initial.botId)!
+  assert.equal(bot.prompt, seeds[0].prompt)
+  assert.deepEqual(bot.lore, seeds[0].lore)
+  await api(path + '/prefs', {
+    title: room.title,
+    baseUpdated: room.updated,
+    prefs: { ...room.prefs, labs: { sessionVariables: false } },
+  })
+  assert.doesNotMatch((await inspect('대화')).system, /\[세션 변수\]/)
+})
+
+function eventTag(calls: Call[]) {
+  return calls.at(-1)!.messages[0].content.match(/<echo-events id="[^"]+">/)![0]
+}
+
+test('hybrid delivery keeps local values off the wire and permits local output without asking for events', async (t) => {
+  const { api, path, initial, send, calls, replies, request } = await variableRoom(t)
+  const room = await api(path)
+  const config = {
+    ...sessionConfig,
+    variables: sessionConfig.variables.map((v) => ({ ...v, delivery: 'local' })),
+    outputTemplate: '남은 물약 {{variables::potion}}개 / {{getvar::affinity}}',
+  }
+  const prefs = (patch: object) => ({
+    title: room.title,
+    baseUpdated: room.updated,
+    prefs: { ...room.prefs, sessionVariables: { ...config, ...patch } },
+  })
+  assert.equal(
+    (await request(path + '/prefs', prefs({ variables: [{ ...config.variables[0], delivery: 'invalid' }] })))
+      .status,
+    400,
+  )
+  for (const slot of ['{{variables::potion}}', '{{getvar::potion}}']) {
+    assert.equal((await request(path + '/prefs', prefs({ inputTemplate: slot }))).status, 400)
+  }
+  const saved = await api(path + '/prefs', prefs({}))
+  assert.deepEqual(saved.prefs.sessionVariables, config)
+  for (const content of ['{{variables::potion}}', '{{getvar::potion}}'])
+    assert.equal((await request(path + '/context', { content })).status, 400)
+  const preview = await api<Context>(path + '/context', { content: '계속' })
+  assert.doesNotMatch(preview.system, /세션 변수|echo-events|potion|affinity|유나에게/)
+  assert.equal(preview.inputParts.variables, 0)
+  replies.push('알았다.')
+  assert.ok((await send(initial.count, '계속')).at(-1)?.done)
+  const result = await api(path)
+  assert.equal(calls.length, 1)
+  assert.doesNotMatch(JSON.stringify(calls[0]), /세션 변수|echo-events|potion|affinity|유나에게/)
+  assert.deepEqual(result.variableResults?.[result.messageIds!.at(-1)!], {
+    changes: [],
+    display: '남은 물약 3개 / 45',
+  })
+})
+
+test('hybrid delivery never leaks a stale event report if no rule is eligible this turn', async (t) => {
+  const { api, path, room, initial, send, replies } = await variableRoom(t)
+  room.prefs.sessionVariables!.variables[1].delivery = 'referenced'
+  await api(path + '/prefs', { title: room.title, baseUpdated: room.updated, prefs: room.prefs })
+  replies.push('거절했다.\n<echo-events id="old">{"events":["R1"]}</echo-events>')
+  const stream = await send(initial.count, '건넨다.')
+  assert.equal(stream.map((e) => e.delta).join(''), '거절했다.')
+  const result = await api(path)
+  assert.equal(result.messages.at(-1)?.content, '거절했다.')
+  assert.deepEqual(
+    result.prefs.sessionVariables!.variables.map((v) => v.value),
+    [3, 45],
+  )
+  assert.equal(result.variableResults?.[result.messageIds!.at(-1)!]?.warning, 'invalid')
+})
+
+test('hybrid delivery uses the same rule IDs for the sent input, reply and retry', async (t) => {
+  const { api, path, initial, send, calls, replies, room } = await variableRoom(t)
+  const config = room.prefs.sessionVariables!
+  config.variables[1].delivery = 'referenced'
+  config.outputTemplate = '현재 호감도 {{variables::affinity}}'
+  config.rules.push({
+    id: 'drink',
+    enabled: true,
+    event: '물약을 마셨다',
+    effects: [{ variableId: 'p', delta: -1 }],
+  })
+  await api(path + '/prefs', { title: room.title, baseUpdated: room.updated, prefs: room.prefs })
+  const values = async () => (await api(path)).prefs.sessionVariables!.variables.map((v) => v.value)
+  const reply = async () => '완료.\n' + eventTag(calls) + '{"events":["R1"]}</echo-events>'
+  replies.push(reply, reply, reply)
+  assert.ok((await send(initial.count, '물약을 마신다.')).at(-1)?.done)
+  assert.match(calls[0].messages[0].content, /R1 물약을 마셨다/)
+  assert.doesNotMatch(calls[0].messages[0].content, /affinity|유나에게 물약을 건넸다/)
+  assert.deepEqual(await values(), [2, 45])
+  const content = '호감도 {{variables::affinity}}, 물약 {{getvar::potion}}개 중 하나를 준다.'
+  assert.ok((await send(initial.count + 2, content)).at(-1)?.done)
+  assert.deepEqual(await values(), [1, 50])
+  assert.ok((await send(initial.count + 4, '', true)).at(-1)?.done)
+  assert.deepEqual(await values(), [1, 50])
+  for (const call of calls.slice(1)) {
+    assert.match(call.messages[0].content, /R1 유나에게 물약을 건넸다.*\nR2 물약을 마셨다/)
+    assert.match(call.messages.at(-1)!.content, /호감도 45, 물약 2개/)
+  }
+})
+
+test('hybrid delivery keeps event instructions compact and skips infeasible grouped rules', async (t) => {
+  const { api, path } = await variableRoom(t)
+  const context = () => api<Context>(path + '/context', { content: '약을 건넨다' })
+  const first = await context()
+  assert.match(first.system, /R1.*potion.*affinity/)
+  assert.match(first.system, /거절.*인용/)
+  // Former request had about 224 tokens for these two counters and one rule.
+  assert.ok(first.inputParts.variables <= 155, String(first.inputParts.variables))
+  const room = await api(path)
+  const config = room.prefs.sessionVariables!
+  config.variables[0].value = 0
+  await api(path + '/prefs', { baseUpdated: room.updated, title: room.title, prefs: room.prefs })
+  const empty = await context()
+  assert.doesNotMatch(empty.system, /echo-events|유나에게 물약을 건넸다/)
+  assert.ok(empty.inputParts.variables < first.inputParts.variables)
+})
+
+test('hybrid delivery previews the next values after corrections separately from the saved and historical values', async (t) => {
+  const { api, path, initial, replies, calls, send } = await variableRoom(t)
+  replies.push(
+    async () => '수락\n' + eventTag(calls) + '{"events":["R1"]}</echo-events>',
+    async () => '거절\n' + eventTag(calls) + '{"events":[]}</echo-events>',
+  )
+  await send(initial.count, '전달한다.')
+  await send(initial.count + 2, '', true)
+  const room = await api(path)
+  const answerId = room.messageIds!.at(-1)!
+  const config = room.prefs.sessionVariables!
+  config.variables[1].value = 57
+  config.variables[1].delivery = 'referenced'
+  await api(path + '/prefs', { title: room.title, baseUpdated: room.updated, prefs: room.prefs })
+  const saved = await api(path)
+  const versions = path + '/answers/' + answerId + '/versions?ordinal='
+  const viewed = await api<AnswerPreview>(versions + '1')
+  assert.deepEqual(
+    viewed.variablePreview?.variables.map((v) => v.value),
+    [2, 57],
+  )
+  assert.equal(viewed.variablePreview?.variables[1].delivery, 'referenced')
+  assert.deepEqual(
+    viewed.version.variableResult?.changes.map((c) => c.after),
+    [2, 50],
+  )
+  assert.deepEqual(
+    saved.prefs.sessionVariables?.variables.map((v) => v.value),
+    [3, 57],
+  )
+  assert.deepEqual(await api(path), saved)
+  assert.equal((await api<AnswerPreview>(versions + '2')).variablePreview, undefined)
+  replies.push('다음 턴')
+  await send(saved.count, '다음')
+  assert.equal((await api<AnswerPreview>(versions + '1')).variablePreview, undefined)
+})
+
+test('session events stay out of the stream and commit with one answer, including version rewind and branch', async (t) => {
+  const { api, path, initial, replies, send, calls } = await variableRoom(t)
+  const values = (room: Room) => room.prefs.sessionVariables!.variables.map((v) => v.value)
+  replies.push(async () => '받았다.\n' + eventTag(calls) + '{"events":["R1"]}</echo-events>')
+  const events = await send(initial.count, '물약 {{getvar::potion}}개')
+  assert.equal(events.map((e) => e.delta).join(''), '받았다.')
+  assert.equal(events.at(-1)?.done, true)
+  const first = await api(path)
+  const answerId = first.messageIds!.at(-1)!
+  const inputId = first.messageIds!.at(-2)!
+  assert.deepEqual(values(first), [2, 50])
+  assert.equal(first.messages.at(-1)?.content, '받았다.')
+  assert.equal(first.messages.at(-2)?.content, '물약 {{getvar::potion}}개')
+  assert.equal(first.variableInputs?.[inputId], '물약 3개')
+  assert.equal(first.variableResults?.[answerId].display, '물약 2개')
+  assert.deepEqual(
+    first.variableResults?.[answerId].changes.map((c) => [c.before, c.after]),
+    [
+      [3, 2],
+      [45, 50],
+    ],
+  )
+  assert.ok(((await api<TokenReceipt[]>(path + '/receipts'))[0].inputParts?.variables ?? 0) > 0)
+  const preview = await api<Context>(path + '/context', { content: '남은 물약 {{getvar::potion}}개' })
+  assert.equal(preview.messages.at(-1)?.content, '남은 물약 2개')
+  assert.ok(preview.messages.some((m) => m.content === '물약 3개'))
+  assert.equal(calls.length, 1)
+  replies.push(null)
+  assert.ok((await send(first.count, '', true)).at(-1)?.error)
+  assert.deepEqual(values(await api(path)), [2, 50])
+  replies.push(async () => '거절했다.\n' + eventTag(calls) + '{"events":[]}</echo-events>')
+  assert.equal((await send(first.count, '', true)).at(-1)?.done, true)
+  assert.match(calls.at(-1)!.messages[0].content, /potion .* = 3/)
+  const second = await api(path)
+  assert.deepEqual(values(second), [3, 45])
+  assert.equal(second.variableResults?.[answerId].display, '물약 3개')
+  const target = {
+    answerId,
+    inputId,
+    versionId: answerId,
+    expectedVersionId: second.answerVersions![answerId].id,
+    baseUpdated: second.updated,
+  }
+  const branch = await api(path + '/branch', { ...target, count: first.count })
+  assert.deepEqual(values(branch), [2, 50])
+  assert.equal(branch.variableResults?.[branch.messageIds!.at(-1)!].display, '물약 2개')
+  assert.deepEqual(values(await api(path)), [3, 45])
+  const selected = await api(path + '/answers/' + answerId + '/select', target)
+  assert.deepEqual(values(selected), [2, 50])
+  assert.equal(calls.length, 3)
+})
+
+test('session events reject malformed, over-budget, quoted and truncated suggestions atomically', async (t) => {
+  const { api, path, initial, replies, send, calls } = await variableRoom(t)
+  const room = await api(path)
+  const secondRule = {
+    ...sessionConfig.rules[0],
+    id: 'another',
+    event: '물약을 소비했다',
+    effects: [{ variableId: 'p', delta: -1 }],
+  }
+  await api(path + '/prefs', {
+    title: room.title,
+    baseUpdated: room.updated,
+    prefs: {
+      ...room.prefs,
+      sessionVariables: { ...sessionConfig, rules: [...sessionConfig.rules, secondRule] },
+    },
+  })
+  const ok = '{"events":["R1"]}</echo-events>'
+  const cases: [string, string, string?][] = [
+    ['보통 본문', 'missing'],
+    ['일부\n<echo-even', 'invalid'],
+    ['끊김\n<ec', 'invalid'],
+    ['다름\n<echo-events id="other">' + ok, 'invalid'],
+    ['중복\nTAG{"events":["R1","R1"]}</echo-events>', 'invalid'],
+    ['합계\nTAG{"events":["R1","R2"]}</echo-events>', 'range'],
+    ['임의 값\nTAG{"events":["R1"],"amount":3}</echo-events>', 'invalid'],
+    ['일부만 유효\nTAG{"events":["R1","R9"]}</echo-events>', 'invalid'],
+    ['깨진 형식\nTAG{"events":\u00a0["R1"]}</echo-events>', 'invalid'],
+    ['잘림\nTAG{"events":["R1"]', 'invalid'],
+    ['둘\nTAG' + ok + '\nTAG' + ok, 'invalid'],
+    ['코드\n\u0060\u0060\u0060\nTAG' + ok, 'invalid'],
+    ['인용\n> TAG' + ok, 'invalid'],
+    ['JSX\n<Widget>\nTAG' + ok, 'invalid'],
+    ['한도\nTAG' + ok, 'limit', 'length'],
+    ['중단\nTAG' + ok, 'incomplete', 'content_filter'],
+  ]
+  let count = initial.count
+  for (const [body, warning, finish] of cases) {
+    replies.push(async () => {
+      const text = body.replaceAll('TAG', eventTag(calls))
+      return finish ? { text, finish } : text
+    })
+    const events = await send(count, '전달')
+    assert.equal(events.at(-1)?.done, true, JSON.stringify(events.at(-1)))
+    const after = await api(path)
+    count = after.count
+    const result = after.variableResults![after.messageIds!.at(-1)!]
+    assert.equal(result.warning, warning, body)
+    assert.equal(result.display, '물약 3개')
+    assert.deepEqual(result.changes, [])
+    assert.deepEqual(
+      after.prefs.sessionVariables!.variables.map((v) => v.value),
+      [3, 45],
+    )
+    assert.doesNotMatch(events.map((e) => e.delta).join(''), /echo-e/)
+    assert.equal(after.messages.at(-1)?.content, events.map((e) => e.delta).join(''))
+  }
+  assert.equal(calls.length, cases.length)
+})
+
+test('automatic memory failure preserves the new answer and its variable and receipt version', async (t) => {
+  const { api, send, replies, calls, room, path } = await variableRoom(t)
+  await api(path + '/prefs', {
+    title: room.title,
+    baseUpdated: room.updated,
+    prefs: { ...room.prefs, memoryInterval: 1 },
+  })
+  replies.push(async () => '수락\n' + eventTag(calls) + '{"events":["R1"]}</echo-events>', 'not JSON')
+  const events = await send(room.count, '하나를 건넨다')
+  assert.ok(events.some((e) => e.warning) && events.at(-1)?.done)
+  const saved = await api(path)
+  const id = saved.messageIds!.at(-1)!
+  assert.deepEqual(
+    saved.prefs.sessionVariables!.variables.map((v) => v.value),
+    [2, 50],
+  )
+  assert.equal(saved.variableResults?.[id].display, '물약 2개')
+  const [memory, answer] = await api<RoomReceipt[]>(path + '/receipts')
+  assert.equal(memory.failed, true)
+  assert.equal(memory.kind, 'memory')
+  assert.equal(answer.messageId, id)
+  assert.equal(answer.answerVersionId, id)
+  assert.equal(answer.batchId, memory.batchId)
+})
+
+test('a rejected receipt rolls back the pending candidate, answer and variables but retains one charge', async (t) => {
+  const { api, db, request, send, initial, path, replies, calls, reports } = await variableRoom(t)
+  const accept = async () => '수락\n' + eventTag(calls) + '{"events":["R1"]}</echo-events>'
+  replies.push(accept, async () => '거절\n' + eventTag(calls) + '{"events":[]}</echo-events>')
+  await send(initial.count, '건넨다')
+  await send(initial.count + 2, '', true)
+  const before = await api(path)
+  const answerId = before.messageIds!.at(-1)!
+  const previous = await api<RoomReceipt[]>(path + '/receipts')
+  const jobId = randomUUID()
+  const next = {
+    count: before.count,
+    baseUpdated: before.updated,
+    retry: false,
+    content: '하나 더 건넨다',
+    jobId,
+    answerSelection: {
+      answerId,
+      versionId: answerId,
+      inputId: before.messageIds!.at(-2)!,
+      expectedVersionId: before.answerVersions![answerId].id,
+    },
+  }
+  // Simulate a storage failure after a billed response. Leave the separate failure ledger writable.
+  db.db.exec(`CREATE TEMP TRIGGER refuse_success_receipt BEFORE INSERT ON token_receipts
+    WHEN json_extract(new.body, '$.failed') IS NOT 1
+    BEGIN SELECT RAISE(ABORT, 'fixture receipt failure'); END`)
+  replies.push(accept)
+  reports.push({ prompt_tokens: 817, completion_tokens: 29 })
+  const response = await request(path + '/send', next)
+  assert.match(await response.text(), /"error":/)
+  assert.deepEqual(await api('jobs?roomId=' + before.id + '&jobId=' + jobId), { status: 'failed' })
+  assert.deepEqual(await api(path), before)
+  const [failed, ...prior] = await api<RoomReceipt[]>(path + '/receipts')
+  assert.deepEqual(prior, previous)
+  assert.equal(failed.failed, true)
+  assert.equal(failed.usage.output, 29)
+  assert.equal(failed.messageId, undefined)
+  assert.equal(failed.answerVersionId, undefined)
+  db.db.exec('DROP TRIGGER refuse_success_receipt')
+  replies.push(accept)
+  const retry = await request(path + '/send', { ...next, jobId: randomUUID() })
+  assert.match(await retry.text(), /"done":true/)
+  const saved = await api(path)
+  assert.deepEqual(
+    saved.prefs.sessionVariables!.variables.map((v) => v.value),
+    [1, 55],
+  )
+  assert.equal(saved.count, before.count + 2)
+  const [receipt] = await api<RoomReceipt[]>(path + '/receipts')
+  assert.equal(receipt.messageId, saved.messageIds!.at(-1))
+  assert.equal(receipt.answerVersionId, receipt.messageId)
+})
+
+test('session variables use the selected result for lore and commit once after a cancelled request', async (t) => {
+  const lore = [
+    {
+      id: 'request',
+      title: '유나의 부탁',
+      enabled: true,
+      always: false,
+      keywords: ['special-key'],
+      content: '비밀 부탁 내용',
+    },
+  ]
+  const story = { ...seeds[0], lore }
+  const { api, request, send, path, initial, replies, calls, reports } = await setup(t, [story])
+  const config = {
+    ...sessionConfig,
+    links: [{ loreId: 'request', mode: 'add', conditions: [{ variableId: 'a', op: 'gte', value: 50 }] }],
+  }
+  await api(path + '/prefs', {
+    title: initial.title,
+    baseUpdated: initial.updated,
+    prefs: {
+      ...initial.prefs,
+      labs: { sessionVariables: true },
+      sessionVariables: config,
+      memoryInterval: 0,
+    },
+  })
+  const accepted = async () => '수락\n' + eventTag(calls) + '{"events":["R1"]}</echo-events>'
+  replies.push(accepted, async () => '거절\n' + eventTag(calls) + '{"events":[]}</echo-events>')
+  await send(initial.count, '건넨다')
+  assert.doesNotMatch(calls[0].messages[0].content, /비밀 부탁 내용/)
+  await send(initial.count + 2, '', true)
+  const room = await api(path)
+  const answerId = room.messageIds!.at(-1)!
+  const next = {
+    count: room.count,
+    baseUpdated: room.updated,
+    retry: false,
+    content: '{{getvar::potion}}개',
+    answerSelection: {
+      answerId,
+      inputId: room.messageIds!.at(-2)!,
+      expectedVersionId: room.answerVersions![answerId].id,
+      versionId: answerId,
+    },
+  }
+  const preview = await api<Context>(path + '/context', next)
+  assert.equal(preview.messages.at(-1)?.content, '2개')
+  assert.match(preview.system, /비밀 부탁 내용/)
+  assert.equal(preview.loreReport?.included[0].trigger, 'session')
+  assert.deepEqual(await api(path), room)
+  const model = new EventEmitter()
+  const started = once(model, 'started')
+  replies.push(async () => {
+    model.emit('started')
+    await once(model, 'finish')
+    return accepted()
+  })
+  const jobId = randomUUID()
+  const pending = request(path + '/send', { ...next, jobId })
+  await started
+  try {
+    const edit = await request(path + '/prefs', {
+      title: room.title,
+      baseUpdated: room.updated,
+      prefs: { ...room.prefs, sessionVariables: { ...config, outputTemplate: '변경' } },
+    })
+    assert.equal(edit.status, 409)
+  } finally {
+    await api(path + '/stop', { jobId })
+    model.emit('finish')
+  }
+  assert.match(await (await pending).text(), /"error":/)
+  assert.deepEqual(await api(path), room)
+  replies.push(accepted)
+  reports.push({ prompt_tokens: 901, completion_tokens: 123 })
+  assert.match(await (await request(path + '/send', next)).text(), /"done":true/)
+  const saved = await api(path)
+  assert.deepEqual(
+    saved.prefs.sessionVariables!.variables.map((v) => v.value),
+    [1, 55],
+  )
+  const [receipt] = await api<TokenReceipt[]>(path + '/receipts')
+  assert.equal(receipt.usage.output, 123)
+  assert.equal(receipt.loreReport?.included[0].trigger, 'session')
+  assert.doesNotMatch(JSON.stringify(receipt), /비밀 부탁 내용|echo-events|물약|호감도/)
+  assert.deepEqual((await api<Library>('library')).bots.find((b) => b.id === initial.botId)!.lore, lore)
+})
+
+test('session variable slots preserve JSX children and reject empty expanded messages before sending', async (t) => {
+  const { path, api, request, initial, calls } = await variableRoom(t)
+  const room = await api(path)
+  const config = {
+    ...sessionConfig,
+    rules: [],
+    variables: [
+      ...sessionConfig.variables,
+      { id: 'blank', key: 'blank', label: '공백', kind: 'text', value: '', initial: '' },
+    ],
+  }
+  await api(path + '/prefs', {
+    title: room.title,
+    baseUpdated: room.updated,
+    prefs: { ...room.prefs, sessionVariables: config },
+  })
+  const tag = '<Widget name="{{getvar::potion}}"><Badge>{{getvar::potion}}</Badge></Widget>'
+  const preview = await api<Context>(path + '/context', { content: tag + ' {{getvar::potion}}' })
+  assert.equal(preview.messages.at(-1)?.content, tag + ' 3')
+  assert.doesNotMatch(preview.system, /echo-events/)
+  const empty = await request(path + '/send', {
+    count: initial.count,
+    content: '{{getvar::blank}}',
+    retry: false,
+  })
+  assert.equal(empty.status, 400)
+  assert.equal(calls.length, 0)
 })
 
 for (const { id } of roomLabs) {

@@ -1,42 +1,27 @@
 import { t } from '../../i18n/index.ts'
 import { modelInfo } from '../../../shared/models/modelCatalog.ts'
-import { activeModel, runsLocally } from '../../../shared/models/modelRoutes.ts'
-import {
-  flexProvider,
-  flexQuote,
-  flexTarget,
-  flexUnavailable,
-  roomTier,
-} from '../../../shared/models/serviceTier.ts'
+import { activeModel } from '../../../shared/models/modelRoutes.ts'
+import { flexQuote } from '../../../shared/models/serviceTier.ts'
+import { roomFlex } from '../../../shared/models/flexAccess.ts'
 import { FlexRate } from '../../shared/ui/FlexRate.tsx'
 import type { RoomSettingsEditor } from './sessionTypes.ts'
-import { ModelUnavailable } from './ModelUnavailable.tsx'
 import { ScopeBadge } from './ScopeBadge.tsx'
 
 export function RoomTier({ prefs, settings, edit }: Pick<RoomSettingsEditor, 'prefs' | 'settings' | 'edit'>) {
   const choices = (['chat', 'memory'] as const).map((role) => {
     const route = activeModel(settings, role)
     const info = modelInfo(settings, route)
-    const preference = prefs.flex?.[role]
+    const access = roomFlex(settings, route, prefs.flex?.[role], info.flex)
     return {
       role,
       label: role === 'chat' ? t('common.chat') : t('common.memoryAndRelationships'),
       route,
-      target: flexTarget(route, info.flex),
-      quote: flexQuote(route, info),
-      checkedAt: info.flex?.checkedAt,
-      selected: roomTier(route, preference, info.flex) === 'flex',
-      unavailable: flexUnavailable(route, preference, info.flex),
+      ...access,
+      quote: access.target && flexQuote(route, { ...info, flex: access.info }),
     }
   })
   const available = choices.filter(({ target }) => target)
-  if (choices.every(({ route, unavailable }) => !unavailable && (!route.model || runsLocally(route)))) {
-    return (
-      <ModelUnavailable label="Flex" target="tier">
-        <small>{t('quickSettings.noFlex')}</small>
-      </ModelUnavailable>
-    )
-  }
+  if (!available.length && !choices.some(({ unavailable }) => unavailable)) return null
 
   return (
     <>
@@ -51,7 +36,8 @@ export function RoomTier({ prefs, settings, edit }: Pick<RoomSettingsEditor, 'pr
         role="group"
         aria-label={t('session.tier.settings')}
       >
-        {choices.map(({ role, label, route, target, selected, quote, checkedAt, unavailable }) => {
+        {choices.map(({ role, label, route, target, selected, quote, unavailable }) => {
+          if (!target && !unavailable) return null
           function select(useFlex: boolean) {
             if ((!unavailable && selected === useFlex) || (useFlex && !target)) return
             const flex = { ...prefs.flex }
@@ -59,7 +45,7 @@ export function RoomTier({ prefs, settings, edit }: Pick<RoomSettingsEditor, 'pr
             else delete flex[role]
             edit({ flex })
           }
-          const fields = (
+          return (
             <div className="sp-tier-row" key={role}>
               <div>
                 <strong>{label}</strong>
@@ -69,30 +55,19 @@ export function RoomTier({ prefs, settings, edit }: Pick<RoomSettingsEditor, 'pr
                 <button type="button" aria-pressed={!selected && !unavailable} onClick={() => select(false)}>
                   {t('common.standard')}
                 </button>
-                <button type="button" disabled={!target} aria-pressed={selected} onClick={() => select(true)}>
-                  Flex
-                </button>
+                {target && (
+                  <button type="button" aria-pressed={selected} onClick={() => select(true)}>
+                    Flex
+                  </button>
+                )}
               </div>
-              {(settings.separate || role === 'memory' || !target) &&
-                (!quote && !checkedAt && flexProvider(route) ? (
-                  <small>{t('session.tier.unknownFlexSupport')}</small>
-                ) : (
-                  <FlexRate quote={quote} checkedAt={checkedAt} />
-                ))}
+              {quote && (settings.separate || role === 'memory') && <FlexRate quote={quote} />}
               {unavailable && (
                 <small className="error" role="alert">
                   {t('session.tier.unsupportedFlex', label)}
                 </small>
               )}
             </div>
-          )
-          // If the saved Flex selection lost support, keep the reset action visible.
-          return target || unavailable ? (
-            fields
-          ) : (
-            <ModelUnavailable key={role} label={label + ' · Flex'}>
-              {fields}
-            </ModelUnavailable>
           )
         })}
         {available.length > 0 && (

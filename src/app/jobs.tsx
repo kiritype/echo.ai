@@ -14,6 +14,7 @@ import {
 } from '../../shared/jobs.ts'
 import {
   answerRequest,
+  type AnswerTarget,
   ConflictError,
   errorText,
   HistoryShortfallError,
@@ -225,7 +226,13 @@ export function useOnceRecall(room: Room) {
 // An encrypted library must not leave unencrypted drafts in browser storage.
 // While the POST is unresolved, value is its immutable recovery copy. next
 // tracks edits separately, including an intentional edit back to an empty string.
-type Draft = { value: string; pending?: string; next?: string; retained?: string[] }
+type Draft = {
+  value: string
+  pending?: string
+  next?: string
+  retained?: string[]
+  choice?: { expectedVersionId: string; ordinal: number }
+}
 const emptyDraft: Draft = { value: '' }
 const fallback = new Map<string, Draft>()
 const posting = new Set<string>()
@@ -284,11 +291,44 @@ function writeDraft(id: string, draft: Draft) {
   }
 }
 
+// A recovered draft should still follow the reply it was written for. Store
+// only a stable version reference, under the same protection as the draft.
+export function draftChoice(room: Room) {
+  const { choice, value, pending } = getDraft(room.id)
+  const position = room.count - 1
+  const answerId = room.messageIds?.[position]
+  const current = answerId && room.answerVersions?.[answerId]
+  if (
+    (value || pending) &&
+    choice &&
+    answerId &&
+    current &&
+    choice.expectedVersionId === current.id &&
+    Number.isSafeInteger(choice.ordinal) &&
+    choice.ordinal >= 1 &&
+    choice.ordinal <= current.total &&
+    choice.ordinal !== current.ordinal
+  )
+    return { position, answerId, expectedVersionId: current.id, ordinal: choice.ordinal }
+}
+
+export function rememberDraftChoice(id: string, choice?: Draft['choice']) {
+  const draft = getDraft(id)
+  if (
+    draft.choice?.expectedVersionId === choice?.expectedVersionId &&
+    draft.choice?.ordinal === choice?.ordinal
+  )
+    return
+  writeDraft(id, { ...draft, choice })
+}
+
 export function putDraft(id: string, value: string, pending?: string) {
   const draft = getDraft(id)
   writeDraft(
     id,
-    draft.pending && !pending ? { ...draft, next: value } : { value, pending, retained: draft.retained },
+    draft.pending && !pending
+      ? { ...draft, next: value }
+      : { value, pending, retained: draft.retained, choice: draft.choice },
   )
 }
 
@@ -298,7 +338,7 @@ export function resolveDraft(id: string, text: string, restore: boolean) {
   const retained = draft.retained.filter((s) => s !== text)
   if (restore && draft.value.trim() && draft.value !== text && !retained.includes(draft.value))
     retained.unshift(draft.value)
-  writeDraft(id, { value: restore ? text : draft.value, retained })
+  writeDraft(id, { value: restore ? text : draft.value, retained, choice: draft.choice })
 }
 
 function finishDraft(roomId: string, id: string, saved: boolean) {
@@ -307,7 +347,11 @@ function finishDraft(roomId: string, id: string, saved: boolean) {
   const value = draft.next ?? (saved ? '' : draft.value)
   const retained = draft.retained ?? []
   const keep = !saved && draft.value.trim() && draft.value !== value && !retained.includes(draft.value)
-  writeDraft(roomId, { value, retained: keep ? [draft.value, ...retained] : retained })
+  writeDraft(roomId, {
+    value,
+    retained: keep ? [draft.value, ...retained] : retained,
+    choice: saved ? undefined : draft.choice,
+  })
 }
 
 function settleAnswer(roomId: string, id: string, saved: boolean) {
@@ -480,7 +524,12 @@ export async function submitJob(
   room: Room,
   kind: Job['kind'],
   value = '',
-  options: { retryGuidance?: string; allowNoHistory?: boolean; continuation?: boolean } = {},
+  options: {
+    retryGuidance?: string
+    allowNoHistory?: boolean
+    continuation?: boolean
+    answerSelection?: AnswerTarget
+  } = {},
 ) {
   const jobId = crypto.randomUUID()
   const isSend = kind === 'send'
@@ -506,6 +555,7 @@ export async function submitJob(
         kind === 'retry' ? (options.retryGuidance ?? '') : undefined,
         onceIds,
         isSend && options.continuation,
+        isSend ? options.answerSelection : undefined,
       ),
       allowNoHistory: kind !== 'summary' && options.allowNoHistory ? true : undefined,
     })
