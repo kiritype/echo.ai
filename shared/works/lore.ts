@@ -1,4 +1,5 @@
 import type { Bot } from '../types.ts'
+import type { SessionVariables, VariableLink } from '../chat/sessionVariables.ts'
 import type { ConditionalLore } from './conditionalLore.ts'
 
 type Lore = Bot['lore'][number]
@@ -79,20 +80,53 @@ export function loreDependencyIssue(lore: Lore[]) {
   if (ready.length !== lore.length) return '로어북 의존성이 순환합니다. 연결을 확인하세요.'
 }
 
+// This lookup stays separate from a work's own conditional text and room overrides.
+export function sessionLoreConditions(config?: SessionVariables) {
+  if (!config?.links.length) return
+  const values = new Map(config.variables.map(({ id, value }) => [id, value]))
+  const gates = new Map<string, { mode: VariableLink['mode']; matched: boolean }>()
+  for (const { loreId, mode, conditions } of config.links) {
+    const matched =
+      conditions.length > 0 &&
+      conditions.every(({ variableId, op, value }) => {
+        const actual = values.get(variableId)
+        if (actual === undefined || typeof actual !== typeof value) return false
+        if (op === 'eq') return actual === value
+        if (op === 'ne') return actual !== value
+        if (typeof actual !== 'number' || typeof value !== 'number') return false
+        return op === 'gte' ? actual >= value : op === 'lt' && actual < value
+      })
+    gates.set(loreId, { mode, matched })
+  }
+  return gates
+}
+
 // A score of zero means no keyword matched. Only a successful insertion
 // consumes a group slot or satisfies prerequisites for another entry.
 export function selectLore(
   lore: Lore[],
   relevance: (item: Lore) => number,
   insert: (item: Lore, score: number) => boolean = () => true,
-  skipped?: (item: Lore, reason: 'empty' | 'group' | 'dependency') => void,
+  skipped?: (item: Lore, reason: 'empty' | 'group' | 'dependency' | 'sessionCondition') => void,
+  session?: ReturnType<typeof sessionLoreConditions>,
 ) {
-  const score = (item: Lore) => {
-    if (!item.enabled) return 0
+  const originalScore = (item: Lore) => {
     if (item.always) return Infinity
     if (!item.keywords.some((key) => key.trim())) return 0
     const hit = relevance(item)
     return item.inverse ? (hit ? 0 : 1) : hit
+  }
+  const score = (item: Lore) => {
+    if (!item.enabled) return 0
+    const base = originalScore(item)
+    const gate = session?.get(item.id)
+    if (!gate || (gate.mode === 'add' && (base > 0 || item.inverse))) return base
+    if (!gate.matched) {
+      if (base > 0 || gate.mode === 'add') skipped?.(item, 'sessionCondition')
+      return 0
+    }
+    // Rank a session-only match below ordinary and inverse triggers.
+    return gate.mode === 'add' ? 0.75 : base
   }
   const ranked = lore
     .map((item, order) => ({ item, order, score: score(item) }))

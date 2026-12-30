@@ -113,6 +113,15 @@ function when(time: number) {
     ...(date.getFullYear() !== new Date().getFullYear() ? { year: 'numeric' } : {}),
   })
 }
+function branchLabel(room: RoomInfo) {
+  const point = room.branchPoint
+  if (!point) return t('library.branchMessageNumber', room.parentPosition)
+  if (point.turn === 0) return t('library.branchOpening')
+  return point.ordinal && point.total
+    ? t('library.branchVersion', point.turn, point.ordinal, point.total)
+    : t('library.branchTurn', point.turn)
+}
+
 function SessionRow({
   room,
   bot,
@@ -140,7 +149,7 @@ function SessionRow({
           {room.parentPosition != null && (
             <span className="branch-mark">
               <GitBranch size={12} />
-              {t('library.branchMessageNumber', room.parentPosition)}
+              {branchLabel(room)}
             </span>
           )}
           {room.unreadVersion && <span className="unread-answer">{t('nav.unread')}</span>}

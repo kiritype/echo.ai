@@ -27,7 +27,6 @@ import {
   modelRef,
   sameModel,
   selectModel,
-  uniqueChoices,
   keyRequired,
   shareMemory,
   switchAssignment,
@@ -35,14 +34,9 @@ import {
 import type { ModelConnection, ModelOption, ModelRef } from '../../../shared/types.ts'
 import { CatalogReference, type Catalogs } from './ModelConnections.tsx'
 import { ProviderMark } from './ProviderMark.tsx'
-import {
-  cacheModels,
-  catalogModelId,
-  modelInfo,
-  publicModels,
-  priceLabel,
-} from '../../../shared/models/modelCatalog.ts'
-import { flexQuote } from '../../../shared/models/serviceTier.ts'
+import { cacheModels, catalogModelId, modelInfo, priceLabel } from '../../../shared/models/modelCatalog.ts'
+import { canRefreshModels, modelPickerRows, toggleModelFavorite } from './modelPickerRows.ts'
+import { verifiedFlexQuote } from '../../../shared/models/flexAccess.ts'
 import { useCostDisplay } from '../../shared/ui/CostDisplay.tsx'
 import { FlexRate } from '../../shared/ui/FlexRate.tsx'
 import { googleThinkingLabel } from '../../shared/ui/reasoningLabels.ts'
@@ -56,7 +50,6 @@ type Props = {
   registry: Catalogs
   children: ReactNode
 }
-const norm = (value: string) => value.toLowerCase().replace(/[\s/_.-]+/g, '')
 function status(c: ModelConnection, o?: ModelOption) {
   if (keyRequired(c)) return t('model.picker.authRequired')
   if (runsLocally(c))
@@ -73,8 +66,7 @@ const count = (size: number) => (size % 1024 === 0 ? size / 1024 + 'K' : size.to
 
 export function ModelPicker({ saved, draft, edit, connect, registry, children, focusMemoryOutput }: Props) {
   const { money } = useCostDisplay()
-  const available = (c: ModelConnection) =>
-    registry.canInspect(c) && !keyRequired(c) && (!['custom', 'vertex'].includes(c.provider) || !!c.baseUrl)
+  const available = (c: ModelConnection) => registry.canInspect(c) && canRefreshModels(c)
   const [role, setRole] = useState<Role>(focusMemoryOutput && draft.separate ? 'memory' : 'chat')
   const [filter, filterBy] = useState('')
   const [term, search] = useState('')
@@ -135,7 +127,7 @@ export function ModelPicker({ saved, draft, edit, connect, registry, children, f
     selected,
     registry.catalogs[selected.connectionId!]?.options.find((o) => o.id === selectedId),
   )
-  const selectedFlex = flexQuote(selected, selectedInfo)
+  const selectedFlex = verifiedFlexQuote(draft, selected, selectedInfo)
   const shown = connections.filter((c) => !filter || filter === c.id)
   const { catalogs, inspect } = registry
   const referenceConnection =
@@ -153,43 +145,19 @@ export function ModelPicker({ saved, draft, edit, connect, registry, children, f
     starOnly(false)
     setLimit(60)
   }
-  function toggleStar(ref: ModelRef) {
-    edit({
-      modelFavorites: isStar(ref)
-        ? modelFavorites.filter((f) => !sameModel(f, ref))
-        : [...modelFavorites, ref],
-    })
-  }
   const rows = shown
     .flatMap((c) => {
-      const catalog = catalogs[c.id]
-      const options = new Map(catalog?.options.map((o) => [o.id, o]))
       const includeApplied = applied.provider === c.provider && applied.baseUrl === c.baseUrl
-      const refs = uniqueChoices(
-        [c],
-        modelRef(selected),
-        includeApplied ? modelRef(applied) : [],
-        modelFavorites,
-        draft.recentModels ?? [],
-        [...options.keys()].map((model) => ({ connectionId: c.id, model })),
-        (draft.modelCatalog ?? [])
-          .filter((x) => x.connectionId === c.id)
-          .map(({ model, connectionId }) => ({ model, connectionId })),
-        ...(!catalog?.options.length && filter === c.id
-          ? [publicModels(c).map((model) => ({ connectionId: c.id, model }))]
-          : []),
-      )
-      return refs.map((ref) => ({
-        ref,
+      return modelPickerRows(
+        draft,
         c,
-        option: options.get(catalogModelId({ provider: c.provider, model: ref.model })),
-      }))
+        [...modelRef(selected), ...(includeApplied ? modelRef(applied) : [])],
+        catalogs[c.id]?.options,
+        filter === c.id,
+        term,
+      )
     })
-    .filter(
-      ({ ref, c, option }) =>
-        (!stars || isStar(ref)) &&
-        [ref.model, c.name, option?.name ?? ''].some((s) => norm(s).includes(norm(term))),
-    )
+    .filter(({ ref }) => !stars || isStar(ref))
   const busy = shown.some((c) => catalogs[c.id]?.loading)
   const ready = connections.filter((c) => catalogs[c.id]?.options.length).length
   function railItem(c: ModelConnection) {
@@ -341,7 +309,7 @@ export function ModelPicker({ saved, draft, edit, connect, registry, children, f
             <button type="button" onClick={() => reveal(false)}>
               {t('model.picker.showLimitsAndRates')}
             </button>
-            {(selectedFlex || selectedInfo.flex) && (
+            {selectedFlex && (
               <FlexRate quote={selectedFlex} checkedAt={selectedInfo.flex?.checkedAt} />
             )}
           </div>
@@ -433,7 +401,7 @@ export function ModelPicker({ saved, draft, edit, connect, registry, children, f
               const chosen = sameModel(selected, ref)
               const route = { ...c, ...ref }
               const info = modelInfo(draft, route, option)
-              const flex = flexQuote(route, info)
+              const flex = verifiedFlexQuote(draft, route, info)
               const details = [
                 info.maxOutput !== undefined && t('model.picker.maxOutput', count(info.maxOutput)),
                 googleThinkingLabel(route, info),
@@ -468,15 +436,7 @@ export function ModelPicker({ saved, draft, edit, connect, registry, children, f
                             {priceLabel(info.rates, money, t)}
                           </small>
                         )}
-                        {flex ? (
-                          <FlexRate quote={flex} compact />
-                        ) : info.flex?.supported === false ? (
-                          <small>{t('usage.flexUnsupported')}</small>
-                        ) : c.provider === 'openrouter' &&
-                          option &&
-                          !catalogs[c.id]?.reviewed?.includes(ref.model) ? (
-                          <small>{t('model.picker.checkFlexOnSelect')}</small>
-                        ) : null}
+                        {flex && <FlexRate quote={flex} compact />}
                         {details && <small>{details}</small>}
                         {!chosen && sameModel(applied, ref) && <small>{t('model.picker.active')}</small>}
                       </span>
@@ -501,7 +461,7 @@ export function ModelPicker({ saved, draft, edit, connect, registry, children, f
                     aria-label={t('model.picker.favoriteNamed', label)}
                     aria-pressed={star}
                     className="icon"
-                    onClick={() => toggleStar(ref)}
+                    onClick={() => edit({ modelFavorites: toggleModelFavorite(modelFavorites, ref) })}
                   >
                     <Star size={16} fill={star ? 'currentColor' : 'none'} />
                   </button>

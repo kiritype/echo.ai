@@ -26,23 +26,28 @@ const defaults = {
   separate: true,
   recentModels: [
     { connectionId: 'deleted', model: 'stale' },
-    { connectionId: 'local', model: 'example' },
+    { connectionId: 'local', model: 'recent-only' },
   ],
-  modelFavorites: [{ connectionId: 'studio', model: 'example' }],
+  modelFavorites: [
+    { connectionId: 'studio', model: 'example' },
+    { connectionId: 'local', model: 'example' },
+    { connectionId: 'studio', model: 'example' },
+    { connectionId: 'deleted', model: 'stale' },
+    { connectionId: 'studio', model: '' },
+  ],
 } satisfies Settings
 
 test('quick model choices preserve connection identity, sharing, and explicit room approval', () => {
   const approved = { ...defaults, externalConsent: consentScope(defaults) }
   const settings = connectedSettings(approved)
-  const options = roomChoices(settings, defaults, settings.connections)
-  assert.deepEqual(
-    options.filter((opt) => opt.model === 'example'),
-    [
-      { connectionId: 'studio', model: 'example' },
-      { connectionId: 'local', model: 'example' },
-    ],
-  )
-  assert.ok(!options.some((opt) => opt.model === 'stale'))
+  const options = roomChoices(settings)
+  assert.deepEqual(options, [
+    { connectionId: 'studio', model: 'example' },
+    { connectionId: 'local', model: 'example' },
+  ])
+  assert.deepEqual(roomChoices({ ...settings, modelFavorites: [] }), [])
+  assert.deepEqual(roomChoices({ ...settings, modelFavorites: undefined }), [])
+  assert.deepEqual(roomChoices({ ...settings, connections: [studio] }), options.slice(0, 1))
   assert.doesNotMatch(JSON.stringify(options), /apiKey|test-key/)
   const changed = selectModel(settings, 'memory', options[0])
   const snapshot = defaultRoomModels(changed)
@@ -61,9 +66,10 @@ test('quick settings use the active draft in each locale and keep unavailable co
   })
   t.after(() => vite.close())
   const { QuickSettings } = await vite.ssrLoadModule('/src/chat/session/QuickSettings.tsx')
+  const { ModelFavoritesDialog } = await vite.ssrLoadModule('/src/settings/models/ModelFavoritesDialog.tsx')
   const { setPreference, t: message } = await vite.ssrLoadModule('/src/i18n/index.ts')
   const models = defaultRoomModels({ ...defaults, externalConsent: consentScope(defaults) })
-  function render(patch: Partial<Prefs>, base: Settings = defaults) {
+  function render(patch: Partial<Prefs>, base: Settings = defaults, canManage = true) {
     const prefs = { models, maxTokens: 3072, ...patch }
     const settings = roomSettings(base, prefs)
     return renderToStaticMarkup(
@@ -72,6 +78,7 @@ test('quick settings use the active draft in each locale and keep unavailable co
         settings,
         prefs,
         edit: () => assert.fail('render modified settings'),
+        manageFavorites: canManage ? () => {} : undefined,
         go() {},
       }),
     )
@@ -84,16 +91,39 @@ test('quick settings use the active draft in each locale and keep unavailable co
     })
     for (const key of [
       'quickSettings.title',
+      'model.favorites.manage',
+      'model.favorites.current',
       'quickSettings.compare',
       'quickSettings.details',
       'quickSettings.memory',
     ])
       assert.ok(html.includes(message(key)), lang + ' ' + key)
     assert.match(html, /type="number"[^>]*value="3072"/)
-    assert.match(html, /value="low" selected=""/)
+    assert.ok(html.includes('aria-pressed="true">' + message('common.low') + '</button>'))
     assert.match(html, /role="switch"[^>]*checked/)
-    assert.match(html, /<optgroup label="Local">/)
+    assert.equal(html.match(/class="room-choice-trigger"/g)?.length, 2)
+    assert.match(html, /<b>example<\/b><small>Local<\/small>/)
+    assert.match(html, /<b>gemini-4-carbon<\/b><small>Studio · /)
+    assert.doesNotMatch(html, /recent-only|<optgroup/)
     assert.doesNotMatch(html, /test-key|stale|apiKey|pick-review/)
+    const empty = render({}, { ...defaults, modelFavorites: [] }, false)
+    assert.ok(empty.includes(message('model.favorites.onDesktop')))
+    assert.ok(empty.includes(message('model.picker.noFavorites')))
+    assert.match(empty, /<b>gemini-4-carbon<\/b><small>Studio · /)
+    assert.doesNotMatch(empty, /manage-favorites|recent-only|room-choice-list/)
+    const manager = renderToStaticMarkup(
+      createElement(ModelFavoritesDialog, {
+        library: { settings: { ...defaults, modelFavorites: defaults.modelFavorites.slice(0, 1) } },
+        roomSettings: { ...defaults, chat: { ...chat, model: 'room-only' } },
+        onSave: () => assert.fail('render saved global settings'),
+        close() {},
+        onState() {},
+      }),
+    )
+    assert.match(manager, /room-only/)
+    assert.match(manager, /example · Studio[^>]*aria-pressed="true"/)
+    assert.match(manager, /example · Local[^>]*aria-pressed="false"/)
+    assert.doesNotMatch(manager, /test-key|apiKey/)
     const pending = render({ models: defaultRoomModels(defaults) })
     assert.match(pending, /<details[^>]*open[^>]*>.*pick-review/)
     assert.ok(pending.includes(message('scope.consent')))
@@ -101,13 +131,13 @@ test('quick settings use the active draft in each locale and keep unavailable co
       models: defaultRoomModels({ ...defaults, chat: memory, separate: false }),
       searchChat: true,
     })
-    assert.match(shared, /value="shared" selected=""/)
+    assert.ok(shared.includes(message('model.picker.sameAsChat')))
     assert.equal(shared.match(/<details class="sp-section model-unavailable"[^>]*><summary>/g)?.length, 2)
     assert.doesNotMatch(shared, /<details[^>]*open|role="switch"[^>]*checked/)
     assert.ok(shared.includes(message('session.search.dormantPreference')))
     assert.match(render({ maxTokens: 60 }), /aria-invalid="true"/)
     const broken = render({}, { ...defaults, connections: [local] })
     assert.match(broken, /role="alert"/)
-    assert.doesNotMatch(broken, /<optgroup|pick-review/)
+    assert.doesNotMatch(broken, /room-choice-trigger|pick-review/)
   }
 })

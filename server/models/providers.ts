@@ -1,24 +1,35 @@
 import https from 'node:https'
 import { Readable } from 'node:stream'
 import type { ModelConfig, Provider, Turn } from '../../shared/models/config.ts'
-import type { ModelInfo, ModelOption } from '../../shared/types.ts'
+import type { ModelOption } from '../../shared/types.ts'
 import { routerInfo, validCap, type RouterListing } from '../../shared/models/catalogSource.ts'
 import type { TokenUsage } from '../../shared/chat/tokenReceipt.ts'
 import { memoryFinishReasons, outputLimitReached, type MemoryFinish } from '../../shared/chat/memoryOutput.ts'
 import { googleStudioUrl, needsStudioReset } from '../../shared/models/modelRoutes.ts'
-import { supportsEffort } from '../../shared/models/reasoning.ts'
 import { routerSearchEngines, supportsSearchChat } from '../../shared/models/searchChat.ts'
-import type { GroundingMetadata, SearchChat } from './searchChat.ts'
-import { roomCacheMode, type PromptCache } from '../../shared/models/promptCache.ts'
-import {
-  flexTarget,
-  type RequestedTier,
-  type ServiceTier,
-  type FlexInfo,
-} from '../../shared/models/serviceTier.ts'
-import { routerOptions, routerParameters } from '../../shared/models/openRouterReasoning.ts'
+import type { SearchChat } from './searchChat.ts'
+import { flexTarget } from '../../shared/models/serviceTier.ts'
+import { routerOptions } from '../../shared/models/openRouterReasoning.ts'
 import { vertexCatalog, vertexHeaders, VertexError } from './vertex.ts'
 import { vertexTarget } from '../../shared/models/vertexTarget.ts'
+import {
+  flexUnavailable,
+  ProviderError,
+  routerError,
+  statusHints,
+  studioError,
+  type ServerError,
+} from './providerErrors.ts'
+import {
+  count,
+  type CacheRequest,
+  type GenerationConfig,
+  type PrepareGeneration,
+  type TierRequest,
+} from './generation/protocol.ts'
+import { anthropic } from './generation/anthropic.ts'
+import { chatCompletions } from './generation/chatCompletions.ts'
+import { gemini, studioModelId, vertexInteractions } from './generation/gemini.ts'
 
 export const DEFAULT_URLS: Record<Provider, string> = {
   lmstudio: 'http://127.0.0.1:1234/v1',
@@ -30,8 +41,6 @@ export const DEFAULT_URLS: Record<Provider, string> = {
   anthropic: 'https://api.anthropic.com/v1',
   custom: '',
 }
-
-class ProviderError extends Error {}
 
 function endpoint({ provider, baseUrl }: ModelConfig) {
   if (provider === 'google') {
@@ -72,23 +81,7 @@ function headersFor({ provider, apiKey }: ModelConfig) {
   return headers
 }
 
-const statusHints: Record<number, string> = {
-  400: '모델 이름, 입력 길이와 생성 설정을 확인하세요.',
-  401: 'API 키를 확인하세요.',
-  402: '계정 잔액과 API 사용 한도를 확인하세요.',
-  403: 'API 키와 모델 접근 권한을 확인하세요.',
-  404: 'API 기본 주소와 모델 이름을 확인하세요.',
-  413: '메시지나 컨텍스트 길이를 줄여 보세요.',
-  429: '사용량 한도나 요청 빈도를 확인하세요.',
-}
-
 // Parse only a bounded error payload. No upstream text, URLs, or headers go into the job journal.
-type ServerError = {
-  code?: number | string
-  message?: string
-  metadata?: { error_type?: string }
-  details?: { reason?: string }[]
-}
 async function readServerError(response: Response): Promise<ServerError | undefined> {
   const reader = response.body?.getReader()
   if (!reader) return
@@ -109,55 +102,6 @@ async function readServerError(response: Response): Promise<ServerError | undefi
   } finally {
     await reader.cancel().catch(() => {})
   }
-}
-
-function studioError(status: number, error?: ServerError) {
-  const keyIssue =
-    status === 401 ||
-    (Array.isArray(error?.details) &&
-      error.details.some((d) => typeof d?.reason === 'string' && d.reason.startsWith('API_KEY_'))) ||
-    (typeof error?.message === 'string' && /api key (?:not valid|expired|is invalid)/i.test(error.message))
-  const hints: Record<number, string> = {
-    403: 'Gemini API 사용 권한과 Google AI Studio의 키 제한을 확인하세요.',
-    404: '모델 목록을 다시 조회하고 사용 가능한 Gemini 모델을 선택하세요.',
-    429: '이 프로젝트의 Gemini API 사용 한도와 요청 빈도를 확인하세요.',
-  }
-  const hint = keyIssue
-    ? 'Google AI Studio에서 Gemini API 키의 유효성과 사용 제한을 확인하세요.'
-    : (hints[status] ?? statusHints[status] ?? '잠시 후 다시 시도하세요.')
-  return new ProviderError(`Google AI Studio 오류 (${status}). ${hint}`)
-}
-
-function routerError(error?: ServerError, response?: Response) {
-  const status = Number(error?.code)
-  const code =
-    response?.status ?? (Number.isInteger(status) && status >= 400 && status < 600 ? status : undefined)
-  const type = error?.metadata?.error_type
-  const title = 'OpenRouter 오류' + (code ? ` (${code})` : '') + '. '
-  if (code === 429 || type === 'rate_limit_exceeded') {
-    const delay = response?.headers.get('retry-after')
-    const wait = delay && /^\d{1,6}$/.test(delay) && Number(delay) > 0 ? Number(delay) + '초' : '잠시'
-    return new ProviderError(
-      title +
-        `요청이 제한되었습니다. ${wait} 후 다시 시도하세요. 계속되면 무료 모델 한도와 제공업체 혼잡 여부를 확인하세요.`,
-    )
-  }
-  const message = typeof error?.message === 'string' ? error.message : ''
-  if (code === 404 && /data policy|privacy settings|data collection/i.test(message))
-    return new ProviderError(title + '현재 데이터 정책에 맞는 제공업체가 없습니다. 다른 모델을 선택하세요.')
-  if (code === 404 && /required parameters|support.*parameters|structured outputs/i.test(message))
-    return new ProviderError(
-      title + '요청한 출력 형식을 지원하는 제공업체가 없습니다. 모델 배정을 확인하세요.',
-    )
-  if (type === 'context_length_exceeded')
-    return new ProviderError(
-      title + '모델의 컨텍스트 크기를 초과했습니다. 입력 한도와 출력 길이를 확인하세요.',
-    )
-  return new ProviderError(
-    title +
-      ((code && statusHints[code]) ||
-        '모델 제공업체에서 요청을 완료하지 못했습니다. 잠시 후 다시 시도하세요.'),
-  )
 }
 
 // Flex can wait more than five minutes before sending even headers.
@@ -188,23 +132,6 @@ function flexPost(url: string, headers: Headers, body: string, signal: AbortSign
   })
 }
 
-function reportedTier(value: unknown): ServiceTier | undefined {
-  if (typeof value !== 'string' || !value.trim()) return
-  const name = value
-    .trim()
-    .toLowerCase()
-    .replace(/^service_tier_/, '')
-  if (name === 'standard' || name === 'default') return 'standard'
-  if (name === 'flex' || name === 'priority') return name
-  if (name !== 'unspecified') return 'other'
-}
-
-function flexUnavailable(status: number) {
-  return new ProviderError(
-    `Flex 요청을 처리할 수 없습니다 (${status}). 일반으로 자동 재시도하지 않았습니다. 잠시 후 다시 시도하세요.`,
-  )
-}
-
 async function request<T>(
   config: ModelConfig,
   path: string,
@@ -218,13 +145,16 @@ async function request<T>(
   try {
     abort.throwIfAborted()
     const base = endpoint(config)
+    const target = config.provider === 'vertex' && path.startsWith('https://') ? path : base + path
+    if (config.provider === 'vertex' && new URL(target).origin !== new URL(base).origin)
+      throw new ProviderError('Vertex AI 프로젝트 ID와 위치를 확인하세요.')
     const headers =
       config.provider === 'vertex' ? await vertexHeaders(base, config.apiKey, abort) : headersFor(config)
     if (body) headers.set('Content-Type', 'application/json')
     if (flex && config.provider === 'google') headers.set('X-Server-Timeout', String(flexTimeoutSeconds))
     const response = flex
       ? await flexPost(base + path, headers, JSON.stringify(body), abort)
-      : await fetch(base + path, {
+      : await fetch(target, {
           method: body ? 'POST' : 'GET',
           headers,
           body: body ? JSON.stringify(body) : undefined,
@@ -302,8 +232,6 @@ type ModelListing = RouterListing & {
 export async function listModels(config: ModelConfig, signal?: AbortSignal): Promise<string[]> {
   return (await catalog(config, signal)).map((item) => item.id)
 }
-
-const studioModelId = /^[\w-][\w.-]*$/
 
 type StudioPage = {
   models?: {
@@ -403,6 +331,10 @@ async function catalog(config: ModelConfig, signal?: AbortSignal): Promise<Model
         if (item.reasoning?.supports_max_tokens === true) option.routerBudget = true
         const p = item.pricing
         const info = routerInfo(item)
+        // A negative provider quote is explicitly dynamic. Keep it from
+        // falling back to a fixed offline price for the same model.
+        if (p && [p.prompt, p.completion].some((value) => Number(value) < 0))
+          info.rates = { ...info.rates, variable: true }
         if (Object.keys(info).length) option.info = { ...option.info, ...info }
         if (p && [p.prompt, p.completion, p.request].some((value) => Number(value) > 0)) option.price = 'paid'
         else if (
@@ -461,110 +393,6 @@ export async function inspectModels(config: ModelConfig, signal?: AbortSignal): 
   return catalog(config, signal)
 }
 
-type CacheRequest = { preference: PromptCache; prefixLength?: number }
-type GenerationConfig = ModelConfig & { info?: ModelInfo; onMemoryFinish?: (reason?: MemoryFinish) => void }
-
-function generationRequest(
-  config: GenerationConfig,
-  system: string,
-  turns: Turn[],
-  schema?: object,
-  usage = false,
-  cache?: CacheRequest,
-) {
-  const { provider, temperature, maxTokens, reasoningEffort } = config
-  const model = config.model.trim()
-  if (!model) throw new ProviderError('모델 설정에서 사용할 모델을 선택하세요.')
-  const effort = supportsEffort(config, reasoningEffort, config.info) ? reasoningEffort : undefined
-  // No breakpoint or write preference on structured memory calls. Only the
-  // server's prompt builder supplies the split, never text markers from a work.
-  const mode = !schema && roomCacheMode(config, cache?.preference)
-  const end = cache?.prefixLength ?? 0
-  const instructions =
-    mode === 'prefix' && Number.isSafeInteger(end) && end > 0 && end < system.length
-      ? [
-          { type: 'text', text: system.slice(0, end), cache_control: { type: 'ephemeral' } },
-          { type: 'text', text: system.slice(end) },
-        ]
-      : system
-  // Keep database IDs, timestamps and other local metadata off the wire.
-  const messages = turns.map(({ role, content }) => ({ role, content }))
-  if (provider === 'google' || provider === 'vertex') {
-    const raw =
-      provider === 'vertex'
-        ? model.replace(/^(?:publishers\/google\/models\/|google\/|models\/)/, '')
-        : model.replace(/^models\//, '')
-    if (provider === 'vertex' && !/^[\w-][\w.@-]*$/.test(raw))
-      throw new ProviderError('Vertex AI의 Gemini 모델 ID를 확인하세요.')
-    if (provider === 'google' && !studioModelId.test(raw))
-      throw new ProviderError('Google AI Studio의 모델 목록에서 Gemini 모델 ID를 확인하세요.')
-    const name = encodeURIComponent(raw)
-    return {
-      path: `/models/${name}:streamGenerateContent?alt=sse`,
-      body: {
-        systemInstruction: { parts: [{ text: system }] },
-        ...(mode === 'no-write' && { cacheControl: { mode: 'OFF' } }),
-        contents: messages.map(({ role, content }) => ({
-          role: role === 'assistant' ? 'model' : 'user',
-          parts: [{ text: content }],
-        })),
-        generationConfig: {
-          temperature,
-          maxOutputTokens: maxTokens,
-          ...(effort ? { thinkingConfig: { thinkingLevel: effort.toUpperCase() } } : {}),
-          ...(schema ? { responseMimeType: 'application/json', responseJsonSchema: schema } : {}),
-        },
-      },
-    }
-  }
-  if (provider === 'anthropic') {
-    return {
-      path: '/messages',
-      body: {
-        model,
-        system: instructions,
-        messages,
-        stream: true,
-        max_tokens: maxTokens,
-        ...(schema ? { output_config: { format: { type: 'json_schema', schema } } } : {}),
-      },
-    }
-  }
-  const openai = provider === 'openai'
-  const reasoning =
-    openai && (/^(?:o\d|gpt-(?:[5-9]|sol))/i.test(model) || !!config.info?.reference?.levels?.length)
-  if (
-    provider === 'openrouter' &&
-    typeof config.routerReasoning === 'number' &&
-    config.routerReasoning >= maxTokens
-  )
-    throw new ProviderError('모델 배정의 추론 예산은 현재 총 출력 한도보다 작아야 합니다.')
-  return {
-    path: '/chat/completions',
-    body: {
-      model,
-      messages: [{ role: reasoning ? 'developer' : 'system', content: instructions }, ...messages],
-      stream: true,
-      // OpenRouter always includes usage. Other compatible servers may reject this field.
-      ...(usage && (openai || provider === 'lmstudio') ? { stream_options: { include_usage: true } } : {}),
-      ...(openai && effort ? { reasoning_effort: effort } : {}),
-      ...(provider === 'lmstudio' && config.disableReasoning ? { reasoning_effort: 'none' } : {}),
-      ...(provider === 'openrouter' ? routerParameters(model, config.routerReasoning) : {}),
-      ...(schema && provider === 'openrouter' ? { provider: { require_parameters: true } } : {}),
-      ...(schema && provider !== 'custom'
-        ? {
-            response_format: {
-              type: 'json_schema',
-              json_schema: { name: 'record_memory', strict: true, schema },
-            },
-          }
-        : {}),
-      ...(reasoning ? {} : { temperature }),
-      ...(openai ? { max_completion_tokens: maxTokens } : { max_tokens: maxTokens }),
-    },
-  }
-}
-
 // SSE records can span network packets, including a split UTF-8 character or CRLF pair.
 async function* events(response: Response) {
   if (!response.body) throw new ProviderError('모델 서버가 빈 응답을 보냈습니다.')
@@ -594,205 +422,17 @@ async function* events(response: Response) {
   if (data.length) yield data.join('\n').trim()
 }
 
-type TextPart = { type?: string; text?: string; thought?: boolean; stop_reason?: string }
-type Completion = {
-  annotations?: unknown
-  content?: string | null
-  reasoning?: string
-  reasoning_content?: string
-  reasoning_details?: unknown[]
-  refusal?: string
-}
-type ClaudeUsage = {
-  input_tokens?: number
-  cache_creation_input_tokens?: number
-  cache_read_input_tokens?: number
-  output_tokens?: number
-  output_tokens_details?: { thinking_tokens?: number }
-}
-type Packet = {
-  service_tier?: unknown
-  stop_reason?: string
-  error?: ServerError
-  type?: string
-  delta?: TextPart
-  content?: TextPart[]
-  candidates?: {
-    content?: { parts?: TextPart[] }
-    finishReason?: string
-    groundingMetadata?: GroundingMetadata
-  }[]
-  usageMetadata?: {
-    serviceTier?: unknown
-    promptTokenCount?: number
-    cachedContentTokenCount?: number
-    candidatesTokenCount?: number
-    thoughtsTokenCount?: number
-    totalTokenCount?: number
-    toolUsePromptTokenCount?: number
-  }
-  promptFeedback?: { blockReason?: string }
-  choices?: { delta?: Completion; message?: Completion; finish_reason?: string; error?: ServerError }[]
-  message?: { usage?: ClaudeUsage }
-  usage?: ClaudeUsage & {
-    prompt_tokens?: number
-    cost?: number
-    server_tool_use_details?: { web_search_requests?: number }
-    prompt_tokens_details?: { cached_tokens?: number; cache_write_tokens?: number }
-    completion_tokens?: number
-    completion_tokens_details?: { reasoning_tokens?: number }
-  }
-}
-
-function count(n: number | undefined): n is number {
-  return typeof n === 'number' && Number.isSafeInteger(n) && n >= 0
-}
-
-// A breakdown belongs to a particular total. A new total without details
-// invalidates an earlier reasoning count, including a provisional zero.
-function updateOutput(counts: TokenUsage, output?: number, reasoning?: number) {
-  if (count(output) && output !== counts.output) {
-    counts.output = output
-    delete counts.reasoning
-    delete counts.visible
-  }
-  if (count(reasoning)) counts.reasoning = reasoning
-}
-
-function updateInput(counts: TokenUsage, input?: number, read?: number, write?: number) {
-  if (count(input) && input !== counts.input) {
-    if (counts.input !== undefined) {
-      delete counts.cacheRead
-      delete counts.cacheWrite
-    }
-    counts.input = input
-  }
-  if (count(read)) counts.cacheRead = read
-  if (count(write)) counts.cacheWrite = write
-}
-
-// Each provider reports cumulative totals. Never add repeated SSE frames, and
-// keep missing fields distinct from an explicit zero.
-function recordUsage(provider: Provider, counts: TokenUsage, packet: Packet) {
-  if (provider === 'google' || provider === 'vertex') {
-    const meta = packet.usageMetadata
-    if (!meta) return
-    updateInput(counts, meta.promptTokenCount, meta.cachedContentTokenCount)
-    const visible = meta.candidatesTokenCount
-    const reasoning = meta.thoughtsTokenCount
-    const tool = meta.toolUsePromptTokenCount ?? 0
-    if (count(visible) && count(reasoning)) {
-      updateOutput(counts, visible + reasoning, reasoning)
-    } else if (count(meta.totalTokenCount) && count(counts.input) && count(tool)) {
-      const generated = meta.totalTokenCount - counts.input - tool
-      if (generated >= (visible ?? reasoning ?? 0)) updateOutput(counts, generated, reasoning)
-    } else if (count(visible) || count(reasoning)) {
-      delete counts.output
-      delete counts.reasoning
-      delete counts.visible
-      if (count(reasoning)) counts.reasoning = reasoning
-    }
-    if (count(visible)) counts.visible = visible
-    return
-  }
-  if (provider === 'anthropic') {
-    const usage = packet.message?.usage ?? packet.usage
-    if (!usage) return
-    const input = usage.input_tokens
-    const created = usage.cache_creation_input_tokens ?? counts.cacheWrite ?? 0
-    const cached = usage.cache_read_input_tokens ?? counts.cacheRead ?? 0
-    if (count(usage.cache_read_input_tokens)) counts.cacheRead = cached
-    if (count(usage.cache_creation_input_tokens)) counts.cacheWrite = created
-    if (count(input) && count(created) && count(cached) && count(input + created + cached))
-      counts.input = input + created + cached
-    // The message_start count is provisional. message_delta reports the total.
-    if (packet.type !== 'message_start')
-      updateOutput(counts, usage.output_tokens, usage.output_tokens_details?.thinking_tokens)
-    return
-  }
-  const usage = packet.usage
-  if (!usage) return
-  updateInput(
-    counts,
-    usage.prompt_tokens,
-    usage.prompt_tokens_details?.cached_tokens,
-    usage.prompt_tokens_details?.cache_write_tokens,
-  )
-  if (
-    provider === 'openrouter' &&
-    typeof usage.cost === 'number' &&
-    Number.isFinite(usage.cost) &&
-    usage.cost >= 0
-  )
-    counts.costUsd = usage.cost
-  updateOutput(counts, usage.completion_tokens, usage.completion_tokens_details?.reasoning_tokens)
-}
-
-// Keep only a boolean, never the model's private reasoning.
-class RouterReply {
-  reasoning = false
-
-  inspect(packet: Packet) {
-    const choice = packet.choices?.[0]
-    if (packet.error || choice?.error || packet.type === 'error' || choice?.finish_reason === 'error')
-      throw routerError(packet.error ?? choice?.error)
-    const part = choice?.delta ?? choice?.message
-    if (choice?.finish_reason === 'content_filter' || part?.refusal)
-      throw new ProviderError('OpenRouter 모델 제공업체의 콘텐츠 필터로 답변이 제한되었습니다.')
-    this.reasoning ||= !!(part?.reasoning || part?.reasoning_content || part?.reasoning_details?.length)
-  }
-
-  empty(maxTokens: number, reachedLimit: boolean, memory: boolean, counts: TokenUsage) {
-    const format = (n: number) => n.toLocaleString('ko-KR')
-    const destination = memory
-      ? '채팅방 설정 → 입출력에서 기억 총 출력 한도를'
-      : '채팅방 설정 → 입출력에서 총 출력 한도를'
-    const limit = reachedLimit || (counts.output ?? 0) >= maxTokens
-    const start = limit
-      ? `OpenRouter가 답변을 쓰기 전에 출력 한도(${format(maxTokens)}토큰)에 도달했습니다.`
-      : 'OpenRouter가 답변 본문을 보내지 않았습니다.'
-    if (counts.reasoning || this.reasoning) {
-      const usage =
-        counts.output && counts.reasoning
-          ? `출력 ${format(counts.output)}토큰 중 ${format(counts.reasoning)}토큰을 추론에 썼습니다.`
-          : '추론만 수신했습니다.'
-      return new ProviderError(
-        `${start} ${usage} ${destination} 늘려 보세요. 지원 모델은 추론 강도도 낮출 수 있습니다.`,
-      )
-    }
-    if (limit) return new ProviderError(`${start} ${destination} 늘려 보세요.`)
-    return new ProviderError(`${start} OpenRouter 로그에서 종료 사유와 요청 제한 여부를 확인하세요.`)
-  }
-}
-
-function extract(provider: Provider, packet: Packet) {
-  if (!packet || packet.error || packet.type === 'error')
-    throw new ProviderError('모델의 응답 생성 중 오류가 발생했습니다.')
-  if (provider === 'google' || provider === 'vertex') {
-    const candidate = packet.candidates?.[0]
-    if (packet.promptFeedback?.blockReason || candidate?.finishReason === 'SAFETY') {
-      throw new ProviderError('Google에서 이 요청에 대한 응답을 제한했습니다.')
-    }
-    return {
-      text: candidate?.content?.parts
-        ?.filter((p) => !p.thought)
-        .map((p) => p.text)
-        .join(''),
-      done: !!candidate?.finishReason,
-    }
-  }
-  if (provider === 'anthropic') {
-    const text =
-      packet.delta?.type === 'text_delta'
-        ? packet.delta.text
-        : packet.content
-            ?.filter((p) => p.type === 'text')
-            .map((p) => p.text)
-            .join('')
-    return { text, done: packet.type === 'message_stop' }
-  }
-  const choice = packet.choices?.[0]
-  return { text: choice?.delta?.content ?? choice?.message?.content, done: !!choice?.finish_reason }
+// The connection determines the wire format. Gemini and Claude through
+// OpenRouter both use Chat Completions on each side of the call.
+const protocols: Record<Provider, PrepareGeneration> = {
+  google: gemini,
+  vertex: gemini,
+  anthropic,
+  openai: chatCompletions,
+  openrouter: chatCompletions,
+  lmstudio: chatCompletions,
+  strata: chatCompletions,
+  custom: chatCompletions,
 }
 
 export async function generate(
@@ -804,7 +444,7 @@ export async function generate(
   schema?: object,
   onUsage?: (counts: TokenUsage) => void,
   cache?: CacheRequest,
-  tier?: { requested: RequestedTier; info?: FlexInfo; received: (actual: ServiceTier) => void },
+  tier?: TierRequest,
   search?: SearchChat,
 ): Promise<string> {
   const engine = search?.routerEngine
@@ -815,32 +455,35 @@ export async function generate(
       (config.provider === 'openrouter' ? !engine || !routerSearchEngines.includes(engine) : !!engine))
   )
     throw new ProviderError('이 요청에는 서치챗을 사용할 수 없습니다.')
-  const { path, body: base } = generationRequest(config, system, messages, schema, !!onUsage, cache)
-  const tool = engine
-    ? { type: 'openrouter:web_search', parameters: { engine } }
-    : config.provider === 'vertex'
-      ? { googleSearch: {} }
-      : { google_search: {} }
-  const baseBody = search ? { ...base, tools: [tool] } : base
-  const flex = tier?.requested === 'flex'
-  if (flex && !flexTarget(config, tier?.info))
+  const interactions = cache?.mode === 'interactions'
+  if (interactions && (schema || search || tier))
+    throw new ProviderError('이 요청에 캐시 최적화를 사용할 수 없습니다.')
+  const model = config.model.trim()
+  if (!interactions && !model) throw new ProviderError('모델 설정에서 사용할 모델을 선택하세요.')
+  if (!Object.hasOwn(protocols, config.provider)) throw new ProviderError('지원하지 않는 제공자입니다.')
+  const prepare = interactions ? vertexInteractions : protocols[config.provider]
+  const protocol = prepare({
+    config,
+    model,
+    system,
+    schema,
+    usage: !!onUsage,
+    cache,
+    tier,
+    search,
+    // Keep database IDs, timestamps and other local metadata off the wire.
+    messages: messages.map(({ role, content }) => ({ role, content })),
+  })
+  if (tier?.requested === 'flex' && !flexTarget(config, tier.info))
     throw new ProviderError('현재 모델은 Flex를 지원하지 않습니다.')
-  const body = flex
-    ? { ...baseBody, service_tier: 'flex' }
-    : tier && (config.provider === 'openrouter' || config.provider === 'openai')
-      ? { ...baseBody, service_tier: 'default' }
-      : baseBody
-  return request(config, path, body, signal, async (response, abort) => {
-    if (tier && config.provider === 'google') {
-      const header = reportedTier(response.headers.get('x-gemini-service-tier'))
-      if (header) tier.received(header)
-    }
+  return request(config, protocol.path, protocol.body, signal, async (response, abort) => {
+    protocol.onHeaders?.(response.headers)
     let result = ''
     const counts: TokenUsage = {}
     let complete = false
     let finish: MemoryFinish | undefined
-    const router = config.provider === 'openrouter' ? new RouterReply() : undefined
-    const json = response.headers.get('Content-Type')?.includes('application/json')
+    let interrupted = false
+    const json = !!response.headers.get('Content-Type')?.includes('application/json')
     function report(usage: TokenUsage) {
       abort.throwIfAborted()
       if (usage.output !== undefined && usage.reasoning !== undefined) {
@@ -849,59 +492,14 @@ export async function generate(
       }
       if (Object.keys(usage).length) onUsage?.(usage)
     }
-    function consume(packet: Packet) {
+    const stream = { counts, json, report }
+    function consume(packet: unknown) {
       abort.throwIfAborted()
-      if (search?.routerEngine) {
-        const choice = packet?.choices?.[0]
-        search.observeRouter(
-          choice?.delta?.annotations ?? choice?.message?.annotations,
-          packet?.usage?.server_tool_use_details?.web_search_requests,
-        )
-      } else search?.observe(packet?.candidates?.[0]?.groundingMetadata)
-      if (tier) {
-        const actual = reportedTier(
-          config.provider === 'google' ? packet?.usageMetadata?.serviceTier : packet?.service_tier,
-        )
-        if (actual) tier.received(actual)
-      }
-      let part
-      try {
-        if (flex) {
-          const status = Number(packet?.error?.code ?? packet?.choices?.[0]?.error?.code)
-          if (status === 429 || status === 503) throw flexUnavailable(status)
-        }
-        if (packet) router?.inspect(packet)
-        part = extract(config.provider, packet)
-      } catch (error) {
-        // A rejection can still be billed. Only trust counters on the terminal
-        // error itself, never provisional counters from an earlier SSE frame.
-        const choice = packet?.choices?.[0]
-        const terminal =
-          json ||
-          packet?.error ||
-          packet?.type === 'error' ||
-          choice?.error ||
-          choice?.finish_reason ||
-          packet?.promptFeedback?.blockReason ||
-          packet?.candidates?.[0]?.finishReason
-        if (packet && terminal && error instanceof ProviderError) {
-          const rejected: TokenUsage = {}
-          recordUsage(config.provider, rejected, packet)
-          report(rejected)
-        }
-        throw error
-      }
-      const { text, done } = part
-      recordUsage(config.provider, counts, packet)
-      const rawFinish =
-        config.provider === 'google' || config.provider === 'vertex'
-          ? packet.candidates?.[0]?.finishReason
-          : config.provider === 'anthropic'
-            ? (packet.delta?.stop_reason ?? packet.stop_reason)
-            : packet.choices?.[0]?.finish_reason
+      const { text, done, finish: rawFinish } = protocol.consume(packet, stream)
       const reason = memoryFinishReasons.find((item) => item === rawFinish)
+      if (rawFinish && (!reason || reason === 'stop_sequence')) interrupted = true
       if (reason && !outputLimitReached(finish)) finish = reason
-      complete ||= done
+      complete ||= !!done
       if (typeof text === 'string' && text.length) {
         result += text
         onDelta(text)
@@ -909,15 +507,16 @@ export async function generate(
     }
     if (json) {
       // Some compatible servers ignore stream=true and return a single completion.
-      consume((await response.json()) as Packet)
-      complete = true
+      consume(await response.json())
+      if (!protocol.explicitCompletion) complete = true
     } else {
       for await (const data of events(response)) {
         if (data === '[DONE]') {
-          complete = true
+          if (!protocol.explicitCompletion) complete = true
           break
         }
         if (data) consume(JSON.parse(data))
+        if (protocol.explicitCompletion && complete) break
       }
     }
     if (!complete) throw new ProviderError('응답이 끝나기 전에 연결이 끊어졌습니다. 다시 시도하세요.')
@@ -929,18 +528,13 @@ export async function generate(
       return result
     }
     const reachedLimit = outputLimitReached(finish)
-    if (!result.trim() && router) throw router.empty(config.maxTokens, reachedLimit, !!schema, counts)
-    if (!result.trim() && reachedLimit && (config.provider === 'google' || config.provider === 'vertex'))
-      throw new ProviderError(
-        'Gemini가 답변을 쓰기 전에 출력 한도에 도달했습니다. 총 출력 한도를 늘리거나 추론 수준을 낮춰 보세요.',
-      )
-    if (!result.trim() && reachedLimit && config.provider === 'lmstudio') {
-      throw new ProviderError(
-        '답변을 쓰기 전에 출력 한도에 도달했습니다. 채팅방 설정 → 입출력에서 총 출력 한도를 늘리거나 지원 모델의 추론을 끄세요.',
-      )
-    }
+    if (!schema && (reachedLimit || interrupted))
+      config.onIncompleteAnswer?.(reachedLimit ? 'limit' : 'incomplete')
     if (!result.trim())
-      throw new ProviderError('모델이 텍스트를 반환하지 않았습니다. 모델과 최대 출력 토큰을 확인하세요.')
+      throw (
+        protocol.emptyError?.(reachedLimit, counts) ??
+        new ProviderError('모델이 텍스트를 반환하지 않았습니다. 모델과 최대 출력 토큰을 확인하세요.')
+      )
     return result
   })
 }

@@ -2,7 +2,9 @@ import { randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import { isDeepStrictEqual } from 'node:util'
 import type { AnswerSelection, AnswerPreview, MemorySnapshot } from '../../shared/types.ts'
+import { loreCounts, type TokenReceipt } from '../../shared/chat/tokenReceipt.ts'
 import { preserveEdits } from '../chat/pendingMemory.ts'
+import { projectedVariables } from './sessionVariables.ts'
 
 // The ordinary transcript always holds the selected text. Materialize the first
 // version only when a second one is committed, or a member of the pair is edited.
@@ -39,7 +41,7 @@ export function answerPreview(
 ): AnswerPreview {
   const pair = db
     .prepare(
-      `SELECT a.content,a.position,q.id AS input,r.updated,t.body AS assets
+      `SELECT a.content,a.position,q.id AS input,r.updated,r.count,t.body AS assets
     FROM turns a JOIN turns q ON q.room_id=a.room_id AND q.position=a.position-1 AND q.role='user'
     JOIN rooms r ON r.id=a.room_id LEFT JOIN turn_assets t ON t.turn_id=a.id
     WHERE a.id=? AND a.room_id=? AND a.role='assistant'`,
@@ -61,14 +63,25 @@ export function answerPreview(
     if (!row) throw new Error('이 대화에서 해당 답변 버전을 찾을 수 없습니다.')
   }
   const item = row ? selection(row) : current
-  const receipt = db
+  const match = db
     .prepare(
-      `SELECT json_extract(body,'$.model') AS model,json_extract(body,'$.at') AS at
+      `SELECT body
     FROM token_receipts WHERE room_id=? AND json_extract(body,'$.answerVersionId')=?
-    AND json_extract(body,'$.messageId')=? ORDER BY id DESC LIMIT 1`,
+    AND json_extract(body,'$.messageId')=? AND json_extract(body,'$.kind') IN ('chat','retry')
+    AND json_extract(body,'$.failed') IS NOT TRUE AND json_extract(body,'$.detached') IS NOT TRUE
+    ORDER BY id DESC LIMIT 1`,
     )
     .get(roomId, item.id, answerId)
+  const receipt: TokenReceipt | undefined = match && JSON.parse(String(match.body))
+  const variables = db
+    .prepare('SELECT body FROM variable_results WHERE answer_id=? AND version_id=?')
+    .get(answerId, item.id)
+  const variablePreview =
+    item.id !== current.id && Number(pair.position) === Number(pair.count) - 1
+      ? projectedVariables(db, roomId, { answerId, versionId: item.id })
+      : undefined
   return {
+    ...(variablePreview && { variablePreview }),
     updated: Number(pair.updated),
     position: Number(pair.position),
     inputId: String(pair.input),
@@ -77,7 +90,9 @@ export function answerPreview(
       ...item,
       content: row?.content ?? String(pair.content),
       assets: row ? JSON.parse(row.assets) : assets,
-      ...(receipt && { model: String(receipt.model), at: Number(receipt.at) }),
+      ...(receipt && { model: receipt.model, at: receipt.at }),
+      ...(receipt?.loreReport && { lore: loreCounts(receipt.loreReport) }),
+      ...(variables && { variableResult: JSON.parse(String(variables.body)) }),
     },
   }
 }
@@ -108,6 +123,26 @@ export function finishAnswer(db: DatabaseSync, answerId: string, versionId?: str
         )
         .run(randomUUID(), answerId)
   if (!saved.changes) throw new Error('답변 버전을 저장할 수 없습니다.')
+}
+
+// A draft choice is not the recorded turn. Editing it leaves the recorded
+// content, memory and search attribution intact until a subsequent send.
+export function editAlternative(
+  db: DatabaseSync,
+  roomId: string,
+  answerId: string,
+  versionId: string,
+  content: string,
+  assets: AnswerPreview['version']['assets'],
+) {
+  const now = Date.now()
+  const changed = db
+    .prepare(
+      'UPDATE answer_versions SET content=?,assets=?,edited_at=? WHERE id=? AND answer_id=? AND selected=0',
+    )
+    .run(content, JSON.stringify(assets), now, versionId, answerId)
+  if (!changed.changes) throw new Error('변경할 답변을 다시 선택하세요.')
+  db.prepare('UPDATE rooms SET updated=max(updated+1,?) WHERE id=?').run(now, roomId)
 }
 
 export function markEdited(db: DatabaseSync, answerId: string, input: boolean) {

@@ -1,0 +1,16 @@
+.model-favorites-dialog > .row {
+  flex-wrap: wrap;
+}
+.model-favorites-dialog [role='status'].row {
+  color: var(--accent);
+  gap: 5px;
+  font-size: 13px;
+}
+.model-favorites-dialog .pick-shortlist {
+  grid-template-columns: minmax(0, 1fr);
+  overscroll-behavior: contain;
+  padding: 4px;
+}
+.model-favorites-dialog .error {
+  overflow-wrap: anywhere;
+}

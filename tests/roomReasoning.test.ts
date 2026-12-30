@@ -178,3 +178,63 @@ test('room reasoning controls show the inherited value, the active override and 
   s.chat.provider = 'custom'
   assert.doesNotMatch(render(low), /aria-pressed/)
 })
+
+test('quick and detailed reasoning pills expose the same supported choices, override and default', async (t) => {
+  const vite = await createServer({
+    configFile: false,
+    server: { middlewareMode: true, hmr: false, ws: false, watch: null },
+    optimizeDeps: { noDiscovery: true },
+  })
+  t.after(() => vite.close())
+  const { RoomReasoning } = await vite.ssrLoadModule('/src/chat/session/RoomReasoning.tsx')
+  const { setPreference, t: message } = await vite.ssrLoadModule('/src/i18n/index.ts')
+  const s = settings()
+  s.chat.routerReasoning = 1024
+  s.modelCatalog = [{ ...route, info: { routerOptions: ['provider', 'medium', 'high', 'off'] } }]
+  const compare = settings()
+  for (const lang of ['ko', 'en', 'ja']) {
+    setPreference(lang)
+    const names = ['scope.modelDefault', 'common.medium', 'common.high', 'common.turnOff'].map((key) =>
+      message(key),
+    )
+    for (const [reasoning, active] of [
+      [undefined, 0],
+      [low, 0],
+      [{ ...low, level: 'medium' }, 1],
+      [{ ...low, level: 'off' }, 3],
+    ] as const) {
+      for (const compact of [true, false]) {
+        const html = renderToStaticMarkup(
+          createElement(RoomReasoning, {
+            compact,
+            compare: compact ? compare : undefined,
+            settings: s,
+            prefs: { reasoning },
+            edit: () => assert.fail('render modified settings'),
+          }),
+        )
+        assert.doesNotMatch(html, /<select/)
+        assert.ok(html.includes('role="group" aria-label="' + message('session.reasoning.effort') + '"'))
+        const pills = [
+          ...html.matchAll(/<button type="button" aria-pressed="(true|false)">([^<]+)<\/button>/g),
+        ]
+        assert.deepEqual(
+          pills.map(([, , text]) => text),
+          names,
+        )
+        assert.deepEqual(
+          pills.filter(([, pressed]) => pressed === 'true').map(([, , text]) => text),
+          [names[active]],
+        )
+        assert.ok(html.includes('1,024'))
+        if (compact) assert.ok(html.includes(message('scope.newRoom')))
+      }
+    }
+  }
+  s.chat.provider = 'custom'
+  const hidden = renderToStaticMarkup(
+    createElement(RoomReasoning, { settings: s, prefs: { reasoning: low }, compact: true }),
+  )
+  assert.match(hidden, /<details class="sp-section model-unavailable"/)
+  assert.doesNotMatch(hidden, /<button|<select/)
+})

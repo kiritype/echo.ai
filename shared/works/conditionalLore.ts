@@ -137,6 +137,9 @@ function renderConditions(source: string, values: Map<string, string | undefined
     }
     const [op, a, b, c] = args
     if (depth === 0) {
+      // Preserve visible room slots as literal text. They cannot act as conditional operands.
+      if (op === 'variables' && args.length === 2 && typeof a === 'string' && /^[A-Za-z_]\w{0,63}$/.test(a))
+        return 'variables::' + a
       if (args.length === 1 && (op === ':else' || op === '/when')) return op
       if (args.length === 1 && typeof op === 'string' && /^(?:user|char|self)$/i.test(op)) return op
       if (op !== '#when') throw invalid
@@ -181,7 +184,7 @@ function renderConditions(source: string, values: Map<string, string | undefined
     token.lastIndex = start + 2
     const result = expression(0)
     cursor = token.lastIndex
-    if (typeof result === 'string' && /^(?:user|char|self)$/i.test(result)) {
+    if (typeof result === 'string' && result !== ':else' && result !== '/when') {
       if (visible) output.push('{{' + result + '}}')
     } else if (typeof result === 'boolean') {
       if (stack.length >= 64) throw invalid
@@ -201,7 +204,7 @@ function renderConditions(source: string, values: Map<string, string | undefined
   }
   if (stack.length) throw invalid
   const result = output.join('')
-  const plain = result.replace(/\{\{(?:user|char|self)\}\}/gi, '')
+  const plain = result.replace(/\{\{(?:user|char|self|variables::[a-z_]\w{0,63})\}\}/gi, '')
   if (plain.includes('{{') || plain.includes('}}') || /(?:^|\n)[ \t]*@@/.test(result)) throw invalid
   return result
 }
@@ -237,7 +240,7 @@ export function workInstructions(bot: Bot, overrides?: Variables, fields?: Field
   const source = bot.prompt
   if (
     (!bot.imagePack && bot.autoImageKeys === undefined) ||
-    !/\{\{\s*(?:[#/:]|(?!img::)[a-z]+::)|^@@depth\b/im.test(source)
+    !/\{\{\s*(?:[#/:]|(?!img::|variables::)[a-z]+::)|^@@depth\b/im.test(source)
   )
     return { content: source }
   const variables = new Map(promptVariables(source).map((v) => [v.name, v]))

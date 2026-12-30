@@ -1,28 +1,14 @@
 .room-model-fields {
   gap: 6px;
 }
-.room-model-id {
-  display: flex;
-  gap: 4px;
-}
-.room-model-id label {
-  position: relative;
-  display: grid;
-  place-items: center;
-  flex: 0 0 40px;
-  border-radius: 10px;
-  border: 1px solid var(--line);
-  background: var(--surface);
-}
-.room-model-id label:focus-within {
-  outline: 2px solid var(--accent);
-}
-.room-model-id select {
-  position: absolute;
-  inset: 0;
-  height: 100%;
+.room-model-manual summary {
   cursor: pointer;
-  opacity: 0;
+  color: var(--sp-ink);
+  padding: 6px 0;
+  font-size: 13px;
+}
+.room-model-manual .field {
+  margin-block: 6px;
 }
 .room-model-fields :is(select, input) {
   width: 100%;
@@ -379,7 +365,12 @@
   word-break: keep-all;
 }
 .sp-reasoning {
+  container-type: inline-size;
   gap: 7px;
+}
+.quick-field.sp-reasoning {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 3fr);
+  padding-block: 8px;
 }
 .sp-reasoning .sp-row {
   justify-content: space-between;
@@ -388,17 +379,63 @@
 }
 .sp-reasoning .sp-options {
   flex-wrap: wrap;
+  gap: 6px;
+  padding: 0;
+  background: none;
+}
+.quick-field.sp-reasoning .sp-options {
+  justify-content: flex-end;
 }
 .sp-reasoning .sp-options button {
-  flex: 1 0 55px;
-  min-height: 38px;
-  padding: 4px 2px;
+  flex: 0 0 auto;
+  gap: 5px;
+  max-width: 100%;
+  min-width: 44px;
+  min-height: 36px;
+  padding: 6px 11px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  color: var(--text);
+  background: var(--surface);
+  white-space: normal;
 }
-.sp-reasoning .sp-options:has(> :nth-child(5)) button {
-  flex-basis: 30%;
+.sp-reasoning .sp-options button:is(:hover, [aria-pressed='true']) {
+  border-color: var(--sp-coral);
 }
-.sp-reasoning .sp-options:has(> :nth-child(7)) button {
-  flex-basis: 23%;
+.sp-reasoning .sp-options button[aria-pressed='true'] {
+  color: var(--sp-ink);
+  background: var(--tint);
+  box-shadow: none;
+}
+.sp-reasoning .sp-options button[aria-pressed='true']::before {
+  content: '';
+  flex: none;
+  width: 10px;
+  height: 6px;
+  border: solid currentColor;
+  border-width: 0 0 2px 2px;
+  transform: translateY(-1px) rotate(-45deg);
+}
+@container (max-width: 395px) {
+  .quick-field.sp-reasoning > strong,
+  .quick-field.sp-reasoning .sp-options {
+    grid-column: 1 / -1;
+    justify-content: flex-start;
+  }
+}
+@container (max-width: 310px) {
+  .sp-reasoning .sp-options {
+    display: grid;
+    grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+  }
+  .sp-reasoning .sp-options button {
+    padding-inline: 5px;
+  }
+}
+@media (pointer: coarse) {
+  .sp-reasoning .sp-options button {
+    min-height: 44px;
+  }
 }
 .session-panel :is(.sp-link, .sp-section summary) {
   display: flex;

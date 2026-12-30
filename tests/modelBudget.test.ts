@@ -185,6 +185,25 @@ test('rates distinguish unknown and zero, apply cache and reasoning once and pre
   assert.ok(priceLabel({ input: 0, output: 0, request: 0.04 }).includes('요청당 $0.04'))
 })
 
+test('a live dynamic OpenRouter price cannot be replaced with the bundled quote', async (t) => {
+  const model = 'google/gemini-4-carbon'
+  const config: ModelConfig = {
+    provider: 'openrouter',
+    apiKey: 'mock',
+    baseUrl: '',
+    model,
+    maxTokens: 512,
+    temperature: 1,
+  }
+  t.mock.method(globalThis, 'fetch', async () =>
+    Response.json({ data: [{ id: model, pricing: { prompt: '-1', completion: '-1' } }] }),
+  )
+  const [option] = await inspectModels(config)
+  const info = modelInfo({}, config, option)
+  assert.equal(costUsd(info.rates, { input: 20, output: 40 }), undefined)
+  assert.equal(info.rates?.variable, true)
+})
+
 test('provider metadata and final charge use the HTTP response without retaining secrets', async (t) => {
   const config: ModelConfig = {
     apiKey: 'mock',

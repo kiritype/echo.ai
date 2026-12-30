@@ -26,7 +26,7 @@ import {
 import { InspectButton, needsKey, type Catalogs } from './ModelConnections.tsx'
 import { ModelPicker } from './ModelPicker.tsx'
 import { cacheModels, catalogModelId, limits, modelInfo } from '../../../shared/models/modelCatalog.ts'
-import { flexQuote } from '../../../shared/models/serviceTier.ts'
+import { verifiedFlexQuote } from '../../../shared/models/flexAccess.ts'
 import { FlexRate } from '../../shared/ui/FlexRate.tsx'
 import { selectModel, shareMemory, switchAssignment } from '../../../shared/models/modelChoices.ts'
 import { ModelBudget } from './ModelBudget.tsx'
@@ -260,7 +260,7 @@ export function ModelAssignments({
     const info = modelInfo(draft, cfg, selected)
     const levels = modelEffortLevels(cfg, info)
     const thinking = googleThinkingLabel(cfg, info)
-    const flex = flexQuote(cfg, info)
+    const flex = verifiedFlexQuote(draft, cfg, info)
     const { maxInput, maxOutput } = limits(info, cfg.maxTokens)
     const setInput = (n: number) => edit(recording ? { memorySize: n } : { contextSize: n })
     const Icon = recording ? BrainCircuit : MessageSquareText
@@ -397,10 +397,10 @@ export function ModelAssignments({
             </div>
           </>
         )}
-        {!shared && (flex || info.flex) && (
+        {!shared && flex && (
           <div className="ai-quiet stack">
             <FlexRate quote={flex} checkedAt={info.flex?.checkedAt} />
-            {flex && <small>{t('model.status.tierSelection')}</small>}
+            <small>{t('model.status.tierSelection')}</small>
           </div>
         )}
         {recording && selected?.structured === false && (

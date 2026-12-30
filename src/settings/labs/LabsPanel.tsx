@@ -1,6 +1,10 @@
+import { useEffect, useState } from 'react'
 import { t } from '../../i18n/index.ts'
+import { request } from '../../shared/api/api.ts'
+import type { LabEvidence } from '../../../shared/models/labEvidence.ts'
 import { labDefinitions, labValues, type LabId } from '../../../labs/registry.ts'
 import type { Settings } from '../../../shared/types.ts'
+import { SupportedModels } from './SupportedModels.tsx'
 
 const groups = [...new Set(labDefinitions.map((lab) => lab.category))].map((category) => ({
   category,
@@ -9,10 +13,26 @@ const groups = [...new Set(labDefinitions.map((lab) => lab.category))].map((cate
 
 type Props = {
   draft: Settings
+  saved?: Settings
   edit: (change: Pick<Settings, 'labs'>) => void
 }
 
-export function LabsPanel({ draft, edit }: Props) {
+export function LabsPanel({ draft, saved, edit }: Props) {
+  const [evidence, setEvidence] = useState<LabEvidence[] | 'error'>()
+  const [attempt, setAttempt] = useState(0)
+  useEffect(() => {
+    const abort = new AbortController()
+    setEvidence(undefined)
+    request<LabEvidence[]>('labs/evidence', undefined, abort.signal)
+      .then((rows) => {
+        if (!abort.signal.aborted) setEvidence(Array.isArray(rows) ? rows : 'error')
+      })
+      .catch(() => {
+        if (!abort.signal.aborted) setEvidence('error')
+      })
+    return () => abort.abort()
+  }, [attempt])
+
   const values = labValues(draft)
   const set = (id: LabId, enabled: boolean) => edit({ labs: { ...values, [id]: enabled } })
   return (
@@ -26,7 +46,7 @@ export function LabsPanel({ draft, edit }: Props) {
             return (
               <div key={lab.id} className="ai-card stack">
                 <div className="ai-line">
-                  <h3>
+                  <h3 id={id + '-title'}>
                     <label htmlFor={id}>{t(lab.name)}</label>
                   </h3>
                   <span className="spacer" />
@@ -46,6 +66,15 @@ export function LabsPanel({ draft, edit }: Props) {
                 <p className="hint" id={id + '-hint'}>
                   {t(lab.description)}
                 </p>
+                {(lab.id === 'cacheOptimization' || lab.id === 'flex') && (
+                  <SupportedModels
+                    draft={draft}
+                    saved={saved}
+                    feature={lab.id}
+                    evidence={evidence}
+                    retry={() => setAttempt((n) => n + 1)}
+                  />
+                )}
               </div>
             )
           })}

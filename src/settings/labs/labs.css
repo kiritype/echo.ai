@@ -1,0 +1,126 @@
+.labs-group .ai-line {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+}
+.labs-group .ai-line .spacer {
+  display: none;
+}
+.lab-models {
+  border-top: 1px solid var(--line);
+  font-size: 13px;
+  min-width: 0;
+}
+.lab-models > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 44px;
+  color: var(--accent);
+  font-weight: 650;
+  cursor: pointer;
+  list-style: none;
+}
+.lab-models > summary::-webkit-details-marker {
+  display: none;
+}
+.lab-models > summary > span {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 14px;
+  padding: 8px 0;
+}
+.lab-models > summary [role='status'] {
+  color: var(--muted);
+  font-weight: 500;
+}
+.lab-models > summary svg {
+  flex: none;
+}
+.lab-models[open] > summary svg {
+  transform: rotate(180deg);
+}
+.lab-models > p {
+  margin: 8px 0 0;
+}
+.lab-models > button {
+  margin-inline-start: 8px;
+}
+.lab-models > input[type='search'] {
+  width: 100%;
+  margin-top: 10px;
+  min-width: 0;
+}
+.lab-results {
+  max-height: min(25rem, 52vh);
+  overflow: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line) transparent;
+}
+.lab-provider {
+  margin-top: 10px;
+  padding: 12px;
+  border-radius: 10px;
+  background: var(--soft);
+}
+.lab-provider h4,
+.lab-provider ul {
+  font-size: 13px;
+  margin: 0;
+  padding: 0;
+}
+.lab-provider h4 {
+  position: sticky;
+  top: 0;
+  background: var(--soft);
+  padding-block: 5px;
+}
+.lab-provider li {
+  display: flex;
+  align-items: center;
+  gap: 6px 10px;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  padding-block: 8px;
+}
+.lab-provider li + li {
+  border-top: 1px solid var(--line);
+}
+.lab-provider li:last-child {
+  padding-bottom: 2px;
+}
+.lab-provider bdi {
+  font-family: ui-monospace, monospace;
+  line-height: 1.5;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.lab-routes {
+  min-width: 0;
+  display: grid;
+  gap: 6px;
+}
+.lab-routes > div,
+.lab-dates {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+.lab-pending {
+  border-inline-start: 1px solid var(--line);
+  padding-inline-start: 8px;
+}
+.lab-routes > div > span:first-child {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 600px) {
+  .lab-routes {
+    width: 100%;
+  }
+  .lab-models > input[type='search'] {
+    font-size: 16px;
+  }
+}

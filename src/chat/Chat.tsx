@@ -1,17 +1,14 @@
 import { t, useLocale } from '../i18n/index.ts'
-import { continueText } from './continuation.ts'
 import { useState, useEffect, useRef, useLayoutEffect, useMemo } from 'react'
-import { ArrowDown, ArrowUp, BookOpen, BookUser, Users, X } from 'lucide-react'
+import { ArrowDown, ArrowUp, BookOpen, X } from 'lucide-react'
 import {
   completedTurns,
   type Bot,
   type Card,
   type Catalog,
-  type MemorySnapshot,
-  type Prefs,
   type Room,
+  type Settings,
   type Turn,
-  type TurnRecallMode,
 } from '../../shared/types.ts'
 import { SceneStrip } from './session/SceneOverview.tsx'
 import { readingStyle } from '../../shared/chat/reading.ts'
@@ -21,44 +18,29 @@ import { defaultRoomModels, roomSettings } from '../../shared/models/roomModels.
 import { TurnMenu } from './messages/TurnMenu.tsx'
 import { TurnSearch } from './messages/TurnSearch.tsx'
 import { Composer, useChatInput } from './Composer.tsx'
-import { RoomCast } from './session/RoomCast.tsx'
-import { RoomActorDialog } from '../vault/characters/ActorPicker.tsx'
-import { combinedBot, forRoom, toggleCast } from '../../shared/characters/cast.ts'
-import { ContextPreview } from './context/ContextPreview.tsx'
-import { HistoryWarning, RetryPanel } from './messages/RetryPanel.tsx'
+import { useCastEditor } from './session/useCastEditor.tsx'
+import { combinedBot, forRoom } from '../../shared/characters/cast.ts'
+import { useChatSubmission } from './useChatSubmission.tsx'
 import { TokenReceipts } from './context/TokenReceipts.tsx'
 import { DeletedNotice, DeletePair } from './messages/DeletePair.tsx'
-import {
-  request,
-  errorText,
-  ConflictError,
-  HistoryShortfallError,
-  PinShortfallError,
-} from '../shared/api/api.ts'
+import { request, errorText, ConflictError } from '../shared/api/api.ts'
 import { RichText } from '../shared/ui/RichText.tsx'
 import { WidgetChat } from '../widgets/ReactWidget.tsx'
 import { MemoryPanel } from './memory/MemoryPanel.tsx'
-import { mergeGuests, mergeMemory, mergeSession, saveRoomEdit } from './roomDraft.ts'
-import { SessionPanel } from './session/SessionPanel.tsx'
+import { useRoomMemory } from './memory/useRoomMemory.ts'
+import { useRoomEdits } from './useRoomEdits.ts'
+import { SessionPanel, type SessionState } from './session/SessionPanel.tsx'
+import { labEnabled } from '../../labs/registry.ts'
+import { ModelFavoritesDialog } from '../settings/models/ModelFavoritesDialog.tsx'
 import { RoomNameEditor } from './session/RoomNameEditor.tsx'
 import { SessionExport } from './export/SessionExport.tsx'
 import { Modal } from '../shared/ui/Modal.tsx'
 import { ChatHeader } from './ChatHeader.tsx'
-import {
-  setOnceRecall,
-  stopJob,
-  submitJob,
-  useJobResult,
-  useOnceRecall,
-  useRetryDraft,
-  useRoomJob,
-} from '../app/jobs.tsx'
-import { ChatStatus, chatProgress } from './ChatStatus.tsx'
+import { ChatStatus } from './ChatStatus.tsx'
 import { DraftAnswer, MessageList, useMessageActions } from './messages/MessageList.tsx'
-import { VersionDialog } from './messages/AnswerVersions.tsx'
-import { CharacterExclusions } from './messages/CharacterExclusions.tsx'
+import { useAnswerVersions } from './messages/AnswerVersions.tsx'
+import { AnswerHistory } from './messages/AnswerHistory.tsx'
 import { MessageEditor } from './messages/MessageEditor.tsx'
-import { PeopleManager, type PeopleEntry, type PeopleState } from './messages/PeopleManager.tsx'
 import { editPosition } from './messages/readingPosition.ts'
 import { useFullTranscript, useTranscriptData } from './messages/useTranscriptData.ts'
 import { useTranscriptScroll } from './messages/useTranscriptScroll.ts'
@@ -74,6 +56,7 @@ type Props = {
   room: Room
   bot: Card
   library: Catalog
+  saveGlobalSettings: (next: Settings, baseRevision?: string) => Promise<void>
   onDirty?: (dirty: boolean) => void
   onSaving?: (saving: boolean) => void
   change: (room: Room, localUpdate?: 'prefs' | 'job') => void
@@ -86,12 +69,20 @@ type Props = {
 
 // Guidance belongs to the scene, but isn't a synthetic turn for the model.
 // Keep its widget mounted when a user-first room goes from empty to streaming.
-export function RoomIntro({ bot, first }: { bot: Bot; first?: Turn['role'] }) {
+export function RoomIntro({
+  bot,
+  first,
+  showMessageImages,
+}: {
+  bot: Bot
+  first?: Turn['role']
+  showMessageImages?: boolean
+}) {
   if (first === 'assistant') return null
   if (bot.components.some((c) => c.name === 'Guidance'))
     return (
       <section aria-label={t('chat.storyGuidance')}>
-        <RichText content="<Guidance />" bot={bot} />
+        <RichText content="<Guidance />" bot={bot} showMessageImages={showMessageImages} />
       </section>
     )
   if (first) return null
@@ -116,6 +107,7 @@ export function Chat({
   onSaving,
   change,
   showSettings,
+  saveGlobalSettings,
   edit,
   editCast,
   list,
@@ -127,72 +119,94 @@ export function Chat({
   const { prefs, messages } = room
   const turns = useMemo(() => completedTurns(messages), [messages])
   const combined = useMemo(() => combinedBot(bot, prefs), [bot, prefs])
-  const [pendingCast, setPendingCast] = useState<string[]>()
-  const [savingGuest, setSavingGuest] = useState(false)
-  const [castError, setCastError] = useState('')
-  const visibleCast = combined.characters.filter((person) => person.enabled !== false)
-  const off = new Set(pendingCast ?? prefs.disabledCharacterIds)
-  const onCount = visibleCast.filter((person) => !off.has(person.id)).length
   const settings = useMemo(() => roomSettings(library.settings, prefs), [library.settings, prefs])
-  const [peopleState, setPeopleState] = useState<PeopleState>('clean')
-  const [people, showPeople] = useState<PeopleEntry>()
-  const [actorDialog, showActor] = useState<{ guestId?: string }>()
-  const model = settings.chat.model
-  const path = 'rooms/' + room.id
-  const savingCast = !!pendingCast || savingGuest
+  const edits = useRoomEdits(room, change)
+  const { path, update, savePrefs } = edits
+  const savingCast = edits.writing === 'cast'
+  const saving = !!edits.writing
   const [renaming, setRenaming] = useState(false)
   const [exportFormat, setExportFormat] = useState<'pdf' | 'epub'>()
   const renameButton = useRef<HTMLButtonElement>(null)
-  const drawer = useSessionDrawer(savingCast, combined, memoryOutput)
+  const drawer = useSessionDrawer(
+    savingCast,
+    combined,
+    memoryOutput,
+    labEnabled(library.settings, 'sessionVariables', prefs),
+  )
   const { full, panel, tab, docked, closeDrawer, toggleFocus } = drawer
-  const [memory, manage] = useState<'memory' | 'relations'>()
-  const [memoryState, setMemoryState] = useState<'clean' | 'dirty' | 'busy'>('clean')
   const [editDirty, setEditDirty] = useState(false)
   const [editSaving, setEditSaving] = useState(false)
-  function closeMemory() {
-    if (savingRule || memoryState === 'busy') return
-    if (memoryState === 'dirty' && !confirm(t('memory.confirmDiscard'))) return
-    manage(undefined)
-  }
-  const [savingRule, setSavingRule] = useState(false)
-  const once = useOnceRecall(room)
-  const [context, inspect] = useState<boolean | 'retry'>(false)
+  const [favoriteState, setFavoriteState] = useState<SessionState>()
+  const manageFavorites = library.settingsRevision ? () => setFavoriteState('clean') : undefined
   const actions = useMessageActions()
   const { receipt, more, menu, deleting, editing } = actions
+  // A live reply locks transcript writes but still allows room tools.
+  const locked = saving || drawer.hasDraft || renaming
+  const toolsLocked = locked || !!editing
+  const memory = useRoomMemory(edits, toolsLocked)
+  const { state: memoryState, once, updateTurnRecall } = memory
+  const cast = useCastEditor({
+    edits,
+    bot,
+    combined,
+    toolsLocked,
+    remote,
+    editCast,
+    editPersona: () => panel('persona'),
+    openGraph: () => open('relations'),
+  })
+  const peopleState = cast.state
   useLayoutEffect(() => {
-    onDirty?.(drawer.hasDraft || renaming || editDirty || memoryState !== 'clean' || peopleState !== 'clean')
-  }, [onDirty, drawer.hasDraft, renaming, editDirty, memoryState, peopleState])
+    onDirty?.(
+      drawer.hasDraft ||
+        renaming ||
+        editDirty ||
+        memoryState !== 'clean' ||
+        peopleState !== 'clean' ||
+        favoriteState === 'dirty',
+    )
+  }, [onDirty, drawer.hasDraft, renaming, editDirty, memoryState, peopleState, favoriteState])
   useLayoutEffect(() => {
-    onSaving?.(editSaving || memoryState === 'busy' || drawer.panelState === 'busy' || peopleState === 'busy')
+    onSaving?.(
+      editSaving ||
+        memoryState === 'busy' ||
+        drawer.panelState === 'busy' ||
+        peopleState === 'busy' ||
+        favoriteState === 'busy',
+    )
     return () => onSaving?.(false)
-  }, [editSaving, memoryState, drawer.panelState, onSaving, peopleState])
-  const job = useRoomJob(room.id)
-  const streamImages = useStreamImages(room.id, prefs.externalImages !== false, job)
+  }, [editSaving, memoryState, drawer.panelState, onSaving, peopleState, favoriteState])
   const composer = useChatInput(room)
-  const { input, recovery, set, area, popup, pop, error, warn } = composer
-  const [sending, setSending] = useState(false)
-  const retryInput = useRetryDraft(room)
-  const [shortfall, confirmShortfall] = useState<{
-    tokens: number
-    retry: boolean
-    message: string
-    continuation?: string
-    updated: number
-    model: string
-  }>()
+  const { input, recovery, area, popup, pop, error, warn } = composer
+  const versions = useAnswerVersions(room, warn)
+  const { view, history } = versions
   const keepHistory = useRef(false)
-  const result = useJobResult(job, (value) => change(value, 'job'), keepHistory)
-  const [dismissed, dismiss] = useState('')
-  const progress = chatProgress(room, job, result, sending, dismissed)
-  const { activeJob, generating, draft } = progress
-  // Generation owns the transcript, not the room's settings or memory.
-  const saving = savingCast || savingRule
-  const toolsLocked = saving || drawer.hasDraft || renaming || !!editing
-  const busy = generating || composer.pending || saving || drawer.hasDraft || renaming
+  const submission = useChatSubmission({
+    room,
+    bot: combined,
+    settings,
+    composer,
+    versions,
+    locked,
+    editing: !!editing,
+    keepHistory,
+    onCommit: (value) => change(value, 'job'),
+    onSubmit: () => {
+      menu(undefined)
+      scroll()
+    },
+    openOutput: () => panel('output'),
+  })
+  const { progress, retryInput, answerSelection, busy } = submission
+  const { job, generating, draft } = progress
+  const streamImages = useStreamImages(
+    room.id,
+    prefs.showMessageImages !== false && prefs.externalImages !== false,
+    job,
+  )
   useEffect(() => {
     if (more && (more.updated !== room.updated || busy || editing)) menu(undefined)
   }, [more, room.updated, busy, editing])
-  const submitted = useRef(false)
   const external = !runsLocally(settings.chat)
   const {
     search,
@@ -217,7 +231,7 @@ export function Chat({
   // Closing a drawer uncovers the reply without moving it or firing a scroll event.
   const covered = !!tab && !docked
   useReadAnswer(log, room, atLatest && !covered && !renaming && !editing && !draft?.retry)
-  const needHistory = !!(search || memory || exportFormat)
+  const needHistory = !!(search || memory.view || exportFormat)
   const pending = useFullTranscript(!!room.partial && needHistory, data.loadAll)
   useLayoutEffect(() => {
     keepHistory.current = needHistory || !atLatest || !bottom.current
@@ -241,33 +255,9 @@ export function Chat({
     bottom.current = false
     setSearch(undefined)
     menu(undefined)
-    manage(undefined)
+    memory.open(undefined)
     if (!docked) panel(undefined)
     setJump({ index })
-  }
-  async function updateTurnRecall(answerId: string, mode: TurnRecallMode | 'auto') {
-    if (toolsLocked) throw Error(t('chat.waitForTask'))
-    setSavingRule(true)
-    try {
-      await saveRoomEdit(
-        room,
-        { answerId, mode },
-        (target) => update('turn-recall', { answerId, mode, baseUpdated: target.updated }),
-        (fresh) => ({
-          answerId,
-          mode,
-          conflict: fresh.turnRecall?.[answerId] !== room.turnRecall?.[answerId],
-        }),
-        refreshRoom,
-      )
-      if (once.ids.includes(answerId))
-        setOnceRecall(
-          room,
-          once.ids.filter((id) => id !== answerId),
-        )
-    } finally {
-      setSavingRule(false)
-    }
   }
   useEffect(() => {
     function close(e: KeyboardEvent) {
@@ -289,72 +279,17 @@ export function Chat({
     window.addEventListener('keydown', close)
     return () => window.removeEventListener('keydown', close)
   }, [tab, popup, more, search, drawer.panelState, savingCast, full, drawer.wide, drawer.pinned, renaming])
-  async function update(endpoint: string, body: unknown) {
-    change(await request<Room>(path + '/' + endpoint, body))
-  }
-  async function refreshRoom() {
-    const fresh = await request<Room>(path)
-    change(fresh)
-    return fresh
-  }
-  async function saveGuests(next: Bot, original: Prefs) {
-    if (toolsLocked) throw Error(t('chat.waitForTask'))
-    const people = new Set(bot.characters.map((c) => c.id))
-    const images = new Set(bot.images.map((image) => image.id))
-    const patch = {
-      guestCharacters: next.characters.filter((c) => !people.has(c.id)),
-      guestImages: next.images.filter((image) => !images.has(image.id)),
-    }
-    setCastError('')
-    setSavingGuest(true)
-    try {
-      const rebase = (fresh: Room) => mergeGuests(original, patch, fresh.prefs)
-      const current = rebase(room)
-      if (current.conflict) throw Error(t('chat.personChanged'))
-      await saveRoomEdit(
-        room,
-        current,
-        (target, { guestCharacters, guestImages }) =>
-          update('guests', { guestCharacters, guestImages, baseUpdated: target.updated }),
-        rebase,
-        refreshRoom,
-      )
-    } finally {
-      setSavingGuest(false)
-    }
-  }
-  async function savePrefs(prefs: Prefs, title: string, baseUpdated: number) {
-    if (baseUpdated !== room.updated) throw Error(t('chat.settingsChanged'))
-    const draft = { prefs, title }
-    await saveRoomEdit(
-      room,
-      draft,
-      async (target, next) => {
-        const { guestImages, guestCharacters, disabledCharacterIds, ...editable } = next.prefs
-        const scope = target === room && room.partial ? '' : '&chunks=all'
-        const changes = await request<Pick<Room, 'prefs' | 'title' | 'updated' | 'chunks'>>(
-          path + '/prefs?view=changes' + scope,
-          { prefs: editable, title: next.title, baseUpdated: target.updated },
-        )
-        change({ ...target, ...changes }, 'prefs')
-      },
-      (fresh) => mergeSession(room, draft, fresh),
-      refreshRoom,
-    )
-  }
-  async function saveMemory(snapshot: MemorySnapshot, restore = false) {
-    await saveRoomEdit(
-      room,
-      snapshot,
-      (target, { memory, processed }) => update('memory', { memory, processed, baseUpdated: target.updated }),
-      (fresh) => mergeMemory(room, snapshot, fresh, restore),
-      refreshRoom,
-    )
-  }
-  async function branchHere(index: number) {
+  async function branchHere(index: number, target = versions.targetAt(index)) {
     const answerId = room.messageIds?.[index]
     try {
-      branch(await request<Room>(path + '/branch', { count: index + 1, baseUpdated: room.updated, answerId }))
+      branch(
+        await request<Room>(path + '/branch', {
+          count: index + 1,
+          baseUpdated: room.updated,
+          answerId,
+          ...target,
+        }),
+      )
     } catch (e) {
       if (!(e instanceof ConflictError)) throw e
       // Keep the composer mounted and never retry a branch without another selection.
@@ -379,73 +314,6 @@ export function Chat({
       target.scrollIntoView({ block: 'end' })
     })
   }
-  async function togglePeople(ids: string[], enabled: boolean) {
-    if (toolsLocked) return
-    setCastError('')
-    setPendingCast(toggleCast(combined.characters, prefs.disabledCharacterIds, ids, enabled))
-    try {
-      await saveRoomEdit(
-        room,
-        { ids, enabled },
-        async (target) => {
-          const { updated, disabledCharacterIds } = await request<{
-            updated: number
-            disabledCharacterIds: string[]
-          }>(path + '/cast', { ids, enabled, baseUpdated: target.updated })
-          change({ ...target, updated, prefs: { ...target.prefs, disabledCharacterIds } }, 'prefs')
-        },
-        (fresh) => ({
-          ids,
-          enabled,
-          conflict: ids.some(
-            (id) =>
-              !!fresh.prefs.disabledCharacterIds?.includes(id) !== !!prefs.disabledCharacterIds?.includes(id),
-          ),
-        }),
-        refreshRoom,
-      )
-    } catch (e) {
-      setCastError(errorText(e))
-    } finally {
-      setPendingCast(undefined)
-    }
-  }
-  const inspectPerson = (subject?: string) => showPeople({ subject })
-  const castPanel = (
-    <>
-      <div className="room-actors">
-        <button className="secondary" type="button" disabled={toolsLocked} onClick={() => inspectPerson()}>
-          <Users size={15} />
-          {t('chat.showAllPeople')}
-        </button>
-        <button className="secondary" type="button" disabled={toolsLocked} onClick={() => showActor({})}>
-          <BookUser size={15} />
-          {t('library.addFromVault')}
-        </button>
-        <CharacterExclusions
-          room={room}
-          change={change}
-          saving={peopleState === 'busy'}
-          setSaving={(saving) => setPeopleState(saving ? 'busy' : 'clean')}
-          disabled={toolsLocked}
-        />
-      </div>
-      <RoomCast
-        botId={room.botId}
-        inspect={inspectPerson}
-        characters={combined.characters}
-        lore={combined.lore}
-        userName={prefs.userName}
-        guests={prefs.guestCharacters}
-        disabledIds={pendingCast ?? prefs.disabledCharacterIds}
-        locked={toolsLocked}
-        saving={savingCast}
-        error={castError}
-        edit={editCast}
-        toggle={togglePeople}
-      />
-    </>
-  )
   function run(fn: () => Promise<void>) {
     warn('')
     fn().catch((e) => warn(errorText(e)))
@@ -462,113 +330,18 @@ export function Chat({
         warn(t('chat.waitToReopen'))
         return
       }
-      manage(which)
+      memory.open(which)
     }
     if (which === 'rooms') list()
     if (which === 'pdf' || which === 'epub') setExportFormat(which)
-    if (which === 'context') inspect(true)
-  }
-  function sendWidget(text: string) {
-    if (busy || submitted.current || editing) {
-      warn(t('chat.waitForMessageEdit'))
-      return
-    }
-    if (input.trim()) {
-      set(input + '\n\n' + text)
-      area.current?.focus()
-      return
-    }
-    void send(false, text)
-  }
-  async function summarize() {
-    if (busy || editing || submitted.current) return
-    submitted.current = true
-    setSending(true)
-    try {
-      await submitJob(room, 'summary')
-    } finally {
-      submitted.current = false
-      setSending(false)
-    }
-  }
-  async function send(retry = false, message = input, allowNoHistory = false, continuation = false) {
-    if (retry && retryInput.guidance === undefined) return
-    if (continuation && (input.trim() || composer.pending)) return
-    if (busy || submitted.current || editing || (!retry && !message.trim())) return
-    if (!model) {
-      if (!retry && !continuation) set(message)
-      panel('output')
-      return
-    }
-    submitted.current = true
-    setSending(true)
-    warn('')
-    pop(undefined)
-    menu(undefined)
-    scroll()
-    try {
-      await submitJob(room, retry ? 'retry' : 'send', retry ? '' : message, {
-        retryGuidance: retry ? retryInput.guidance : undefined,
-        allowNoHistory,
-        continuation,
-      })
-    } catch (e) {
-      if (e instanceof HistoryShortfallError && !allowNoHistory) {
-        confirmShortfall({
-          tokens: e.historyShortfall,
-          retry,
-          message,
-          continuation: continuation ? message : undefined,
-          updated: room.updated,
-          model,
-        })
-      } else if (e instanceof PinShortfallError) {
-        warn(e)
-      } else {
-        warn(errorText(e))
-      }
-    } finally {
-      submitted.current = false
-      setSending(false)
-    }
+    if (which === 'context') submission.preview()
   }
   return (
     <div
       className={'chat ' + (full ? 'focused' : '') + (docked && tab ? ' with-drawer' : '')}
       data-hide-headers={(!renaming && !tab && headersHidden) || undefined}
     >
-      {people && (
-        <PeopleManager
-          key={room.id}
-          entry={people}
-          room={room}
-          bot={combined}
-          remote={!!remote}
-          locked={toolsLocked}
-          refreshRoom={refreshRoom}
-          onState={setPeopleState}
-          toggle={togglePeople}
-          castError={castError}
-          editWork={editCast}
-          editGuest={(id) => showActor({ guestId: id })}
-          saveGuests={saveGuests}
-          addGuest={() => showActor({})}
-          editPersona={() => panel('persona')}
-          openGraph={() => open('relations')}
-          change={change}
-          close={() => showPeople(undefined)}
-        />
-      )}
-      {actorDialog && (
-        <RoomActorDialog
-          bot={bot}
-          room={room}
-          guestId={actorDialog.guestId}
-          close={() => showActor(undefined)}
-          locked={toolsLocked}
-          save={saveGuests}
-        />
-      )}
+      {cast.dialogs}
       <div className="reading" inert={covered}>
         {renaming ? (
           <RoomNameEditor
@@ -588,7 +361,7 @@ export function Chat({
             renameButton={renameButton}
             rename={() => setRenaming(true)}
             drawer={drawer}
-            cast={{ onCount, total: visibleCast.length, open: () => inspectPerson() }}
+            cast={cast.header}
             locked={toolsLocked}
             searching={!!search}
             toggleSearch={() => setSearch(search ? undefined : 'find')}
@@ -606,7 +379,7 @@ export function Chat({
               start={search}
               disabled={toolsLocked}
               onceIds={once.ids}
-              onOnce={(ids) => setOnceRecall(room, ids)}
+              onOnce={memory.chooseOnce}
               onTurnRecall={updateTurnRecall}
               onJump={jumpToTurn}
               onMatch={setMatch}
@@ -629,10 +402,17 @@ export function Chat({
                   {loading ? t('common.loading') : t('chat.loadEarlier')}
                 </button>
               )}
-              <WidgetChat.Provider value={{ user: prefs.userName, send: sendWidget }}>
-                {highlight.start === 0 && <RoomIntro bot={combined} first={progress.rendered[0]?.role} />}
+              <WidgetChat.Provider value={{ user: prefs.userName, send: submission.sendWidget }}>
+                {highlight.start === 0 && (
+                  <RoomIntro
+                    bot={combined}
+                    first={progress.rendered[0]?.role}
+                    showMessageImages={prefs.showMessageImages}
+                  />
+                )}
                 <MessageList
-                  room={room}
+                  room={view}
+                  versions={versions}
                   bot={combined}
                   progress={progress}
                   busy={busy}
@@ -644,18 +424,7 @@ export function Chat({
                   closePopup={() => pop(undefined)}
                 />
               </WidgetChat.Provider>
-              {atLatest && retryInput.guidance !== undefined && !activeJob && !result.pending && !editing && (
-                <RetryPanel
-                  room={room}
-                  settings={settings}
-                  guidance={retryInput.guidance}
-                  edit={retryInput.edit}
-                  disabled={busy}
-                  openSettings={() => panel('output')}
-                  preview={() => inspect('retry')}
-                  send={() => send(true)}
-                />
-              )}
+              {atLatest && submission.retryPanel}
               {atLatest ? (
                 <DraftAnswer progress={progress} bot={combined} assets={bot.assets} prefs={prefs} />
               ) : (
@@ -705,11 +474,8 @@ export function Chat({
             error={error}
             locked={busy || !!editing}
             panel={panel}
-            retrySummary={() => run(summarize)}
-            close={() => {
-              warn('')
-              dismiss(job?.id ?? '')
-            }}
+            retrySummary={() => run(submission.summarize)}
+            close={submission.dismissNotice}
           />
           {recovery && (
             <div className="error" role="alert">
@@ -738,13 +504,14 @@ export function Chat({
                 title={t('chat.clearOnceSelection')}
                 aria-label={t('chat.clearOnceSelection')}
                 disabled={busy}
-                onClick={() => setOnceRecall(room, [])}
+                onClick={() => memory.chooseOnce([])}
               >
                 <X size={15} />
               </button>
             </div>
           )}
           <Composer
+            manageFavorites={manageFavorites}
             remote={remote}
             room={room}
             editWork={edit}
@@ -758,14 +525,8 @@ export function Chat({
             busy={busy}
             toolsLocked={toolsLocked}
             editing={!!editing}
-            send={(continuation) =>
-              send(false, continuation ? continueText(room.prefs) : input, false, continuation)
-            }
-            stop={(activeJob) =>
-              run(async () => {
-                await stopJob(activeJob)
-              })
-            }
+            send={submission.send}
+            stop={submission.stop}
             open={open}
           />
         </div>
@@ -782,12 +543,14 @@ export function Chat({
           )}
           <div className="session-wrap" inert={renaming}>
             <SessionPanel
+              manageFavorites={manageFavorites}
+              candidate={versions.candidate}
               bot={combined}
               room={room}
               settings={library.settings}
               active={tab}
               setActive={panel}
-              cast={castPanel}
+              cast={cast.panel}
               canPin={drawer.canPin}
               pinned={docked}
               receiptKey={job?.id + ':' + job?.stage}
@@ -798,20 +561,44 @@ export function Chat({
               generating={generating}
               pinnedTurns={{
                 input,
+                answerSelection,
+                selectedText: answerSelection ? view.messages.at(-1)?.content : undefined,
                 loadAll: data.loadAll,
                 onJump: jumpToTurn,
                 onUnpin: (id) => updateTurnRecall(id, 'auto'),
               }}
               onSave={savePrefs}
               onClose={closeDrawer}
-              onSaved={() => {
+              onSaved={(showVariables) => {
                 drawer.setPanelState('clean')
-                if (!docked) panel(undefined)
+                if (showVariables) panel('variables')
+                else if (!docked) panel(undefined)
               }}
               open={open}
             />
           </div>
         </>
+      )}
+      {favoriteState && (
+        <ModelFavoritesDialog
+          library={library}
+          roomSettings={settings}
+          onSave={saveGlobalSettings}
+          close={() => setFavoriteState(undefined)}
+          onState={setFavoriteState}
+          remote={remote}
+        />
+      )}
+      {history && (
+        <AnswerHistory
+          room={room}
+          bot={combined}
+          preview={history}
+          locked={busy || !!editing}
+          show={(ordinal) => versions.browse(history.position, ordinal)}
+          branch={(target) => branchHere(history.position, target)}
+          close={versions.closeHistory}
+        />
       )}
       {editing && (
         <MessageEditor
@@ -822,9 +609,14 @@ export function Chat({
           stale={editing.baseUpdated !== room.updated}
           save={async (content) => {
             const { pos, baseUpdated } = editing
-            if (pos < (room.memoryPosition ?? room.processed) && !confirm(t('chat.confirmEditRewind')))
+            const target = versions.targetAt(pos)
+            if (
+              !target &&
+              pos < (room.memoryPosition ?? room.processed) &&
+              !confirm(t('chat.confirmEditRewind'))
+            )
               return false
-            await update('edit', { pos, content, baseUpdated })
+            await update('edit', { pos, content, baseUpdated, answerSelection: target })
             return true
           }}
           close={(location) => {
@@ -835,30 +627,31 @@ export function Chat({
       )}
       {more && more.updated === room.updated && !busy && !editing && (
         <TurnMenu
-          room={room}
+          room={view}
+          alternative={!!versions.targetAt(more.index)}
           anchor={more}
           onceIds={once.ids}
           external={external}
           close={() => menu(undefined)}
           changeRule={(id, mode) => run(() => updateTurnRecall(id, mode))}
-          changeOnce={(ids) => setOnceRecall(room, ids)}
+          changeOnce={memory.chooseOnce}
           edit={() =>
             actions.modify({
               pos: more.index,
-              content: messages[more.index].content,
+              content: view.messages[more.index].content,
               baseUpdated: room.updated,
-              offset: more.offset ?? editPosition(more.index, messages[more.index].content),
+              offset: more.offset ?? editPosition(more.index, view.messages[more.index].content),
             })
           }
           branch={() => run(() => branchHere(more.index))}
           copy={() =>
             run(async () => {
-              await navigator.clipboard.writeText(messages[more.index].content)
+              await navigator.clipboard.writeText(view.messages[more.index].content)
               actions.copy(more.index)
               setTimeout(() => actions.copy(-1), 1600)
             })
           }
-          remove={() => actions.confirmPair({ room, index: more.index })}
+          remove={() => actions.confirmPair({ room: view, index: more.index })}
         />
       )}
       {exportFormat && (
@@ -874,48 +667,34 @@ export function Chat({
           )}
         </Modal>
       )}
-      {memory && (
+      {memory.view && (
         <Modal
-          title={memory === 'relations' ? t('relationship.personMap') : t('memory.manage')}
+          title={memory.view === 'relations' ? t('relationship.personMap') : t('memory.manage')}
           width={690}
-          close={closeMemory}
+          close={memory.close}
         >
           {pendingTranscript || (
             <MemoryPanel
-              onState={setMemoryState}
+              onState={memory.setState}
               updateIssue={job?.memoryFailure && room.processed < room.count ? progress.issue : undefined}
-              onCancel={closeMemory}
+              onCancel={memory.close}
               room={room}
               bot={forRoom(bot, prefs)}
               settings={settings}
-              relationsOnly={memory === 'relations'}
+              relationsOnly={memory.view === 'relations'}
               onSearch={() => {
-                manage(undefined)
+                memory.open(undefined)
                 if (!docked) panel(undefined)
                 setSearch('list')
               }}
               locked={toolsLocked}
               generating={generating}
-              onSave={saveMemory}
-              onSummarize={summarize}
-              onClose={() => manage(undefined)}
+              onSave={memory.saveMemory}
+              onSummarize={submission.summarize}
+              onClose={() => memory.open(undefined)}
             />
           )}
         </Modal>
-      )}
-      {actions.version && (
-        <VersionDialog
-          room={room}
-          target={actions.version}
-          locked={busy || !!editing}
-          close={() => actions.previewVersion(undefined)}
-          apply={(next) => {
-            bottom.current = true
-            change(next)
-          }}
-          branch={branch}
-          refresh={refreshRoom}
-        />
       )}
       {deleting && (
         <DeletePair
@@ -941,48 +720,12 @@ export function Chat({
           position={receipt === 'room' ? undefined : receipt}
           messageId={receipt === 'room' ? undefined : room.messageIds?.[receipt]}
           answerVersion={
-            receipt === 'room' ? undefined : room.answerVersions?.[room.messageIds?.[receipt] ?? '']
+            receipt === 'room' ? undefined : view.answerVersions?.[room.messageIds?.[receipt] ?? '']
           }
           close={() => actions.showReceipt(undefined)}
         />
       )}
-      {shortfall && (
-        <HistoryWarning
-          tokens={shortfall.tokens}
-          settings={settings}
-          close={() => confirmShortfall(undefined)}
-          openSettings={() => {
-            confirmShortfall(undefined)
-            panel('output')
-          }}
-          proceed={() => {
-            confirmShortfall(undefined)
-            if (
-              room.updated !== shortfall.updated ||
-              model !== shortfall.model ||
-              busy ||
-              editing ||
-              (!shortfall.retry && !shortfall.continuation && input !== shortfall.message) ||
-              (shortfall.continuation && input.trim())
-            ) {
-              warn(t('chat.requestChanged'))
-              return
-            }
-            void send(shortfall.retry, shortfall.continuation ?? input, true, !!shortfall.continuation)
-          }}
-        />
-      )}
-      {context && (
-        <Modal title={t('chat.contextPreview')} width={760} close={() => inspect(false)}>
-          <ContextPreview
-            room={room}
-            bot={combined}
-            settings={settings}
-            input={context === 'retry' ? '' : input}
-            guidance={context === 'retry' ? retryInput.guidance : undefined}
-          />
-        </Modal>
-      )}
+      {submission.dialogs}
     </div>
   )
 }

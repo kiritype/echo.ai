@@ -65,54 +65,46 @@ export function RoomReasoning({
         : undefined,
     })
   }
+  const heading = (
+    <strong>
+      {label}
+      {(!compact || compare) && <ScopeBadge source={modelSource(!!selected, !!prefs.reasoning)} />}
+    </strong>
+  )
+  const options = (
+    <div className="sp-options" role="group" aria-label={label}>
+      <button type="button" aria-pressed={!selected} onClick={() => setLevel()}>
+        {t('scope.modelDefault')}
+      </button>
+      {levels.map((level) => (
+        <button key={level} type="button" aria-pressed={selected === level} onClick={() => setLevel(level)}>
+          {reasoningLabels[level]}
+        </button>
+      ))}
+    </div>
+  )
+  const modelDefault = (
+    <small>
+      {t('session.reasoning.globalPrefix')}
+      {inherited}
+    </small>
+  )
   if (compact)
     return (
-      <label className="quick-field">
-        <strong>
-          {label}
-          {compare && <ScopeBadge source={modelSource(!!selected, !!prefs.reasoning)} />}
-        </strong>
-        <select
-          aria-label={label}
-          value={selected ?? ''}
-          onChange={(e) => setLevel(levels.find((v) => v === e.target.value))}
-        >
-          <option value="">
-            {inherited === reasoningLabels.provider
-              ? t('scope.modelDefault')
-              : t('session.reasoning.globalPrefix') + inherited}
-          </option>
-          {levels.map((level) => (
-            <option key={level} value={level}>
-              {reasoningLabels[level]}
-            </option>
-          ))}
-        </select>
+      <div className="quick-field sp-reasoning">
+        {heading}
+        {options}
+        {inherited !== reasoningLabels.provider && modelDefault}
         {original}
-      </label>
+      </div>
     )
   return (
     <div className="sp-stack sp-reasoning" data-scope-target="reasoning">
       <div className="sp-row">
-        <strong>
-          {label}
-          <ScopeBadge source={modelSource(!!selected, !!prefs.reasoning)} />
-        </strong>
-        <small>
-          {t('session.reasoning.globalPrefix')}
-          {inherited}
-        </small>
+        {heading}
+        {modelDefault}
       </div>
-      <div className="sp-options" role="group" aria-label={t('session.reasoning.effort')}>
-        <button type="button" aria-pressed={!selected} onClick={() => setLevel()}>
-          {t('scope.modelDefault')}
-        </button>
-        {levels.map((level) => (
-          <button key={level} type="button" aria-pressed={selected === level} onClick={() => setLevel(level)}>
-            {reasoningLabels[level]}
-          </button>
-        ))}
-      </div>
+      {options}
       <small>
         {t('session.reasoning.modelScope')}
         {chat.provider === 'google' && levels.includes('minimal')

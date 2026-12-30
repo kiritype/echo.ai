@@ -1,4 +1,4 @@
-import { ChevronDown, Copy, Cpu } from 'lucide-react'
+import { Copy, Cpu } from 'lucide-react'
 import type { ModelConfig, Settings } from '../../../shared/types.ts'
 import { memoryDefaults } from '../../../shared/defaults.ts'
 import { needKey, selectModel, shareMemory } from '../../../shared/models/modelChoices.ts'
@@ -17,7 +17,8 @@ import { reasoningLabels } from '../../shared/ui/reasoningLabels.ts'
 import { RouterReasoningField } from '../../settings/models/ModelAssignments.tsx'
 import { RouteReview } from '../QuickModels.tsx'
 import { Disclosure, Slider, Toggle } from './SessionControls.tsx'
-import { copyRoomModels, modelTemperature, roomChoices } from './roomModelEdits.ts'
+import { copyRoomModels, modelTemperature } from './roomModelEdits.ts'
+import { ManageFavorites, RoomModelChoice } from './RoomModelChoice.tsx'
 import type { RoomSettingsEditor } from './sessionTypes.ts'
 import { ScopeBadge } from './ScopeBadge.tsx'
 
@@ -57,6 +58,7 @@ export function RoomModels({
   edit,
   link,
   defaults,
+  manageFavorites,
 }: RoomSettingsEditor & { defaults: Settings }) {
   const s = connectedSettings(settings)
   const base = connectedSettings(defaults)
@@ -77,35 +79,37 @@ export function RoomModels({
     const model = s[role]
     const connection = s.connections.find((c) => c.id === model.connectionId)
     const label = role === 'chat' ? t('model.picker.chatModel') : t('common.memoryAndRelationships')
-    const choices = connection ? roomChoices(s, base, [connection]) : []
     return (
       <div className="sp-stack room-model-fields" data-scope-target={role + 'Model'}>
-        <label className="field">
-          {label}
-          <select
-            value={connection?.id ?? ''}
-            onChange={(event) =>
-              assign(
-                selectModel(s, role, {
-                  connectionId: event.target.value,
-                  model: '',
-                }),
-              )
-            }
-          >
-            {!connection && (
-              <option value="" disabled>
-                {t('model.picker.missingConnection')}
-              </option>
-            )}
-            {s.connections.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.name}
-              </option>
-            ))}
-          </select>
-        </label>
-        <div className="room-model-id">
+        <strong>{label}</strong>
+        <RoomModelChoice settings={s} role={role} label={label} assign={assign} />
+        <details className="room-model-manual">
+          <summary>{t('model.assignment.enterModelId')}</summary>
+          <label className="field">
+            {t('setup.step.connection')}
+            <select
+              value={connection?.id ?? ''}
+              onChange={(event) =>
+                assign(
+                  selectModel(s, role, {
+                    connectionId: event.target.value,
+                    model: '',
+                  }),
+                )
+              }
+            >
+              {!connection && (
+                <option value="" disabled>
+                  {t('model.picker.missingConnection')}
+                </option>
+              )}
+              {s.connections.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))}
+            </select>
+          </label>
           <input
             aria-label={label + ' · ' + t('model.assignment.enterModelId')}
             disabled={!connection}
@@ -127,40 +131,17 @@ export function RoomModels({
               )
             }
           />
-          {!!choices.length && connection && (
-            <label title={t('common.allModels')}>
-              <ChevronDown size={16} aria-hidden="true" />
-              <select
-                aria-label={label + ' · ' + t('common.allModels')}
-                value={choices.some((c) => c.model === model.model) ? model.model : ''}
-                onChange={(event) =>
-                  assign(
-                    selectModel(s, role, {
-                      connectionId: connection.id,
-                      model: event.target.value,
-                    }),
-                  )
-                }
-              >
-                <option value="" disabled>
-                  {t('common.chooseModel')}
-                </option>
-                {choices.map((c) => (
-                  <option key={c.model} value={c.model}>
-                    {c.model}
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
-        </div>
+        </details>
       </div>
     )
   }
   return (
     <>
-      <div className="sp-label">
-        {t('scope.fixedModels')} <ScopeBadge />
+      <div className="sp-label quick-title">
+        <span>
+          {t('scope.fixedModels')} <ScopeBadge />
+        </span>
+        <ManageFavorites manageFavorites={manageFavorites} />
       </div>
       <div className="sp-card sp-stack room-models">
         {unbound && (

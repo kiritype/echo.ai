@@ -16,8 +16,19 @@ test('cache totals compare only paired reported inputs and weight hit rate by to
   ])
   assert.deepEqual(stats.read, { tokens: 13_000, count: 3 })
   assert.deepEqual(stats.write, { tokens: 17, count: 2 })
-  assert.deepEqual(stats.hit, { tokens: 12_000, input: 30_000, count: 2 })
+  assert.deepEqual(stats.hit, { tokens: 12_000, input: 30_000, count: 2, requestsWithRead: 1 })
+  assert.deepEqual(stats.excluded, { missing: 3, empty: 0, invalid: 0 })
   assert.deepEqual(stats.saved, { usd: 0.0456, count: 2 })
+})
+
+test('a one percent token hit rate can come from one hit in two measured requests', () => {
+  const { hit, excluded } = summarizeCache([
+    { usage: { input: 10_000, cacheRead: 200 } },
+    { usage: { input: 10_000, cacheRead: 0 } },
+    { usage: { input: 10_000 } },
+  ])
+  assert.deepEqual(hit, { tokens: 200, input: 20_000, count: 2, requestsWithRead: 1 })
+  assert.deepEqual(excluded, { missing: 1, empty: 0, invalid: 0 })
 })
 
 test('savings use only request-time cache price differences, including the premium for writes', () => {
@@ -50,6 +61,7 @@ test('unknown cache rates, conditional prices and unreported paid writes cannot 
   assert.deepEqual(zero.saved, { usd: 0, count: 1 })
   assert.deepEqual(zero.read, { tokens: 0, count: 1 })
   assert.deepEqual(zero.write, { tokens: 0, count: 1 })
+  assert.deepEqual(zero.hit, { tokens: 0, input: 10_000, count: 1, requestsWithRead: 0 })
 })
 
 test('zero input and inconsistent cache counters never yield a misleading percentage', () => {
@@ -57,8 +69,12 @@ test('zero input and inconsistent cache counters never yield a misleading percen
     { usage: { input: 0, cacheRead: 0 } },
     { usage: { input: 12, cacheRead: 8, cacheWrite: 8 }, rates },
     { usage: { input: 10, cacheRead: -1 }, rates },
+    { usage: { cacheRead: 1.5 }, rates },
+    { usage: { input: Number.NaN }, rates },
+    { usage: { input: 10, cacheRead: 0, cacheWrite: Number.POSITIVE_INFINITY }, rates },
   ])
-  assert.equal(stats.hit.count, 0)
+  assert.deepEqual(stats.hit, { tokens: 0, input: 0, count: 0, requestsWithRead: 0 })
+  assert.deepEqual(stats.excluded, { missing: 0, empty: 1, invalid: 5 })
   assert.equal(stats.read.count, 1)
   assert.equal(stats.write.count, 0)
   assert.equal(stats.saved.count, 0)

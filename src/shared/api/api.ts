@@ -2,6 +2,13 @@ import { defaultMessage } from '../../../shared/i18n.ts'
 import { localizeMessage } from '../../i18n/index.ts'
 import type { Room } from '../../../shared/types.ts'
 
+export type AnswerTarget = {
+  inputId: string
+  answerId: string
+  expectedVersionId: string
+  versionId: string
+}
+
 // Preview and generation share the same target. A blank instruction still
 // means regenerate, while undefined is an ordinary new message.
 export function answerRequest(
@@ -10,12 +17,14 @@ export function answerRequest(
   guidance?: string,
   onceIds?: string[],
   continuation = false,
+  answerSelection?: AnswerTarget,
 ) {
   const retry = guidance !== undefined
   const target = retry && room.messageIds?.at(-1)
   return {
     content: retry ? '' : content,
     ...(!retry && continuation && { continuation: true }),
+    ...(!retry && answerSelection && { answerSelection }),
     retry,
     retryMessageId: retry ? room.messageIds?.at(-1) : undefined,
     ...(target && room.answerVersions?.[target] && { retryVersionId: room.answerVersions[target].id }),

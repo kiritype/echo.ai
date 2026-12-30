@@ -163,6 +163,39 @@ test('desktop and mobile share cards, selected work sessions and management acti
   assert.match(details, /작품 삭제/)
 })
 
+test('the library distinguishes an opening, a turn and the chosen version without guessing old branches', async (t) => {
+  const vite = await createServer({
+    configFile: false,
+    server: { middlewareMode: true, hmr: false, ws: false, watch: null },
+    optimizeDeps: { noDiscovery: true },
+  })
+  t.after(() => vite.close())
+  const { Library } = await vite.ssrLoadModule('/src/library/Library.tsx')
+  const { setPreference } = await vite.ssrLoadModule('/src/i18n/index.ts')
+  const points = [undefined, { turn: 0 }, { turn: 2 }, { turn: 2, ordinal: 1, total: 3 }]
+  const state = {
+    ...library,
+    settings: { chat: { model: 'example' } },
+    rooms: points.map((branchPoint, index) => ({ ...rooms[0], id: String(index), branchPoint })),
+  }
+  for (const [lang, expected] of [
+    ['en', 'Turn 2 · Reply 1/3'],
+    ['ja', '2ターン目 · 返答 1/3'],
+    ['ko', '2턴 · 답변 1/3'],
+  ]) {
+    setPreference(lang)
+    const html = renderToStaticMarkup(
+      createElement(Library, { ...all, library: state, jobs: [], tab: 'rooms' }),
+    )
+    assert.ok(html.includes(expected))
+    if (lang === 'ko') {
+      assert.match(html, /분기 당시 3번째 메시지/)
+      assert.match(html, /첫 장면에서 분기/)
+      assert.match(html, /2턴에서 분기/)
+    }
+  }
+})
+
 test('new chats lock the chosen work only on a work entry point and the inline persona is independent', async (t) => {
   const vite = await createServer({
     configFile: false,

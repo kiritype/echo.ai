@@ -8,6 +8,7 @@ import {
   inputLabels,
   summarizeReceipts,
   type InputParts,
+  type RoomReceipt,
   type TokenReceipt,
 } from '../../../shared/chat/tokenReceipt.ts'
 import type { AnswerSelection, MemoryChanges, Rates, Room } from '../../../shared/types.ts'
@@ -427,9 +428,23 @@ function hitRate(ratio?: number) {
 
 function CacheUsage({ entries, compact = false }: { entries: TokenReceipt[]; compact?: boolean }) {
   const { detail, money } = useCostDisplay()
-  const { read, write, hit, saved } = summarizeCache(entries)
-  if (!read.count && !write.count)
-    return compact ? null : <div className="receipt-caption">{t('context.cache.missingUsage')}</div>
+  const { read, write, hit, excluded, saved } = summarizeCache(entries)
+  const reasons = [
+    excluded.missing && t('context.cache.missingCounts', number(excluded.missing)),
+    excluded.empty && t('context.cache.emptyInput', number(excluded.empty)),
+    excluded.invalid && t('context.cache.invalidCounts', number(excluded.invalid)),
+  ].filter(Boolean)
+  const omissions = reasons.length ? t('context.cache.excluded', reasons.join(' · ')) : undefined
+  if (!read.count && !write.count) {
+    return (
+      <div className="receipt-caption">
+        {excluded.missing === entries.length
+          ? t('context.cache.missingUsage')
+          : t('context.cache.hitRate', hitRate())}
+        {omissions && <div>{omissions}</div>}
+      </div>
+    )
+  }
 
   const coverage = (n: number) =>
     n < entries.length ? t('context.receipt.sampleRatio', number(n), number(entries.length)) : ''
@@ -440,17 +455,25 @@ function CacheUsage({ entries, compact = false }: { entries: TokenReceipt[]; com
   return (
     <div className={compact ? 'receipt-cache compact' : 'receipt-cache'}>
       <div className="receipt-cache-rate">
-        <b>
-          {t('context.cache.hitRate', hitRate(ratio))}
-          {hit.count ? coverage(hit.count) : ''}
-        </b>
+        <b>{t('context.cache.hitRate', hitRate(ratio))}</b>
         {!compact && ratio !== undefined && (
           <span className="receipt-meter" aria-hidden="true">
             <i style={{ width: ratio * 100 + '%' }} />
           </span>
         )}
       </div>
-      <div>{t('context.cache.readAndWrite', tokens(read), tokens(write))}</div>
+      {hit.count > 0 && (
+        <div className="receipt-cache-counts">
+          <span>{t('context.cache.hitTokens', number(hit.tokens), number(hit.input))}</span>
+          <span>{t('context.cache.hitRequests', number(hit.requestsWithRead), number(hit.count))}</span>
+        </div>
+      )}
+      {omissions && <div>{omissions}</div>}
+      <div>
+        {hit.count && hit.count === read.count
+          ? t('context.cache.write', tokens(write))
+          : t('context.cache.readAndWrite', tokens(read), tokens(write))}
+      </div>
       <div>
         {saved.count ? (
           <>
@@ -478,6 +501,7 @@ function ModelTotals({ entries }: { entries: TokenReceipt[] }) {
       entry.model,
       entry.requestedTier,
       entry.serviceTier,
+      entry.cacheOptimization,
     ])
     const group = models.get(key)
     if (group) group.push(entry)
@@ -507,6 +531,9 @@ function ModelTotals({ entries }: { entries: TokenReceipt[] }) {
               {(first.requestedTier || first.serviceTier) && (
                 <span className="receipt-tier">{tierLabel(first)}</span>
               )}
+              {first.cacheOptimization === 'interactions' && (
+                <span className="receipt-tier">{t('context.cache.interactions')}</span>
+              )}
             </div>
             <div>
               {t('context.receipt.inputTokens', count('input'))}
@@ -524,6 +551,14 @@ function ModelTotals({ entries }: { entries: TokenReceipt[] }) {
   )
 }
 
+function receiptVersion(version: NonNullable<RoomReceipt['replyVersion']>) {
+  const label = t('context.receipt.replyVersion', version.ordinal, version.total)
+  if (!version.status) return label
+  const status =
+    version.status === 'confirmed' ? t('context.receipt.confirmedVersion') : t('context.receipt.savedVersion')
+  return label + ' · ' + status
+}
+
 export function ReceiptDetails({
   entries,
   aggregate = entries.length > 1,
@@ -532,7 +567,7 @@ export function ReceiptDetails({
   linkedMemory,
   openLinked,
 }: {
-  entries: TokenReceipt[]
+  entries: RoomReceipt[]
   aggregate?: boolean
   expandLore?: boolean
   roomId?: string
@@ -557,8 +592,14 @@ export function ReceiptDetails({
           <>
             {kinds()[single.kind]} · {providerName(single.provider)} · <b>{single.model}</b>
             {t('context.receipt.outputLimit', number(single.maxTokens))}
+            {single.replyVersion && (
+              <span className="receipt-tier">{receiptVersion(single.replyVersion)}</span>
+            )}
             {(single.requestedTier || single.serviceTier) && (
               <span className="receipt-tier">{tierLabel(single)}</span>
+            )}
+            {single.cacheOptimization === 'interactions' && (
+              <span className="receipt-tier">{t('context.cache.interactions')}</span>
             )}
           </>
         ) : (
@@ -695,14 +736,14 @@ export function ReceiptDetails({
   )
 }
 
-function ReceiptList({
+export function ReceiptList({
   entries,
   roomId,
   position,
   messageId,
   answerVersion,
 }: {
-  entries: TokenReceipt[]
+  entries: RoomReceipt[]
   roomId: string
   position?: number
   messageId?: string
@@ -718,7 +759,7 @@ function ReceiptList({
             entry.kind !== 'memory' &&
             !!messageId &&
             entry.messageId === messageId &&
-            (!answerVersion || (!answerVersion.edited && entry.answerVersionId === answerVersion.id)),
+            (!answerVersion || entry.answerVersionId === answerVersion.id),
         )
   const [selection, select] = useState(original)
   if (!entries.length)
@@ -757,14 +798,19 @@ function ReceiptList({
                       entry.position + 1,
                       entry.kind === 'memory' ? t('context.receipt.throughMessage') : '',
                     )}
+            {entry.replyVersion && ' · ' + receiptVersion(entry.replyVersion)}
             {(entry.requestedTier || entry.serviceTier) && ' · ' + tierLabel(entry)}
             {entry.searchChat && t('context.receipt.searchSuffix')}
+            {entry.cacheOptimization === 'interactions' && ' · ' + t('session.cache.optimization')}
             {' · ' + dates.format(entry.at) + ' · ' + providerName(entry.provider) + ' · ' + entry.model}
           </option>
         ))}
       </select>
       {position !== undefined && !selected && original < 0 && (
         <p className="hint">{t('context.receipt.missingReceiptFallback')}</p>
+      )}
+      {selected && selection === original && (answerVersion?.edited || answerVersion?.priorInput) && (
+        <p className="hint">{t('context.receipt.beforeEdit')}</p>
       )}
       <ReceiptDetails
         key={selection}
@@ -793,11 +839,11 @@ export function ReceiptContent({
   messageId?: string
   answerVersion?: AnswerSelection
 }) {
-  const [entries, setEntries] = useState<TokenReceipt[]>()
+  const [entries, setEntries] = useState<RoomReceipt[]>()
   const [error, setError] = useState('')
   useEffect(() => {
     let active = true
-    request<TokenReceipt[]>('rooms/' + roomId + '/receipts')
+    request<RoomReceipt[]>('rooms/' + roomId + '/receipts?view=versions')
       .then((data) => {
         if (active) setEntries(data)
       })

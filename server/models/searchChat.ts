@@ -1,5 +1,6 @@
 import type { TokenReceipt } from '../../shared/chat/tokenReceipt.ts'
 import type { SearchPrice } from '../../shared/models/reference.ts'
+import type { Provider } from '../../shared/models/config.ts'
 import { sourceUrl, type RouterSearchEngine, type SearchAttribution } from '../../shared/models/searchChat.ts'
 
 export type GroundingMetadata = {
@@ -57,11 +58,13 @@ export class SearchChat {
     if (typeof html === 'string' && html.trim() && html.length <= 65536) this.suggestions = html
   }
 
-  attribution(): SearchAttribution | undefined {
-    if (!this.sources.size && !this.suggestions) return
+  attribution(provider: Provider): SearchAttribution | undefined {
+    // Omit only the display markup. It may be the sole evidence of a search in usage().
+    const suggestions = provider === 'vertex' ? undefined : this.suggestions
+    if (!this.sources.size && !suggestions) return
     return {
       sources: Array.from(this.sources, ([uri, title]) => ({ uri, title })),
-      suggestions: this.suggestions,
+      ...(suggestions && { suggestions }),
     }
   }
 

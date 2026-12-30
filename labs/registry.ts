@@ -1,8 +1,16 @@
+import { cacheOptimization } from './cacheOptimization/definition.ts'
+import { flex } from './flex/definition.ts'
 import { namesakes } from './namesakes/definition.ts'
+import { sessionVariables } from './sessionVariables/definition.ts'
 import type { LabDefinition } from './types.ts'
 
 // The order here is also the order on the settings screen. Keep IDs stable across releases.
-const registered = [namesakes] as const satisfies readonly LabDefinition[]
+const registered = [
+  namesakes,
+  cacheOptimization,
+  flex,
+  sessionVariables,
+] as const satisfies readonly LabDefinition[]
 export type LabId = (typeof registered)[number]['id']
 export const labDefinitions: readonly (LabDefinition & { id: LabId })[] = registered
 export type LabValues = Record<LabId, boolean>

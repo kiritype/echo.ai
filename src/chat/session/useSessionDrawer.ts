@@ -11,7 +11,8 @@ const pinKey = 'echo-pin-room-settings'
 const tabKey = 'echo-room-panel-tab'
 const pinWidth = '(min-width: 1050px)'
 
-export function initialTab(bot: Bot, saved: string | null): SessionTab {
+export function initialTab(bot: Bot, saved: string | null, variables = false): SessionTab {
+  if (saved === 'variables' && variables) return saved
   if (saved === 'scene' || saved === 'receipts') return saved
   if (saved === 'quick') return 'quick'
   if (saved && Object.hasOwn(roomTabs, saved)) return saved as RoomTab
@@ -19,11 +20,13 @@ export function initialTab(bot: Bot, saved: string | null): SessionTab {
   return bot.components.some((component) => component.name === name) ? 'scene' : 'quick'
 }
 
-export function useSessionDrawer(savingCast: boolean, bot: Bot, memoryOutput = false) {
+export function useSessionDrawer(savingCast: boolean, bot: Bot, memoryOutput = false, variables = false) {
   const [full, focus] = useState(false)
   const [wide, setWide] = useState(() => matchMedia(pinWidth).matches)
   const [pinned, setPinned] = useState(() => readDevicePreference(pinKey) !== 'false')
-  const [lastTab, remember] = useState<SessionTab>(() => initialTab(bot, readDevicePreference(tabKey)))
+  const [lastTab, remember] = useState<SessionTab>(() =>
+    initialTab(bot, readDevicePreference(tabKey), variables),
+  )
   const [tab, setTab] = useState<SessionTab | undefined>(() =>
     memoryOutput ? 'memoryOutput' : wide && pinned ? lastTab : undefined,
   )

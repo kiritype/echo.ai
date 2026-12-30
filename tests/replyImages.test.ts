@@ -74,15 +74,14 @@ test('a rejected earlier deletion keeps the image while deleting the last turn r
   assert.equal(savedImage(store.db, answerId, 0), undefined)
 })
 
-test('the relay ignores client URLs, returns just the image and stops serving removed answers', async (t) => {
-  const { store, room, reply, user } = fixture(t)
+async function relay(
+  t: TestContext,
+  store: Store,
+  reply: string,
+  load: Parameters<typeof registerReplyImages>[2],
+) {
   const app = express()
-  const calls: string[] = []
-  registerReplyImages(app, store.db, async (source) => {
-    calls.push(source)
-    if (source !== picture) throw Error('sensitive upstream detail')
-    return { type: 'image/webp', data: Buffer.from('test bytes') }
-  })
+  registerReplyImages(app, store.db, load)
   const server = app.listen(0, '127.0.0.1')
   t.after(() => {
     server.close()
@@ -90,8 +89,57 @@ test('the relay ignores client URLs, returns just the image and stops serving re
   await once(server, 'listening')
   const address = server.address()
   assert.ok(address && typeof address !== 'string')
-  const get = (slot: string) =>
+  return (slot: string) =>
     fetch('http://127.0.0.1:' + address.port + '/api/reply-images/' + reply + '/' + slot)
+}
+
+test('a versioned image uses only that answer and slot, including while previewing an older version', async (t) => {
+  const { store, room, reply } = fixture(t)
+  assert.equal(savedImage(store.db, reply, 0, reply), picture)
+  store.replaceAnswer(room, { role: 'assistant', content: '![](' + second + ')' }, {})
+  const updated = store.room(room.id)
+  const selected = updated.answerVersions![reply].id
+  store.replaceAfter(room.id, updated.count, [
+    { role: 'user', content: '다음 장면' },
+    { role: 'assistant', content: answer },
+  ])
+  const other = store.room(room.id)
+  store.replaceAnswer(other, { role: 'assistant', content: answer }, {})
+  const current = store.room(room.id)
+  const unrelated = current.answerVersions![current.messageIds!.at(-1)!].id
+  const calls: string[] = []
+  let disable = false
+  const get = await relay(t, store, reply, async (source) => {
+    calls.push(source)
+    if (disable) store.savePrefs(current, current.title, { ...current.prefs, externalImages: false })
+    return { type: 'image/webp', data: Buffer.from('test bytes') }
+  })
+  assert.equal((await get('0')).status, 200)
+  assert.equal((await get('0?version=' + selected)).status, 200)
+  assert.equal((await get('0?version=' + reply + '&url=https://other.invalid/')).status, 200)
+  assert.equal((await get('1?version=' + reply)).status, 200)
+  assert.equal((await get('1?version=' + selected)).status, 404)
+  for (const id of ['', 'unknown', randomUUID(), unrelated, selected + '&version=' + reply])
+    assert.equal((await get('0?version=' + id)).status, 404)
+  assert.deepEqual(calls, [second, second, picture, second])
+  assert.deepEqual(store.room(room.id), current)
+
+  // Disable during the download. Its response and all subsequent requests must be blocked.
+  disable = true
+  assert.equal((await get('0?version=' + reply)).status, 404)
+  for (const slot of ['0?version=' + reply, '0?version=' + selected, '0'])
+    assert.equal((await get(slot)).status, 404)
+  assert.deepEqual(calls, [second, second, picture, second, picture])
+})
+
+test('the relay ignores client URLs, returns just the image and stops serving removed answers', async (t) => {
+  const { store, room, reply, user } = fixture(t)
+  const calls: string[] = []
+  const get = await relay(t, store, reply, async (source) => {
+    calls.push(source)
+    if (source !== picture) throw Error('sensitive upstream detail')
+    return { type: 'image/webp', data: Buffer.from('test bytes') }
+  })
   const res = await get('0?url=https://other.invalid/')
   assert.equal(res.status, 200)
   assert.equal(res.headers.get('Content-Type'), 'image/webp')
