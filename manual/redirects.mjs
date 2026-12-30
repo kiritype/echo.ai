@@ -41,6 +41,10 @@ export const redirects = {
   },
   settings: {
     ...vault,
+    실험실: 'labs',
+    '모델-기능': 'labs#모델-기능',
+    '세션-변수': 'labs#세션-변수',
+    '동명이인-구분': 'labs#동명이인-구분',
     '처리-현황': 'library#처리-현황',
   },
 }
