@@ -99,9 +99,19 @@ test('web search rejects unsupported routes and structured generations before se
   assert.equal(attempted.mock.callCount(), 0)
 })
 
+test('Vertex omits suggestions from display even when they are the only evidence of search', () => {
+  const search = new SearchChat()
+  const suggestions = '<div>Google</div>'
+  search.observe({ searchEntryPoint: { renderedContent: suggestions } })
+  assert.equal(search.attribution('vertex'), undefined)
+  assert.equal(search.searched, true)
+  assert.deepEqual(search.usage(searchChatPrice(config)), { billing: 'query', unitUsd: 0.014 })
+  assert.deepEqual(search.attribution('google'), { sources: [], suggestions })
+})
+
 test('grounding sources are bounded HTTPS links and query evidence is never treated as a definitive bill', () => {
   const meta = new SearchChat()
-  assert.equal(meta.attribution(), undefined)
+  assert.equal(meta.attribution('google'), undefined)
   assert.equal(meta.usage(searchChatPrice(config)!).queries, 0)
   const rejected = [
     'http://example.org/',
@@ -115,7 +125,7 @@ test('grounding sources are bounded HTTPS links and query evidence is never trea
   for (const uri of rejected) assert.equal(sourceUrl(uri), undefined)
   const web = { uri: 'https://example.org/one', title: 'one' }
   meta.observe({ groundingChunks: [...rejected.map((uri) => ({ web: { uri } })), { web }, { web }] })
-  assert.deepEqual(meta.attribution()?.sources, [web])
+  assert.deepEqual(meta.attribution('google')?.sources, [web])
   assert.equal(meta.usage(searchChatPrice(config)!).queries, undefined)
   const second = { web: { uri: 'https://example.org/two' } }
   meta.observe({
@@ -128,8 +138,8 @@ test('grounding sources are bounded HTTPS links and query evidence is never trea
     webSearchQueries: ['Z'],
     searchEntryPoint: { renderedContent: 'x'.repeat(65537) },
   })
-  assert.equal(meta.attribution()?.sources.length, 2)
-  assert.equal(meta.attribution()?.suggestions, '<div>Google</div>')
+  assert.equal(meta.attribution('google')?.sources.length, 2)
+  assert.equal(meta.attribution('google')?.suggestions, '<div>Google</div>')
   assert.deepEqual(meta.usage(searchChatPrice(config)!), { billing: 'query', queries: 2, unitUsd: 0.014 })
   assert.deepEqual(meta.usage(searchChatPrice({ ...config, model: 'gemini-2.5-flash-lite' })!), {
     billing: 'request',

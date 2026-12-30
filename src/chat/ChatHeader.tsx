@@ -50,7 +50,7 @@ export function ChatHeader({
 }: Props) {
   const { tab, panel, panelState, full, toggleFocus, savingCast, hasDraft, closeDrawer } = drawer
   const { onCount, total } = cast
-  const settingsOpen = !!tab && tab !== 'scene' && tab !== 'receipts'
+  const settingsOpen = !!tab && tab !== 'scene' && tab !== 'receipts' && tab !== 'variables'
   return (
     <div className="chat-head row">
       <button

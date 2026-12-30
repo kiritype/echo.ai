@@ -1,4 +1,6 @@
 import type { ModelConfig, ModelOption, Settings } from '../../shared/types.ts'
+import { catalogModelId } from '../../shared/models/modelCatalog.ts'
+import { appliedFeatures, featureProvider } from '../../shared/models/reference.ts'
 import { flexProvider, flexTarget, type FlexInfo } from '../../shared/models/serviceTier.ts'
 import { googleFlex } from './googleFlex.ts'
 import { openaiFlex } from './openaiFlex.ts'
@@ -145,15 +147,43 @@ export function createFlexCatalog() {
   }
 
   function validate(next: Settings, saved: Settings) {
-    const prior = new Map(saved.modelCatalog?.map((e) => [key(e.connectionId, e.model), e.info.flex]))
+    const prior = new Map<string, FlexInfo>()
+    for (const { connectionId, model, info } of saved.modelCatalog ?? []) {
+      const flex = info.flex
+      if (flex) prior.set(key(connectionId, catalogModelId({ provider: flex.provider, model })), flex)
+    }
+    const seen = new Set<string>()
     for (const entry of next.modelCatalog ?? []) {
       const c = next.connections?.find((c) => c.id === entry.connectionId)
       const provider = c && flexProvider(c)
-      const last = prior.get(key(entry.connectionId, entry.model))
-      const observed = provider && lookups.get(key(provider, entry.connectionId))?.verified.get(entry.model)
-      const verified = (entry.info.flex && observed) || (last?.provider === provider && last)
+      const model = provider ? catalogModelId({ provider, model: entry.model }) : entry.model
+      const id = key(entry.connectionId, model)
+      seen.add(id)
+      const last = prior.get(id)
+      const observed = provider && lookups.get(key(provider, entry.connectionId))?.verified.get(model)
+      const verified =
+        ((entry.info.flex || observed?.supported === false) && observed) ||
+        (last?.provider === provider && last)
       if (verified) entry.info.flex = verified
       else delete entry.info.flex
+    }
+    // Older editors may omit the model list. Retain a provider veto for any
+    // otherwise eligible route until a new lookup supersedes it.
+    for (const c of next.connections ?? []) {
+      const provider = featureProvider(c)
+      if (!provider) continue
+      for (const grant of appliedFeatures(next.featureCatalog).flex) {
+        if (grant.provider !== provider) continue
+        const id = key(c.id, grant.model)
+        if (seen.has(id)) continue
+        const last = prior.get(id)
+        const observed: FlexInfo | undefined = lookups.get(key(provider, c.id))?.verified.get(grant.model)
+        const denied: FlexInfo | undefined = observed?.supported === false ? observed : last
+        if (denied?.provider !== provider || denied.supported) continue
+        const entries = (next.modelCatalog ??= [])
+        if (entries.length >= 3000) throw Error('모델 목록을 다시 조회하세요.')
+        entries.push({ connectionId: c.id, model: grant.model, info: { flex: denied } })
+      }
     }
   }
   return { refresh, validate }

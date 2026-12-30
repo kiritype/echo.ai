@@ -1,10 +1,24 @@
 import { DatabaseSync } from 'node:sqlite'
 import { isDeepStrictEqual } from 'node:util'
-import { captureAnswer, finishAnswer, pageSelections, manualReplay } from './answerVersions.ts'
+import { SaveConflict } from './saveConflict.ts'
+import { answerPreview, captureAnswer, finishAnswer, pageSelections, manualReplay } from './answerVersions.ts'
+import {
+  copyAlternative,
+  copyVariables,
+  recordEdit,
+  recordResult,
+  restoreVariables,
+  variableHistory,
+  variablePage,
+  variableStart,
+} from './sessionVariables.ts'
+import type { SessionVariables, VariableResult } from '../../shared/chat/sessionVariables.ts'
 import { randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import type {
+  AnswerPreview,
+  AnswerSelection,
   Bot,
   Card,
   CardSummary,
@@ -20,7 +34,7 @@ import type {
   Turn,
   TurnRecallMode,
 } from '../../shared/types.ts'
-import { loreCounts, type TokenReceipt } from '../../shared/chat/tokenReceipt.ts'
+import { loreCounts, type RoomReceipt, type TokenReceipt } from '../../shared/chat/tokenReceipt.ts'
 import { renderNames, type NameRange } from '../../shared/chat/names.ts'
 import { lastPreview } from '../../shared/chat/preview.ts'
 import { characterNameKey, completedTurns, defaultPrompts, type RoomSelection } from '../../shared/types.ts'
@@ -78,13 +92,30 @@ import {
 import { sceneStatus } from '../../shared/chat/sceneStatus.ts'
 import { widgetInputs } from '../../shared/widgets/widgetParser.ts'
 import { linkAnswer, roomReceipts } from '../chat/turnReceipts.ts'
+import { forgetReplacedRoutes, readEvidence, recordEvidence, recoverEvidence } from './labEvidence.ts'
 import type { SearchAttribution } from '../../shared/models/searchChat.ts'
 import { lastPair } from '../../shared/chat/conversationPair.ts'
 import { activeModel } from '../../shared/models/modelRoutes.ts'
 import { limits, modelInfo } from '../../shared/models/modelCatalog.ts'
 
 const roomColumns = `id,bot_id AS botId,parent_id AS parentId,parent_position AS parentPosition,title,updated,last,count,
+   (SELECT body FROM branch_points WHERE room_id=rooms.id) AS branchJson,
    (SELECT version_id FROM unread_answers WHERE room_id=rooms.id) AS unreadVersion`
+
+type RoomInfoRow = Omit<RoomInfo, 'branchPoint'> & { branchJson: string | null }
+function roomInfo({ branchJson, ...info }: RoomInfoRow): RoomInfo {
+  return branchJson ? { ...info, branchPoint: JSON.parse(branchJson) } : info
+}
+
+function branchPoint(source: Room, position: number, alternative?: AnswerSelection): RoomInfo['branchPoint'] {
+  if (source.messages[position]?.role !== 'assistant') return
+  if (position === 0) return { turn: 0 }
+  if (source.messages[position - 1]?.role !== 'user') return
+  const id = source.messageIds?.[position]
+  const version = alternative ?? (id && source.answerVersions?.[id])
+  const turn = completedTurns(source.messages, position + 1)
+  return version && version.total > 1 ? { turn, ordinal: version.ordinal, total: version.total } : { turn }
+}
 
 function initialLibrary(filename: string | null): Bot[] {
   if (!filename) return []
@@ -323,7 +354,7 @@ type TurnScope = {
   continuations?: Room['continuations']
 }
 
-export class SaveConflict extends Error {}
+export { SaveConflict }
 
 // Persona and unregistered relationship endpoints both lack a cast ID. Keep
 // literal history intact, but never let a rename claim someone else's records.
@@ -389,7 +420,7 @@ export class Store {
       this.db.exec('PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;')
       backupBeforeUpgrade(this.db)
       this.transaction(() => {
-        initializeDatabase(this.db)
+        const { newEvidence } = initializeDatabase(this.db)
         const saved = this.db.prepare('SELECT body FROM config WHERE id=1').get()
         if (saved) {
           const stored = JSON.parse(String(saved.body)) as StoredSettings
@@ -412,6 +443,7 @@ export class Store {
         // Legacy slots can use distinct keys at one URL. Restore them before
         // resolving connection IDs, without storing credentials in the rooms.
         loadCredentials?.(this)
+        if (newEvidence) recoverEvidence(this.db, this.settings)
         // Pin all pre-0.1.7 rooms before the first global edit, even unopened ones.
         this.db
           .prepare(
@@ -454,6 +486,7 @@ export class Store {
       } else syncProfile(this.db, settings)
       const stored: StoredSettings = forStorage(settings)
       if (settings.interval === legacyInterval) stored.explicitInterval = true
+      forgetReplacedRoutes(this.db, this.settings, settings)
       this.db.prepare('INSERT OR REPLACE INTO config VALUES(1,?)').run(stringify(stored))
       this.onSettings?.(settings)
       this.settings = settings
@@ -525,9 +558,9 @@ export class Store {
             favorite: Boolean(row.favorite),
             updated: Number(row.updated),
           }))
-    const rooms = this.db
-      .prepare(`SELECT ${roomColumns} FROM rooms ORDER BY updated DESC`)
-      .all() as RoomInfo[]
+    const rooms = (
+      this.db.prepare(`SELECT ${roomColumns} FROM rooms ORDER BY updated DESC`).all() as RoomInfoRow[]
+    ).map(roomInfo)
     if (compact) {
       const titles = new Map(bots.map((bot) => [bot.id, bot.title]))
       // Read the whole last message only if the stored prefix may have cut off markup.
@@ -640,13 +673,17 @@ export class Store {
   }
   // Receipts describe calls made in this room. Replacing an answer does not
   // refund its tokens, and a branch does not bill its parent's calls again.
-  receipts(id: string): TokenReceipt[] {
-    return roomReceipts(this.db, id)
+  receipts(id: string, options?: { includeVersions?: boolean }): RoomReceipt[] {
+    return roomReceipts(this.db, id, options)
+  }
+  labEvidence() {
+    return readEvidence(this.db)
   }
   saveReceipt(roomId: string, receipt: TokenReceipt) {
     return this.write(() => {
       const linked = linkAnswer(this.db, roomId, receipt)
       this.db.prepare('INSERT INTO token_receipts(room_id,body) VALUES(?,?)').run(roomId, stringify(linked))
+      recordEvidence(this.db, this.settings, linked)
       if (!linked.failed && linked.kind !== 'memory' && linked.messageId && linked.answerVersionId)
         this.db
           .prepare('INSERT OR REPLACE INTO unread_answers(room_id,answer_id,version_id) VALUES(?,?,?)')
@@ -687,6 +724,7 @@ export class Store {
       stored && rows.flatMap((row) => (stored.has(row.id) ? [[row.id, stored.get(row.id)]] : []))
     const answerVersions = pageSelections(this.db, id, start, end)
     const page = {
+      ...variablePage(this.db, id, start, end),
       ...(answerVersions && { answerVersions }),
       messages: rows.map(({ role, content }) => ({ role, content })),
       messageIds: rows.map((row) => row.id),
@@ -771,9 +809,9 @@ export class Store {
   private readRoom(id: string, recent: boolean): RecentRoom {
     const row = this.db
       .prepare(`SELECT ${roomColumns},prefs,summary,processed FROM rooms WHERE id=?`)
-      .get(id) as (RoomInfo & { prefs: string; summary: string; processed: number }) | undefined
+      .get(id) as (RoomInfoRow & { prefs: string; summary: string; processed: number }) | undefined
     if (!row) throw new Error('채팅방을 찾을 수 없습니다.')
-    const { summary, prefs, ...info } = row
+    const { summary, prefs, processed, ...metadata } = row
     // Read roles without pulling earlier transcript text, snapshots or chunk bodies into JS.
     const roles =
       recent && row.count > pageMessages
@@ -796,27 +834,32 @@ export class Store {
       .prepare('SELECT pos FROM versions WHERE owner=? AND pos>=0 ORDER BY id DESC LIMIT 1')
       .get('room:' + id)
     const saved = readPrefs(String(prefs))
+    const edits = variableHistory(this.db, id)
     const last = rows.at(-1)
     const selected = last && page.answerVersions?.[last.id]
-    const latest = selected?.edited
-      ? undefined
-      : this.db
-          .prepare(
-            `SELECT body FROM token_receipts
+    const latest = this.db
+      .prepare(
+        `SELECT body FROM token_receipts
       WHERE room_id=? AND json_extract(body,'$.kind') IN ('chat','retry')
       AND (? IS NULL OR json_extract(body,'$.answerVersionId')=?)
       AND json_extract(body,'$.detached') IS NOT TRUE
       AND json_extract(body,'$.failed') IS NOT TRUE ORDER BY id DESC LIMIT 1`,
-          )
-          .get(id, selected?.id ?? null, selected?.id ?? null)
+      )
+      .get(id, selected?.id ?? null, selected?.id ?? null)
     const receipt: TokenReceipt | undefined = latest && JSON.parse(String(latest.body))
-    const visible = receipt?.usage.visible ?? receipt?.estimatedVisible
+    // Edits preserve the version's generation inputs, but its output count no longer describes the text.
+    const visible = selected?.edited ? undefined : (receipt?.usage.visible ?? receipt?.estimatedVisible)
     const memory = readMemory(this.db, id, String(summary))
+    const resolved = page.variableInputs
+    const chunkRows = resolved
+      ? rows.map((row) => (resolved[row.id] !== undefined ? { ...row, content: resolved[row.id] } : row))
+      : rows
     const previousScene = start
       ? this.previousScene(id, row.botId, start, page.messages, saved.openingNames)
       : undefined
     return {
-      ...info,
+      ...roomInfo(metadata),
+      processed,
       ...page,
       ...(earlierRoles && { earlierRoles }),
       ...(previousScene && { previousScene }),
@@ -830,8 +873,9 @@ export class Store {
         ? {}
         : { lastAnswerTokens: { count: visible, estimated: receipt?.usage.visible === undefined } }),
       memory,
-      chunks: readChunks(rows, memory, saved.prefs.summaryLength, earlierRoles.split('u').length - 1),
+      chunks: readChunks(chunkRows, memory, saved.prefs.summaryLength, earlierRoles.split('u').length - 1),
       ...saved,
+      ...(edits.length && { variableHistory: edits }),
       ...(rules.length ? { turnRecall: Object.fromEntries(rules.map((r) => [r.answer_id, r.mode])) } : {}),
       memoryPosition: Number(revision?.pos ?? row.processed),
     }
@@ -865,6 +909,47 @@ export class Store {
   beforeAnswer(room: Room, pos: number) {
     return manualReplay(this.db, room.id, pos)(this.at(room, pos))
   }
+  variableStart(room: Room, pos: number) {
+    return variableStart(this.db, room.id, pos)
+  }
+  saveVariableResult(id: string, before: SessionVariables, result: VariableResult, sentInput?: string) {
+    this.write(() => recordResult(this.db, id, before, result, sentInput))
+  }
+  copyVariableAlternative(source: Room, id: string, position: number, version: string) {
+    this.write(() => copyAlternative(this.db, source.id, id, position, version))
+  }
+  selectAnswer(room: Room, version: AnswerPreview['version']) {
+    // Preferences and memory may be edited while a model is running. Reuse
+    // those edits, but never replace a different or newly edited last pair.
+    if (!this.roomUnchanged(room)) {
+      const current = this.room(room.id)
+      const pair = lastPair(room)
+      if (
+        !pair ||
+        !isDeepStrictEqual(lastPair(current), pair) ||
+        !isDeepStrictEqual(current.messages.slice(-2), room.messages.slice(-2)) ||
+        !isDeepStrictEqual(answerPreview(this.db, room.id, pair.answerId, version.id).version, version)
+      )
+        throw new SaveConflict('대화가 변경되었습니다. 다시 확인해 주세요.')
+    }
+    return this.replaceAnswer(
+      room,
+      { role: 'assistant', content: version.content },
+      { copied: { [room.count - 1]: version.assets } },
+      version.id,
+    )
+  }
+  previewSelection(room: Room, version: AnswerPreview['version']) {
+    // Reuse the actual rewind, including guest cleanup, chunk invalidation and
+    // manual edits. Only the resulting snapshot escapes this synchronous scope.
+    this.db.exec('SAVEPOINT preview_selection')
+    try {
+      this.selectAnswer(room, version)
+      return this.room(room.id)
+    } finally {
+      this.db.exec('ROLLBACK TO preview_selection; RELEASE preview_selection')
+    }
+  }
   // The job commits this together with the receipt. A selection makes no call
   // and changes the selected row without creating another candidate.
   replaceAnswer(room: Room, answer: Turn, scope: TurnScope, versionId?: string) {
@@ -879,6 +964,7 @@ export class Store {
       this.replaceAfter(room.id, pos, [answer], scope)
       this.db.prepare('DELETE FROM unread_answers WHERE room_id=?').run(room.id)
       finishAnswer(this.db, pair.answerId, versionId)
+      restoreVariables(this.db, room.id)
       const after = this.room(room.id)
       // Rebase on the cleaned state so removed guests cannot regain stale IDs.
       const restored = replay(after)
@@ -897,11 +983,19 @@ export class Store {
     }
     return this.write(() => this.insertRoom(bot, undefined, 0, options))
   }
-  create(bot: Bot, source?: Room, count = 0): Room {
-    return this.write(() => this.insertRoom(bot, source, count))
+  create(bot: Bot, source?: Room, count = 0, alternative?: AnswerSelection): Room {
+    return this.write(() => this.insertRoom(bot, source, count, {}, alternative))
   }
-  private insertRoom(bot: Bot, source: Room | undefined, count: number, selection: RoomSelection = {}): Room {
-    if (source && (source.botId !== bot.id || count < 0 || count > source.count))
+  private insertRoom(
+    bot: Bot,
+    source: Room | undefined,
+    parentPosition: number,
+    selection: RoomSelection = {},
+    alternative?: AnswerSelection,
+  ): Room {
+    // An alternative ends at the same answer, but only the preceding prefix shares memory.
+    const count = alternative ? parentPosition - 1 : parentPosition
+    if (source && (source.botId !== bot.id || count < 0 || parentPosition > source.count))
       throw new Error('분기할 작품이나 대화 위치를 확인하세요.')
     const id = randomUUID()
     const prefs = source?.prefs ?? initialPrefs(this.settings, this.db, selection, bot.roomDefaults)
@@ -930,11 +1024,12 @@ export class Store {
         id,
         bot.id,
         source?.id ?? null,
-        source ? count : null,
+        source ? parentPosition : null,
         title,
         Date.now(),
         stringify({
           ...prefs,
+          sessionVariables: undefined, // Rebuild only from this branch's history.
           openingNames,
           formerPersonas: source ? [...this.formerPersonaNames(source.id)] : undefined,
           excludedAutoNames: source ? [...excludedNames(this.db, source.id)] : undefined,
@@ -948,6 +1043,10 @@ export class Store {
     )
     writeMemory(this.db, id, memory)
     if (source) {
+      copyVariables(this.db, source.id, id, count)
+      const point = branchPoint(source, parentPosition - 1, alternative)
+      if (point)
+        this.db.prepare('INSERT INTO branch_points(room_id,body) VALUES(?,?)').run(id, stringify(point))
       copyChunks(this.db, id, source, original.memory, memory.memory)
       // Branches have fresh IDs. Only copied answers inherit a rule, independently of the parent.
       this.db
@@ -1001,7 +1100,7 @@ export class Store {
         )
         .run((last?.content ?? '').slice(0, 160), Date.now(), id, room.updated, count)
       if (!changed.changes) throw new Error('대화가 변경되었습니다. 채팅방을 다시 열어 주세요.')
-      roomReceipts(this.db, id, answerId)
+      roomReceipts(this.db, id, { deletingAnswer: answerId })
       const removed = this.db
         .prepare(
           `DELETE FROM turns WHERE room_id=? AND ((id=? AND position=? AND role='user')
@@ -1009,6 +1108,8 @@ export class Store {
         )
         .run(id, inputId, pos, answerId, pos + 1)
       if (removed.changes !== 2) throw new Error('삭제할 대화를 다시 선택하세요.')
+      this.db.prepare('UPDATE variable_edits SET position=? WHERE room_id=? AND position>?').run(pos, id, pos)
+      restoreVariables(this.db, id)
       this.showSources(id, answerId)
       const invalidated = this.db
         .prepare('UPDATE versions SET pos=-1 WHERE owner=? AND pos>?')
@@ -1090,12 +1191,21 @@ export class Store {
     if (room.prefs.userName !== prefs.userName) checkRoomCast(this.bot(room.botId), prefs)
     const updated = Math.max(Date.now(), room.updated + 1)
     this.write(() => {
+      const sessionVariables = prefs.sessionVariables ?? room.prefs.sessionVariables
+      if (
+        !this.roomUnchanged(room) &&
+        (sessionVariables || this.roomSettings(room.id).prefs.sessionVariables)
+      )
+        throw new SaveConflict('대화가 변경되었습니다. 다시 확인해 주세요.')
+      if (sessionVariables && !isDeepStrictEqual(room.prefs.sessionVariables, sessionVariables))
+        recordEdit(this.db, room.id, updated, room.prefs.sessionVariables, sessionVariables)
       const former = this.formerPersonaNames(room.id)
       if (room.prefs.userName !== prefs.userName)
         renamePersona(this.db, room.id, room.prefs.userName, prefs.userName, former)
       const excluded = excludedNames(this.db, room.id)
       const saved = {
         ...prefs,
+        sessionVariables,
         guestCharacters: keepGuestEdits(room.prefs, prefs, excluded),
         excludedAutoNames: excluded.size ? [...excluded] : undefined,
         openingNames: room.openingNames,

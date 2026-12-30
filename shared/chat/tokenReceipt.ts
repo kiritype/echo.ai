@@ -20,6 +20,7 @@ export const inputLabels = {
   characters: 'common.character',
   lore: 'common.lorebook',
   room: 'usage.roomInstructions',
+  variables: 'usage.sessionVariables',
   persona: 'common.persona',
   memory: 'usage.storyMemory',
   recall: 'usage.recalledChunks',
@@ -31,8 +32,9 @@ export const inputLabels = {
 export type InputParts = Record<keyof typeof inputLabels, number>
 
 // Request-time metadata only. Don't retain prompts, matched text or lore bodies here.
-export type LoreTrigger = 'always' | 'input' | 'history' | 'opening' | 'state' | 'inverse'
+export type LoreTrigger = 'always' | 'input' | 'history' | 'opening' | 'state' | 'inverse' | 'session'
 export type LoreExclusion =
+  | 'sessionCondition'
   | 'loreBudget'
   | 'context'
   | 'group'
@@ -68,6 +70,7 @@ export function emptyInputParts(): InputParts {
     system: 0,
     work: 0,
     room: 0,
+    variables: 0,
     characters: 0,
     lore: 0,
     persona: 0,
@@ -121,6 +124,7 @@ export type RecallReport = {
 }
 
 export type TokenReceipt = {
+  cacheOptimization?: 'interactions'
   searchChat?: {
     queries?: number
     unitUsd?: number
@@ -169,6 +173,12 @@ export type TokenReceipt = {
   estimatedInput: number
   estimatedVisible?: number
   inputParts?: InputParts
+}
+
+// Version numbers and selection can change after generation. They belong to
+// the room's receipt view, never to the stored usage record.
+export type RoomReceipt = TokenReceipt & {
+  replyVersion?: { ordinal: number; total: number; status?: 'saved' | 'confirmed' }
 }
 
 export function summarizeReceipts(entries: TokenReceipt[]) {

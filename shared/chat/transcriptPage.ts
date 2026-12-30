@@ -15,6 +15,8 @@ export type TranscriptPage = Pick<
   | 'searchAttributions'
   | 'continuations'
   | 'answerVersions'
+  | 'variableResults'
+  | 'variableInputs'
 > & { start: number }
 export type RecentRoom = Room & { earlierRoles?: string; previousScene?: { index: number; content: string } }
 
@@ -61,6 +63,8 @@ export function withPage(room: ReadingRoom, page: TranscriptPage): ReadingRoom {
   next.messageIds.splice(start, messages.length, ...messageIds)
   if (page.turnAssets) next.turnAssets = { ...room.turnAssets, ...page.turnAssets }
   if (page.answerVersions) next.answerVersions = { ...room.answerVersions, ...page.answerVersions }
+  if (page.variableResults) next.variableResults = { ...room.variableResults, ...page.variableResults }
+  if (page.variableInputs) next.variableInputs = { ...room.variableInputs, ...page.variableInputs }
   if (page.continuations) next.continuations = { ...room.continuations, ...page.continuations }
   if (page.searchAttributions)
     next.searchAttributions = { ...room.searchAttributions, ...page.searchAttributions }

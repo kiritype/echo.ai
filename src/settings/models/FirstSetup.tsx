@@ -337,7 +337,9 @@ function Tutorial({
     pending(true)
     report('')
     try {
-      await saveSettings(tutorialPayload(saved, draft, options, confirmed), revision)
+      const payload = tutorialPayload(saved, draft, options, confirmed)
+      if (catalog?.reference?.features) payload.featureCatalog = catalog.reference.features
+      await saveSettings(payload, revision)
       setConnection(undefined)
       go(3)
     } catch (e) {

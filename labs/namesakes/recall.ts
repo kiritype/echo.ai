@@ -1,5 +1,5 @@
 import { characterNameKey as normalize } from '../../shared/types.ts'
-import type { Hit, Person } from '../../server/memory/recallPeople.ts'
+import type { NamesakeHit, RecallPerson } from '../../shared/characters/namesakeMemory.ts'
 
 // Only apply a description of a job when a namesake's registered roles or
 // aliases support it. A bare object elsewhere in the scene isn't an identity.
@@ -30,7 +30,7 @@ const roles: [RegExp, RegExp][] = [
   [/지질학/u, /지질학|(?:암석|지층).{0,5}(?:조사|연구)/u],
 ]
 
-function describedBy(draft: string, name: string, group: Person[], aliases: Map<string, string[]>) {
+function describedBy(draft: string, name: string, group: RecallPerson[], aliases: Map<string, string[]>) {
   const index = draft.indexOf(name)
   if (index < 0) return []
   const prefix =
@@ -49,11 +49,11 @@ function describedBy(draft: string, name: string, group: Person[], aliases: Map<
 // identified by one unique noun, even when an honorific follows it.
 export function namesakeRecall(
   draft: string,
-  people: readonly Person[],
+  people: readonly RecallPerson[],
   names: Set<string>,
   mentioned: (text: string, keys: Set<string>) => Set<string>,
 ) {
-  const groups = new Map<string, Person[]>()
+  const groups = new Map<string, RecallPerson[]>()
   const keys = new Set(names)
   const aliases = new Map<string, string[]>()
   for (const person of people) {
@@ -109,7 +109,7 @@ export function namesakeRecall(
   }
   // When labels are missing from the question, do not guess between different
   // actors inside the same narrow similarity band. Recency cannot break an identity tie.
-  function resolveTies(sorted: Hit[]) {
+  function resolveTies(sorted: readonly NamesakeHit[]) {
     for (const group of groupsToChoose) {
       if (group.target) continue
       let first: number | undefined
@@ -133,7 +133,7 @@ export function namesakeRecall(
     const actors = new Set([...terms].map((word) => group.distinctive.get(word)).filter(Boolean))
     return actors.size === 1 && actors.has(group.target)
   }
-  const allows = (hit: Hit) => {
+  const allows = (hit: NamesakeHit) => {
     const ids = hit.record.characterIds ?? []
     for (const group of groupsToChoose) {
       if (!ids.some((id) => group.ids.has(id))) {

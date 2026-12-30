@@ -5,13 +5,15 @@ import { ArrowUpRight, ChevronDown, ChevronRight, Pin, PinOff } from 'lucide-rea
 import { pairAt } from '../../../shared/chat/conversationPair.ts'
 import { runsLocally } from '../../../shared/models/modelRoutes.ts'
 import type { Context, Settings } from '../../../shared/types.ts'
-import { errorText } from '../../shared/api/api.ts'
+import { errorText, type AnswerTarget } from '../../shared/api/api.ts'
 import { useContextEstimate } from '../../shared/hooks/useContextEstimate.ts'
 import { Modal } from '../../shared/ui/Modal.tsx'
 import { useFullTranscript } from './useTranscriptData.ts'
 import type { ReadingRoom } from '../../../shared/chat/transcriptPage.ts'
 
 export type PinnedTurnActions = {
+  answerSelection?: AnswerTarget
+  selectedText?: string
   loadAll: (signal: AbortSignal) => Promise<void>
   input: string
   onJump: (inputIndex: number) => void
@@ -103,6 +105,8 @@ function LoadedPins(props: Props) {
 
 export function PinnedTurnList({
   room,
+  answerSelection,
+  selectedText,
   settings,
   input,
   context,
@@ -165,52 +169,58 @@ export function PinnedTurnList({
           {error}
         </p>
       )}
-      {pins.reverse().map(({ turn, pos, answerId, entry }) => (
-        <article key={answerId} className="panel pin-pair" aria-label={t('chat.turn', number(turn))}>
-          <div className="pin-heading">
-            <strong>{t('chat.turn', number(turn))}</strong>
-            {entry && (
-              <small>
-                {entry.outcome === 'history'
-                  ? t('chat.includedInRecent')
-                  : entry.outcome === 'included'
-                    ? t('chat.fullTextIncluded')
-                    : t('chat.notIncluded')}
-                {entry.originalTokens !== undefined &&
-                  t('chat.tokenEstimateSuffix', number(entry.originalTokens))}
-              </small>
-            )}
-          </div>
-          <div className="pin-actions">
-            <button type="button" disabled={disabled} onClick={() => onJump(pos)}>
-              <ArrowUpRight size={15} />
-              {t('chat.jumpToMessage')}
-            </button>
-            <button type="button" disabled={disabled} onClick={() => unpin(answerId)}>
-              <PinOff size={14} />
-              {saving === answerId ? t('chat.unpinning') : t('common.unpin')}
-            </button>
-          </div>
-          <details>
-            <summary aria-label={t('chat.fullTurn', number(turn))}>
-              <span className="pin-teaser">
-                <span>{room.messages[pos].content.slice(0, 120)}</span>
-                <span>{room.messages[pos + 1].content.slice(0, 120)}</span>
-              </span>
-              <span className="pin-collapse">{t('chat.collapseFullText')}</span>
-              <ChevronDown size={15} />
-            </summary>
-            <p>
-              <b>{t('chat.self')}</b>
-              {room.messages[pos].content}
-            </p>
-            <p>
-              <b>{t('common.reply')}</b>
-              {room.messages[pos + 1].content}
-            </p>
-          </details>
-        </article>
-      ))}
+      {pins.reverse().map(({ turn, pos, answerId, entry }) => {
+        const answer =
+          answerSelection?.answerId === answerId && selectedText !== undefined
+            ? selectedText
+            : room.messages[pos + 1].content
+        return (
+          <article key={answerId} className="panel pin-pair" aria-label={t('chat.turn', number(turn))}>
+            <div className="pin-heading">
+              <strong>{t('chat.turn', number(turn))}</strong>
+              {entry && (
+                <small>
+                  {entry.outcome === 'history'
+                    ? t('chat.includedInRecent')
+                    : entry.outcome === 'included'
+                      ? t('chat.fullTextIncluded')
+                      : t('chat.notIncluded')}
+                  {entry.originalTokens !== undefined &&
+                    t('chat.tokenEstimateSuffix', number(entry.originalTokens))}
+                </small>
+              )}
+            </div>
+            <div className="pin-actions">
+              <button type="button" disabled={disabled} onClick={() => onJump(pos)}>
+                <ArrowUpRight size={15} />
+                {t('chat.jumpToMessage')}
+              </button>
+              <button type="button" disabled={disabled} onClick={() => unpin(answerId)}>
+                <PinOff size={14} />
+                {saving === answerId ? t('chat.unpinning') : t('common.unpin')}
+              </button>
+            </div>
+            <details>
+              <summary aria-label={t('chat.fullTurn', number(turn))}>
+                <span className="pin-teaser">
+                  <span>{room.messages[pos].content.slice(0, 120)}</span>
+                  <span>{answer.slice(0, 120)}</span>
+                </span>
+                <span className="pin-collapse">{t('chat.collapseFullText')}</span>
+                <ChevronDown size={15} />
+              </summary>
+              <p>
+                <b>{t('chat.self')}</b>
+                {room.messages[pos].content}
+              </p>
+              <p>
+                <b>{t('common.reply')}</b>
+                {answer}
+              </p>
+            </details>
+          </article>
+        )
+      })}
     </div>
   )
 }

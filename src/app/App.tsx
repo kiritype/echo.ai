@@ -709,6 +709,7 @@ export function App() {
                 } else run(refresh)
               }}
               showSettings={openSettings}
+              saveGlobalSettings={update}
               edit={() => edit(bot)}
               editCast={() => edit(bot, true)}
               list={homePage}

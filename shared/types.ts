@@ -1,6 +1,8 @@
 import type { ModelConfig, Provider, Turn } from './models/config.ts'
-import type { ModelReference } from './models/reference.ts'
+import type { SessionVariables, VariableResult, VariableHistoryEntry } from './chat/sessionVariables.ts'
+import type { FeatureCatalog, ModelReference } from './models/reference.ts'
 import type { PromptCache } from './models/promptCache.ts'
+import type { CacheOptimization } from './models/cacheOptimization.ts'
 import type { SearchAttribution, RouterSearchEngine } from './models/searchChat.ts'
 import type { FlexInfo, FlexTarget, RequestedTier } from './models/serviceTier.ts'
 import type { CostDisplaySettings } from './models/costDisplay.ts'
@@ -247,6 +249,7 @@ export type Settings = typeof defaultPrompts & {
   modelFavorites?: ModelRef[]
   modelBudgets?: ModelBudget[]
   modelCatalog?: CatalogEntry[]
+  featureCatalog?: FeatureCatalog
   recentModels?: ModelRef[]
   externalConsent?: string
   separate: boolean
@@ -272,6 +275,8 @@ export type RoomInfo = {
   botId: string
   parentId: string | null
   parentPosition: number | null
+  // Frozen at branch creation. Turn 0 is the opening, older branches have no snapshot.
+  branchPoint?: { turn: number; ordinal?: number; total?: number }
   title: string
   updated: number
   last: string
@@ -311,6 +316,7 @@ export function copyNote({ id, version, title, content }: VaultItem): Prefs['not
 }
 
 export type Prefs = {
+  sessionVariables?: SessionVariables
   models?: RoomModels
   continuePrompt?: string | null
   searchChat?: boolean
@@ -333,6 +339,7 @@ export type Prefs = {
   noImpersonation: boolean
   inputLimit?: ModelRef & { tokens: number }
   promptCache?: PromptCache
+  cacheOptimization?: CacheOptimization
   flex?: { chat?: FlexTarget; memory?: FlexTarget }
   reasoning?: ModelRef & { provider: Provider; level: RoomLevel }
   maxTokens: number
@@ -360,6 +367,8 @@ export type Prefs = {
   dialogue: boolean
   // Omitted follows the work. An empty string explicitly disables speech bubbles.
   speakerFormat?: string
+  // Reading preference only. External image access is a separate room permission.
+  showMessageImages?: boolean
   externalImages?: boolean
 }
 export type TurnRecallMode = 'pin' | 'exclude'
@@ -389,13 +398,24 @@ export type AnswerSelection = {
   priorInput?: boolean
 }
 export type AnswerPreview = {
+  variablePreview?: SessionVariables
   updated: number
   position: number
   inputId: string
   current: AnswerSelection
-  version: AnswerSelection & { content: string; assets: AssetBinding[]; model?: string; at?: number }
+  version: AnswerSelection & {
+    variableResult?: VariableResult
+    content: string
+    assets: AssetBinding[]
+    model?: string
+    at?: number
+    lore?: Room['lastAnswerLore']
+  }
 }
 export type Room = RoomInfo & {
+  variableResults?: Record<string, VariableResult>
+  variableInputs?: Record<string, string>
+  variableHistory?: VariableHistoryEntry[]
   answerVersions?: Record<string, AnswerSelection>
   // Explicit continue actions, keyed by absolute user message position.
   continuations?: Record<number, true>
@@ -428,6 +448,7 @@ export type Library<T extends CardSummary = Card> = {
   defaults: Record<Provider, string>
 }
 export type ContextRoute = {
+  cacheOptimization?: 'interactions'
   searchChat?: boolean
   routerSearchEngine?: RouterSearchEngine
   requestedTier?: RequestedTier
@@ -439,6 +460,7 @@ export type ContextRoute = {
   local: boolean
 }
 export type Context = {
+  variableRequest?: { config: SessionVariables; nonce: string; sentInput?: string; references?: Set<string> }
   cachePrefixLength?: number
   recallReport?: RecallReport
   recallTerms?: { turn: number; keywords: string[] }[]

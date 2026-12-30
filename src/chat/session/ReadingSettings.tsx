@@ -10,6 +10,7 @@ import {
 import type { Prefs } from '../../../shared/types.ts'
 import { SpeakerFormat } from '../../shared/ui/SpeakerFields.tsx'
 import { ScopeBadge } from './ScopeBadge.tsx'
+import { Toggle } from './SessionControls.tsx'
 import type { SessionEditor } from './sessionTypes.ts'
 import './ReadingSettings.css'
 
@@ -194,6 +195,14 @@ export function ReadingSettings({ prefs, edit, workFormat }: SessionEditor & { w
           )
         })}
       </div>
+      <Toggle
+        label={t('session.reading.messageImages')}
+        hint={t('session.reading.messageImagesHint')}
+        target="showMessageImages"
+        source="room"
+        checked={prefs.showMessageImages !== false}
+        change={(showMessageImages) => edit({ showMessageImages })}
+      />
       <div className="sp-card" data-scope-target="speakerFormat">
         <ScopeBadge source={prefs.speakerFormat == null ? 'work' : 'room'} />
         <SpeakerFormat

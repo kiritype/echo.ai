@@ -1,17 +1,16 @@
+import { randomUUID } from 'node:crypto'
+import { interpolateVariables } from '../../shared/chat/sessionVariables.ts'
 import { activeModel, runsLocally, type Role } from '../../shared/models/modelRoutes.ts'
 import { roomReasoning } from '../../shared/models/reasoning.ts'
 import { searchChatEnabled } from '../../shared/models/searchChat.ts'
-import {
-  flexTarget,
-  flexUnavailable,
-  roomTier,
-  tierRates,
-  type FlexInfo,
-} from '../../shared/models/serviceTier.ts'
+import { cacheOptimizationActive } from '../../shared/models/cacheOptimization.ts'
+import { roomFlex } from '../../shared/models/flexAccess.ts'
+import { tierRates, type FlexInfo } from '../../shared/models/serviceTier.ts'
 import { completedTurns } from '../../shared/types.ts'
 import { labEnabled } from '../../labs/registry.ts'
 import type {
   Bot,
+  Context,
   MemoryContext,
   PromptSource,
   Room,
@@ -23,7 +22,7 @@ import { contextChunks } from '../memory/chunks.ts'
 import type { createEmbeddings } from '../embeddings/embeddings.ts'
 import { semanticSearch } from '../memory/semantic.ts'
 import { inputQuote, requestBudget } from '../../shared/models/modelCatalog.ts'
-import type { RecordingOwners } from '../memory/facts.ts'
+import type { RecordingOwners } from '../../shared/characters/namesakeMemory.ts'
 import { buildContext } from '../memory/memory.ts'
 import { extractionPrompt } from '../memory/extraction.ts'
 import { participantDirectory, template } from '../memory/prompt.ts'
@@ -48,7 +47,8 @@ export function roomInstructions(room: Room) {
 }
 function contextRoute(s: Settings, role: Role, maxTokens: number, prefs: Room['prefs'], flex?: FlexInfo) {
   const model = activeModel(s, role)
-  if (flexUnavailable(model, prefs.flex?.[role], flex))
+  const access = roomFlex(s, model, prefs.flex?.[role], flex)
+  if (access.unavailable)
     throw new Error(
       (role === 'chat' ? '대화' : '기억·관계') +
         ' 모델에서 Flex를 사용할 수 없습니다. 채팅방 설정 → 입출력에서 일반을 선택하고 저장하세요.',
@@ -60,7 +60,7 @@ function contextRoute(s: Settings, role: Role, maxTokens: number, prefs: Room['p
     connectionId: model.connectionId,
     maxTokens,
     local: runsLocally(model),
-    ...(flexTarget(model, flex) && { requestedTier: roomTier(model, prefs.flex?.[role], flex) }),
+    ...(access.target && { requestedTier: access.selected ? ('flex' as const) : ('standard' as const) }),
   }
 }
 // Resolve stable answer IDs against the same transcript prefix used for this request.
@@ -84,6 +84,18 @@ export function turnSelection(room: Room, pos: number, onceIds: string[] = []) {
     throw new Error('이번 응답에 포함할 턴을 다시 선택해 주세요. 다시 생성할 답변은 포함할 수 없습니다.')
   return selection
 }
+// Use the confirmed user wording even after a name change, correction or disabling the lab.
+function savedInputs(room: Room, messages: Turn[], offset = 0) {
+  const saved = new Map<number, string>()
+  if (room.variableInputs && room.messageIds) {
+    for (const [i, message] of messages.entries()) {
+      const id = room.messageIds[i + offset]
+      if (message.role === 'user' && id && Object.hasOwn(room.variableInputs, id))
+        saved.set(i, room.variableInputs[id])
+    }
+  }
+  return saved
+}
 export async function compose(
   engine: ReturnType<typeof createEmbeddings>,
   bot: Bot,
@@ -106,7 +118,44 @@ export async function compose(
       ? p.openRouterSearchChat.engine
       : undefined
   const distinguishNamesakes = labEnabled(s, 'namesakes', p)
+  const variables =
+    labEnabled(s, 'sessionVariables', p) && p.sessionVariables?.variables.length
+      ? p.sessionVariables
+      : undefined
+  const variableRequest: Context['variableRequest'] = variables && {
+    config: variables,
+    nonce: randomUUID(),
+    references: new Set<string>(),
+  }
+  if (variableRequest?.config.inputTemplate)
+    interpolateVariables(
+      variableRequest.config.inputTemplate,
+      variableRequest.config,
+      undefined,
+      variableRequest.references,
+    )
   const render = template(bot, p.userName)
+  const resolvedInputs = savedInputs(room, messages)
+  const current = messages.at(-1)
+  const index = messages.length - 1
+  if (variableRequest && current?.role === 'user') {
+    if (/\{\{(?:getvar|variables)::/.test(current.content)) {
+      // A retry uses the confirmed wording, but its original slots still qualify the same rules.
+      const expanded = interpolateVariables(
+        current.content,
+        variableRequest.config,
+        {
+          title: bot.title,
+          userName: p.userName,
+        },
+        variableRequest.references,
+      )
+      const sent = resolvedInputs.get(index) ?? expanded
+      if (!sent.trim()) throw new Error('보낼 내용을 입력해 주세요.')
+      if (!resolvedInputs.has(index) && sent !== render(current.content)) resolvedInputs.set(index, sent)
+    }
+    if (resolvedInputs.has(index)) variableRequest.sentInput = resolvedInputs.get(index)
+  }
   const chunks = contextChunks(
     room.chunks ?? [],
     room.memory,
@@ -116,7 +165,9 @@ export async function compose(
     render,
     workTitleParticipant(bot.title, p, bot.characters) ? undefined : bot.title,
   )
-  const query = messages.slice(-1).map((m) => ({ ...m, content: render(m.content) }))
+  const query = messages
+    .slice(-1)
+    .map((m) => ({ ...m, content: resolvedInputs.get(index) ?? render(m.content) }))
   const { semantic, fallback } = await semanticSearch(engine, p, chunks, query, selection)
   const result = buildContext({ ...bot, prompt: bot.prompt || bot.title }, room.memory, messages, {
     ...p,
@@ -126,6 +177,8 @@ export async function compose(
     selection,
     chunks,
     semantic,
+    variableRequest,
+    resolvedInputs,
     roomPrompt: roomInstructions(room),
     retryGuidance,
     contextSize: budget.input,
@@ -139,7 +192,12 @@ export async function compose(
       : s.platformPrompt,
   })
   if (fallback) result.recallReport.method = 'fallback'
-  const route = contextRoute(s, 'chat', budget.output, p, budget.info.flex)
+  const route = {
+    ...contextRoute(s, 'chat', budget.output, p, budget.info.flex),
+    ...(cacheOptimizationActive(s, p) &&
+      result.cachePrefixLength > 0 &&
+      result.cachePrefixLength < result.system.length && { cacheOptimization: 'interactions' as const }),
+  }
   const rates = tierRates(
     s.chat,
     budget.info.rates,
@@ -147,12 +205,15 @@ export async function compose(
     Date.now(),
     budget.info.flex,
   )
-  return {
+  const context = {
     ...result,
     route: searchChat ? { ...route, searchChat: true, routerSearchEngine } : route,
     inputLimit: budget.input,
     ...inputQuote(rates, result.estimatedTokens, budget.output),
   }
+  // Generation needs the original starting values, but a preview only exposes the assembled request.
+  if (variableRequest) Object.defineProperty(context, 'variableRequest', { value: variableRequest })
+  return context as typeof context & Pick<Context, 'variableRequest'>
 }
 function recordingInstruction(override: string | null, fallback: string) {
   const text = override ?? fallback
@@ -184,6 +245,7 @@ export function recordingContext(
     budget.info.flex,
   )
   const spec = extractionPrompt(bot, room.memory, pending, p.userName, budget.input, {
+    resolvedInputs: savedInputs(room, pending, room.processed - overlap),
     useWorkTitle: p.useWorkTitle,
     autoRegisterCharacters: p.autoRegisterCharacters,
     openingNames: room.processed === overlap ? room.openingNames : undefined,

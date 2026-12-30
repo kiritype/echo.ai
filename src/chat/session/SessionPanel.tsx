@@ -15,8 +15,18 @@ import {
   Users,
   X,
 } from 'lucide-react'
-import { characterNameKey, type Bot, type Prefs, type Room, type Settings } from '../../../shared/types.ts'
+import {
+  characterNameKey,
+  type AnswerPreview,
+  type Bot,
+  type Prefs,
+  type Room,
+  type Settings,
+} from '../../../shared/types.ts'
 import { isSpeakerFormat } from '../../../shared/chat/speakers.ts'
+import { variableIssue } from '../../../shared/chat/sessionVariables.ts'
+import { labEnabled } from '../../../labs/registry.ts'
+import { VariableComparison, VariableScene } from './variables/VariableHistory.tsx'
 import { sessionDraft } from './sessionDraft.ts'
 import { roomSettings } from '../../../shared/models/roomModels.ts'
 import { RoomModels } from './RoomModels.tsx'
@@ -35,6 +45,7 @@ import { errorFeedback, useFeedback } from '../../settings/feedback.ts'
 import { PersonaSettings } from './PersonaSettings.tsx'
 import { NoteSettings } from './NoteSettings.tsx'
 import { GeneralSettings } from './GeneralSettings.tsx'
+import { VariableEditor } from './variables/VariableEditor.tsx'
 import { SettingsTransfer } from '../../settings/SettingsTransfer.tsx'
 import { RouteLink } from '../../shared/ui/RouteLink.tsx'
 import {
@@ -53,11 +64,13 @@ export type { SessionTab } from './sessionTypes.ts'
 export type SessionState = 'clean' | 'dirty' | 'busy'
 type Props = {
   room: Room
+  candidate?: AnswerPreview
   locked?: boolean
   generating?: boolean
   bot: Bot
   settings: Settings
   active: SessionTab
+  manageFavorites?: () => void
   setActive: (tab: SessionTab | 'resume') => void
   cast: ReactNode
   canPin: boolean
@@ -66,7 +79,7 @@ type Props = {
   onPin: (value: boolean) => void
   onState: (state: SessionState) => void
   onSave: (prefs: Prefs, title: string, baseUpdated: number) => Promise<void>
-  onSaved: () => void
+  onSaved: (showVariables: boolean) => void
   onClose: () => void
   open: (panel: Panel) => void
   showReceipt?: () => void
@@ -85,9 +98,11 @@ const tabs = [
 
 export function SessionPanel({
   room,
+  candidate,
   bot,
   settings: defaults,
-  active,
+  manageFavorites,
+  active: requested,
   setActive,
   cast,
   canPin,
@@ -118,12 +133,29 @@ export function SessionPanel({
   const file = useRef<HTMLInputElement>(null)
   const container = useRef<HTMLElement>(null)
   const dirty = !!draft
+  const showVariables = labEnabled(defaults, 'sessionVariables', prefs)
+  const savedVariables = labEnabled(defaults, 'sessionVariables', room.prefs)
+  const active = requested === 'variables' && !showVariables ? 'general' : requested
   const readOnly = active === 'scene' || active === 'receipts'
+  const inSettings = !readOnly && active !== 'variables'
+  const projection =
+    candidate?.variablePreview &&
+    candidate.updated === room.updated &&
+    candidate.position === room.count - 1 &&
+    candidate.current.id !== candidate.version.id ? (
+      <VariableComparison
+        room={room}
+        current={candidate.current.ordinal}
+        next={candidate.version.ordinal}
+        preview={candidate.variablePreview}
+        editing={active === 'variables'}
+      />
+    ) : undefined
   const section = roomSection(active)
   const jump = useRef<string | undefined>(undefined)
   const trackPosition = useCallback(
     (body: HTMLFieldSetElement | null) => {
-      if (!body || section === 'scene' || section === 'receipts') return
+      if (!body || section === 'scene' || section === 'receipts' || section === 'variables') return
       return trackPanelPosition(body, section, !jump.current && active === section)
     },
     [active, section],
@@ -199,6 +231,13 @@ export function SessionPanel({
     if (busy) return
     if (next && !dirty) return open(next)
     if (locked || stale) return
+    const invalidVariable = prefs.sessionVariables && variableIssue(prefs.sessionVariables)
+    if (invalidVariable) {
+      if (showVariables) setActive('variables')
+      else go('general', 'lab-sessionVariables')
+      setError(showVariables ? `variables.issue.${invalidVariable}` : 'variables.invalidWhileOff')
+      return
+    }
     const issue = roomModelIssue(settings, prefs, room.prefs)
     if (issue) {
       go('output', issue === 'scope.confirm' ? 'externalConsent' : 'chatModel')
@@ -253,7 +292,7 @@ export function SessionPanel({
     try {
       await onSave({ ...prefs, userName: prefs.userName.trim() }, title.trim(), room.updated)
       setDraft(undefined)
-      onSaved()
+      onSaved(!next && !savedVariables && showVariables && active === 'general')
       if (next) open(next)
     } catch (err) {
       setError(err instanceof Error ? errorFeedback(err) : 'common.saveSettingsFailed')
@@ -296,7 +335,7 @@ export function SessionPanel({
     )
   }
 
-  const editor = { room, prefs, settings, edit, link }
+  const editor = { room, prefs, settings, edit, link, manageFavorites }
   return (
     <section
       className="session-panel"
@@ -307,25 +346,34 @@ export function SessionPanel({
       role={pinned ? 'region' : 'dialog'}
       aria-modal={!pinned || undefined}
     >
-      <div className="sp-heading" role="group" aria-label={t('session.panel.title')}>
+      <div
+        className={showVariables ? 'sp-heading sp-with-variables' : 'sp-heading'}
+        role="group"
+        aria-label={t('session.panel.title')}
+      >
         {(
           [
             ['scene', t('chat.currentScene')],
             ['quick', t('session.panel.settings')],
+            ['variables', t('variables.tab')],
             ['receipts', t('usage.receipts')],
           ] as const
-        ).map(([key, label]) => (
-          <button
-            key={key}
-            type="button"
-            className="panel-tab"
-            aria-pressed={key === 'quick' ? !readOnly : key === active}
-            disabled={!!busy || (dirty && key !== 'quick')}
-            onClick={() => setActive(key === 'quick' && readOnly ? 'resume' : key)}
-          >
-            {label}
-          </button>
-        ))}
+        ).map(
+          ([key, label]) =>
+            (key !== 'variables' || showVariables) && (
+              <button
+                key={key}
+                type="button"
+                className="panel-tab"
+                aria-label={key === 'variables' ? t('settings.labs.sessionVariables') : undefined}
+                aria-pressed={key === 'quick' ? inSettings : key === active}
+                disabled={!!busy || (dirty && (key === 'scene' || key === 'receipts'))}
+                onClick={() => setActive(key === 'quick' && !inSettings ? 'resume' : key)}
+              >
+                {label}
+              </button>
+            ),
+        )}
         <div className="spacer" />
         {canPin && (
           <button
@@ -348,7 +396,7 @@ export function SessionPanel({
           <X size={18} />
         </button>
       </div>
-      {!readOnly && (
+      {inSettings && (
         <nav className="sp-tools" aria-label={t('session.panel.navigation')}>
           {tabs.map(([key, Icon, text]) => {
             const label = key === 'quick' ? t(text) : roomTabs[key]
@@ -382,6 +430,21 @@ export function SessionPanel({
           <small role="status">{t('session.panel.applyNextRequest')}</small>
         )}
         {active === 'quick' && <QuickSettings {...editor} defaults={defaults} go={setActive} />}
+        {active === 'scene' && (
+          <VariableScene
+            room={room}
+            enabled={savedVariables}
+            projection={projection}
+            manage={() => (savedVariables ? setActive('variables') : go('general', 'lab-sessionVariables'))}
+          />
+        )}
+        {active === 'variables' && (
+          <>
+            {projection}
+            <VariableEditor {...editor} bot={bot} generating={generating} />
+            {link('context', t('session.general.contextPreview'), <BookOpen size={16} />)}
+          </>
+        )}
         {active === 'scene' && (
           <SceneOverview
             room={room}

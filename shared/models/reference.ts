@@ -4,13 +4,27 @@ import type { ReasoningEffort } from './reasoning.ts'
 import { googleStudioUrl } from './modelRoutes.ts'
 import { vertexTarget } from './vertexTarget.ts'
 
+export type FeatureDate =
+  { verifiedAt: string; officialAt?: never } | { officialAt: string; verifiedAt?: never }
+export type FeatureCatalog = {
+  revision: number
+  asOf: string
+  flex: ({ provider: 'google' | 'openai' | 'openrouter'; model: string } & FeatureDate)[]
+  cacheOptimization: ({ model: string } & FeatureDate)[]
+}
 export type ReferenceStatus = {
   source: 'remote' | 'saved' | 'builtin'
   revision: number
   asOf: string
+  features?: FeatureCatalog
 }
 export type SearchPrice = { billing: 'query' | 'request'; unitUsd: number }
+export type CacheSupport = false | ({ mode: 'interactions' } & FeatureDate)
 export type ModelReference = {
+  contextWindow?: number
+  maxOutput?: number
+  flexValidUntil?: string
+  cacheOptimization?: CacheSupport
   revision: number
   asOf: string
   levels?: ReasoningEffort[]
@@ -23,17 +37,55 @@ export type ModelReference = {
 }
 type Entry = Partial<Omit<ModelReference, 'revision'>> & {
   maxInput?: number
-  maxOutput?: number
-  contextWindow?: number
 }
 type Provider = 'google' | 'openai' | 'anthropic' | 'vertex' | 'vertexRegional'
+type RouterEntry = Pick<
+  ModelReference,
+  'contextWindow' | 'maxOutput' | 'rates' | 'flexRates' | 'flexValidUntil'
+>
 type Reference = Record<Provider, Record<string, Entry>> & {
+  openrouter?: { asOf: string; models: Record<string, RouterEntry> }
+  flex?: FeatureCatalog['flex']
   revision: number
   asOf: string
   googleAliases: Record<string, string>
 }
 // The offline catalog check and the server validate this JSON against referenceSchema.
 export const bundledReference = bundled as Reference
+
+export function routerReference(doc: Reference, id: string): ModelReference | undefined {
+  const router = doc.openrouter
+  if (!router || !Object.hasOwn(router.models, id)) return
+  return { ...router.models[id], revision: doc.revision, asOf: router.asOf }
+}
+
+// Include both official trials and verified routes, even with no local connection.
+// Only the global Vertex adapter supports fixed-prefix Interactions.
+export function featureCatalog({ revision, asOf, flex, vertex }: Reference): FeatureCatalog {
+  return {
+    revision,
+    asOf,
+    flex: flex ?? [],
+    cacheOptimization: Object.entries(vertex).flatMap(([model, row]) => {
+      if (!row.cacheOptimization || !/^gemini-4-[a-z0-9][a-z0-9.-]*$/.test(model)) return []
+      const { mode, ...date } = row.cacheOptimization
+      return mode === 'interactions' ? [{ model, ...date }] : []
+    }),
+  }
+}
+const builtinFeatures = featureCatalog(bundledReference)
+
+export function appliedFeatures(saved?: FeatureCatalog) {
+  return saved && saved.revision > builtinFeatures.revision && saved.asOf >= builtinFeatures.asOf
+    ? saved
+    : builtinFeatures
+}
+
+export function featureProvider(route: Pick<ModelConfig, 'provider' | 'baseUrl'>) {
+  if (route.provider === 'openrouter' && (!route.baseUrl || route.baseUrl === 'https://openrouter.ai/api/v1'))
+    return 'openrouter'
+  return referenceProvider(route)
+}
 
 // Custom endpoints and local connections never trigger a public lookup.
 export function referenceProvider({

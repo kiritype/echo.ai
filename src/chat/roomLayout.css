@@ -116,6 +116,17 @@
 .sp-heading .panel-tab:hover:enabled {
   background: var(--sp-wash);
 }
+.chat .session-panel .sp-heading.sp-with-variables {
+  gap: 1px;
+  padding-inline: 6px;
+}
+.chat .sp-heading.sp-with-variables .panel-tab {
+  min-width: min-content;
+  padding-inline: 4px;
+  font-size: 12px;
+  overflow-wrap: normal;
+  word-break: keep-all;
+}
 .session-panel[data-tab='scene'] .sp-body {
   padding: 15px 18px;
   scrollbar-gutter: auto;

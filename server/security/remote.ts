@@ -54,6 +54,7 @@ function mobileRoute(method: string, path: string) {
       [
         '/api/library',
         '/api/usage',
+        '/api/labs/evidence',
         '/api/actors',
         '/api/vault',
         '/api/gallery',

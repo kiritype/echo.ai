@@ -1,8 +1,12 @@
 import { t } from '../../i18n/index.ts'
+import { cacheOptimizationActive, cacheOptimizationOption } from '../../../shared/models/cacheOptimization.ts'
 import { cacheOption, googlePaidWritesFrom, roomCacheMode } from '../../../shared/models/promptCache.ts'
+import { searchChatEnabled } from '../../../shared/models/searchChat.ts'
+import { sameValue } from '../../../shared/sameValue.ts'
 import type { RoomSettingsEditor } from './sessionTypes.ts'
 import { ModelUnavailable } from './ModelUnavailable.tsx'
 import { ScopeBadge } from './ScopeBadge.tsx'
+import { Toggle } from './SessionControls.tsx'
 
 export function InputCache({
   prefs,
@@ -10,6 +14,33 @@ export function InputCache({
   edit,
 }: Pick<RoomSettingsEditor, 'prefs' | 'settings' | 'edit'>) {
   const { chat } = settings
+  const optimization = cacheOptimizationOption(settings)
+  if (optimization) {
+    const search = searchChatEnabled(settings, prefs)
+    const saved = sameValue(prefs.cacheOptimization, optimization)
+    const inactive = !!prefs.cacheOptimization && !saved
+    return (
+      <div className="sp-stack sp-cache" data-scope-target="cache">
+        <Toggle
+          label={t('session.cache.optimization')}
+          source={inactive ? 'inactive' : 'room'}
+          checked={cacheOptimizationActive(settings, prefs)}
+          disabled={search}
+          change={(enabled) => edit({ cacheOptimization: enabled ? optimization : undefined })}
+        />
+        {search ? (
+          <small role="status">
+            {t(saved ? 'session.cache.resumeAfterSearch' : 'session.cache.searchConflict')}
+          </small>
+        ) : (
+          <small>
+            {t('session.cache.optimizationHint')}
+            {inactive && t('session.cache.replacePreviousModel')}
+          </small>
+        )}
+      </div>
+    )
+  }
   const option = cacheOption(chat)
   if (!option) {
     const automatic = chat.model && ['google', 'vertex', 'openai', 'openrouter'].includes(chat.provider)

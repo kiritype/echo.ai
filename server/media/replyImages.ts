@@ -8,20 +8,23 @@ import type { Job } from '../../shared/jobs.ts'
 // Only server-side answer text can supply the URL. Keep signed CDN parameters
 // out of request paths, logs and browser image src attributes.
 export function savedImage(db: DatabaseSync, id: string, slot: number, version?: string) {
+  // Before the first retry the initial version exists only in turns, with the answer's ID.
   const row = db
     .prepare(
       `
-    SELECT a.content, (SELECT json_group_array(json_extract(value,'$.name'))
+    SELECT coalesce(v.content,a.content) AS content, (SELECT json_group_array(json_extract(value,'$.name'))
       FROM json_each(b.body, '$.components')) AS names
     FROM turns a
     JOIN turns q ON q.room_id=a.room_id AND q.position=a.position-1 AND q.role='user'
     JOIN rooms r ON r.id=a.room_id
     JOIN bots b ON b.id=r.bot_id
-    WHERE a.id=? AND a.role='assistant' AND json_extract(r.prefs,'$.externalImages') IS NOT 0
-      AND (? IS NULL OR ?=coalesce((SELECT id FROM answer_versions WHERE answer_id=a.id AND selected=1),a.id))
+    LEFT JOIN answer_versions v ON v.answer_id=a.id AND v.id=$version
+    WHERE a.id=$id AND a.role='assistant' AND json_extract(r.prefs,'$.externalImages') IS NOT 0
+      AND ($version IS NULL OR v.id IS NOT NULL OR
+        ($version=a.id AND NOT EXISTS (SELECT 1 FROM answer_versions WHERE answer_id=a.id)))
   `,
     )
-    .get(id, version ?? null, version ?? null)
+    .get({ $id: id, $version: version ?? null })
   if (!row) return
   return markdownImage(String(row.content), String(row.names), slot)
 }
@@ -72,6 +75,8 @@ export function registerReplyImages(
     const { id, slot } = req.params
     if (req.method !== 'GET' || !/^(0|[1-9]\d{0,5})$/.test(slot)) return res.sendStatus(404)
     const live = jobs?.streamingReply(id)
+    const version = req.query.version
+    if (version !== undefined && (live || typeof version !== 'string')) return res.sendStatus(404)
     const closed = new AbortController()
     const signal = AbortSignal.any([
       closed.signal,
@@ -86,8 +91,6 @@ export function registerReplyImages(
       },
       { once: true },
     )
-    const version = req.query.version
-    if (version !== undefined && typeof version !== 'string') return res.sendStatus(404)
     const lookup = () =>
       live ? draftImage(db, live.job, Number(slot)) : savedImage(db, id, Number(slot), version)
     if (active >= 4) {

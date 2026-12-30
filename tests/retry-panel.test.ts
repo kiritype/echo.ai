@@ -23,6 +23,19 @@ test('preview and send distinguish a new message from retries with or without in
   assert.deepEqual(payload('  자세히  '), { ...payload(''), retryGuidance: '자세히' })
 })
 
+test('an inline choice travels with send and continue, never with a reroll', () => {
+  const choice = { answerId: 'target', inputId: 'question', versionId: 'a', expectedVersionId: 'c' }
+  const selected = { ...room, answerVersions: { target: { id: 'c', ordinal: 3, total: 3 } } }
+  for (const continuation of [false, true]) {
+    const body = answerRequest(selected, 'next', undefined, [], continuation, choice)
+    assert.deepEqual(body.answerSelection, choice)
+    assert.equal(body.baseUpdated, room.updated)
+  }
+  const retry = answerRequest(selected, '', '', [], false, choice)
+  assert.equal(retry.answerSelection, undefined)
+  assert.equal(retry.retryVersionId, 'c')
+})
+
 test('version controls appear only below a saved reply with multiple versions', async (t) => {
   const vite = await createServer({
     configFile: false,
@@ -31,12 +44,16 @@ test('version controls appear only below a saved reply with multiple versions', 
   })
   t.after(() => vite.close())
   const { MessageList, DraftAnswer } = await vite.ssrLoadModule('/src/chat/messages/MessageList.tsx')
+  const { displayAnswer } = await vite.ssrLoadModule('/src/chat/messages/AnswerVersions.tsx')
   const { chatProgress } = await vite.ssrLoadModule('/src/chat/ChatStatus.tsx')
   const bot = { title: '작품', components: [], images: [] }
-  function render(total: number, draft?: string) {
+  function render(total: number, draft?: string, withHistory = false) {
     const saved = {
       ...room,
-      answerVersions: { target: { id: 'version', ordinal: total, total } },
+      answerVersions: {
+        target: { id: 'version', ordinal: total, total },
+        ...(withHistory && { second: { id: 'confirmed', ordinal: 2, total: 3 } }),
+      },
     }
     const job =
       draft === undefined ? undefined : { kind: 'retry', baseCount: room.count, stage: 'answer', text: draft }
@@ -61,6 +78,74 @@ test('version controls appear only below a saved reply with multiple versions', 
   assert.equal(saved.match(/class="answer-pager"/g)?.length, 1)
   const last = saved.slice(saved.lastIndexOf('<article'))
   assert.match(last, /class="turn assistant".*echo-rich.*answer-pager.*2 \/ 2/s)
+  assert.match(last, /turn-actions.*answer-pager/s)
+  assert.doesNotMatch(last, /answer-version-line|현재 답변|이 답변 사용|<dialog/)
+  assert.match(last, /aria-label="이전 답변 버전" aria-disabled="false"/)
+  assert.match(last, /aria-label="다음 답변 버전" aria-disabled="true"/)
+
+  const transcript = render(2, undefined, true)
+  const past = transcript.slice(transcript.indexOf('id="turn-2"'), transcript.indexOf('id="turn-3"'))
+  assert.doesNotMatch(past, /이전 답변 버전|다음 답변 버전/)
+  assert.match(past, /aria-label="답변 버전 보기 · 확정 2 \/ 3" aria-haspopup="dialog"/)
+  assert.match(past, />2 \/ 3<\/button>/)
+  assert.match(transcript.slice(transcript.indexOf('id="turn-4"')), /이전 답변 버전/)
+
+  const current = { id: 'c', ordinal: 3, total: 3 }
+  const stored = {
+    ...room,
+    answerVersions: { target: current },
+    turnAssets: { 4: [{ path: 'c' }] },
+    searchAttributions: { second: { sources: [] }, target: { sources: [] } },
+    lastAnswerLore: { count: 1, linked: 0, excluded: 0 },
+  }
+  const version = {
+    id: 'a', ordinal: 1, total: 3, content: 'Previous reply', assets: [{ path: 'a' }],
+    lore: { count: 4, linked: 1, excluded: 2 },
+  }
+  const view = displayAnswer(stored, { current, version, position: 4 })
+  assert.equal(view.messages[4].content, version.content)
+  assert.equal(view.answerVersions.target.id, 'a')
+  assert.deepEqual(view.lastAnswerLore, version.lore)
+  assert.deepEqual(view.turnAssets[4], version.assets)
+  assert.deepEqual(Object.keys(view.searchAttributions), ['second'])
+  assert.equal(stored.messages[4].content, 'assistant')
+  assert.equal(stored.answerVersions.target.id, 'c')
+  assert.equal(stored.turnAssets[4][0].path, 'c')
+  assert.ok(stored.searchAttributions.target)
+  assert.equal(displayAnswer(stored, { current: { ...current, id: 'stale' }, version, position: 4 }), stored)
+  const history = { ...stored, answerVersions: { ...stored.answerVersions, second: current } }
+  assert.equal(displayAnswer(history, { current, version, position: 2 }), history)
+})
+
+test('an earlier reply opens for reading and branching without edit or replacement actions', async (t) => {
+  const vite = await createServer({
+    configFile: false,
+    server: { middlewareMode: true, hmr: false, ws: false, watch: null },
+    optimizeDeps: { noDiscovery: true },
+  })
+  t.after(() => vite.close())
+  const { AnswerHistory } = await vite.ssrLoadModule('/src/chat/messages/AnswerHistory.tsx')
+  const html = renderToStaticMarkup(
+    createElement(AnswerHistory, {
+      room,
+      bot: { title: '작품', components: [], images: [] },
+      preview: {
+        updated: room.updated,
+        inputId: 'first',
+        position: 2,
+        current: { id: 'confirmed', ordinal: 2, total: 3 },
+        version: { id: 'alt', ordinal: 1, total: 3, content: 'Saved alternative', assets: [] },
+      },
+    }),
+  )
+  assert.match(html, /<dialog[^>]*aria-label="답변 버전"/)
+  assert.match(html, /이 방에서 확정한 답변은 2번입니다/)
+  assert.match(html, /1 \/ 3/)
+  assert.match(html, /이전 답변 버전" aria-disabled="true"/)
+  assert.match(html, /다음 답변 버전" aria-disabled="false"/)
+  assert.match(html, /이 답변에서 분기/)
+  assert.match(html, /영수증/)
+  assert.doesNotMatch(html, /<textarea|이 답변 사용|답변 수정|다시 생성/)
 })
 
 test('retry form, estimates, and one-request history confirmation stay separate from the next draft', async (t) => {
@@ -248,6 +333,30 @@ test('draft recovery follows the same room and request without replacing subsequ
   })
   protectDrafts(true, false)
   const original = '  전송한 문장\n'
+  await t.test('restore a draft choice only for its original reply until saved or locked', async () => {
+    const { draftChoice, rememberDraftChoice } = await vite.ssrLoadModule('/src/app/jobs.tsx')
+    const selected = { ...room, answerVersions: { target: { id: 'c', ordinal: 3, total: 3 } } }
+    const choice = { expectedVersionId: 'c', ordinal: 2 }
+    rememberDraftChoice(room.id, choice)
+    assert.equal(draftChoice(selected), undefined)
+    putDraft(room.id, original)
+    assert.deepEqual(draftChoice(selected), { position: 4, answerId: 'target', ...choice })
+    assert.equal(draftChoice({ ...selected, id: 'other' }), undefined)
+    assert.equal(draftChoice({ ...selected, answerVersions: { target: { id: 'd', ordinal: 4, total: 4 } } }), undefined)
+    putDraft(room.id, original, 'attempt')
+    globalThis.fetch = async () => Response.json({ status: 'failed' })
+    await checkAnswer(room.id, 'attempt')
+    assert.equal(draftChoice(selected).ordinal, 2)
+    putDraft(room.id, original, 'again')
+    putDraft(room.id, 'next')
+    globalThis.fetch = async () => Response.json({ status: 'saved' })
+    await checkAnswer(room.id, 'again')
+    assert.equal(getDraft(room.id).value, 'next')
+    assert.equal(draftChoice(selected), undefined)
+    rememberDraftChoice(room.id, choice)
+    protectDrafts(true, true)
+    assert.equal(draftChoice(selected), undefined)
+  })
   await t.test('a second draft survives stop, retry, reconnect and lock transitions for its own room', async () => {
     let status = 'failed'
     globalThis.fetch = async (_, options) => {

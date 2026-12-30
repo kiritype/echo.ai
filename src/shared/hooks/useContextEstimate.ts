@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo } from 'react'
 import type { Context, MemoryContext, Room, Settings } from '../../../shared/types.ts'
-import { answerRequest, errorText, request } from '../api/api.ts'
+import { answerRequest, errorText, request, type AnswerTarget } from '../api/api.ts'
 import { useOnceRecall } from '../../app/jobs.tsx'
 import { continueText } from '../../chat/continuation.ts'
 
@@ -9,13 +9,22 @@ type Estimate = {
   settings: Settings
   input: string
   guidance?: string
+  answerSelection?: AnswerTarget
   memory?: boolean
   delay?: number
 }
 
 // Guidance being defined (including an empty string) selects regeneration.
 // Neither the next input draft nor a previous instruction goes to the wrong request.
-export function useContextEstimate({ room, settings, input, guidance, memory = false, delay = 0 }: Estimate) {
+export function useContextEstimate({
+  room,
+  settings,
+  input,
+  guidance,
+  answerSelection,
+  memory = false,
+  delay = 0,
+}: Estimate) {
   const { ids } = useOnceRecall(room)
   const onceIds = memory ? undefined : ids
   const continuation = !memory && guidance === undefined && !input.trim()
@@ -35,6 +44,8 @@ export function useContextEstimate({ room, settings, input, guidance, memory = f
       content,
       continuation,
       guidance,
+      answerSelection?.versionId,
+      answerSelection?.expectedVersionId,
       onceIds,
       memory,
       attempt,
@@ -46,7 +57,10 @@ export function useContextEstimate({ room, settings, input, guidance, memory = f
       const path = 'rooms/' + room.id
       const pending = memory
         ? request<MemoryContext>(path + '/memory-context')
-        : request<Context>(path + '/context', answerRequest(room, content, guidance, onceIds, continuation))
+        : request<Context>(
+            path + '/context',
+            answerRequest(room, content, guidance, onceIds, continuation, answerSelection),
+          )
       pending
         .then((spec) => {
           if (!stale) setResult({ key, spec })

@@ -55,6 +55,7 @@ npm start
 | 앱 시작, 화면 전환, 상단 메뉴 | [main.tsx](src/main.tsx), [앱 구성](src/app/App.tsx), [탐색](src/app/Navigation.tsx) |
 | 대화 목록과 새 채팅 | [src/library](src/library) |
 | 메시지, 채팅방 설정, 기억·관계, 컨텍스트 | [src/chat](src/chat)의 `messages`, `session`, `memory`, `context` |
+| 채팅 전송과 편집 | [전송과 재생성](src/chat/useChatSubmission.tsx), [방 편집](src/chat/useRoomEdits.ts), [인물](src/chat/session/useCastEditor.tsx), [기억](src/chat/memory/useRoomMemory.ts) |
 | 작품 편집 | [src/editor](src/editor)의 `sections`, `characters`, `lore`, `assets`, `preview` |
 | 캐릭터, 이미지, 페르소나, 유저노트 원본 | [src/vault](src/vault)의 `characters`, `gallery`, `personas`, `notes` |
 | 전체 설정과 JSX 위젯 | [src/settings](src/settings), [src/widgets](src/widgets) |
@@ -63,6 +64,8 @@ npm start
 | 서버와 브라우저가 함께 쓰는 타입과 규칙 | [shared](shared) |
 | 대화·기억 모델의 입출력 토큰 초기값, 기억 범위 프리셋과 검색 한도 | [shared/defaults.ts](shared/defaults.ts) |
 | 서버 시작과 API 등록 | [server/index.ts](server/index.ts), [server/app.ts](server/app.ts) |
+| 방 설정 변경과 답변 확정 | [호환 처리와 검증](server/chat/roomPreferences.ts), [버전·변수·영수증 저장](server/chat/finalizeAnswer.ts), [작업 기록](server/chat/jobs.ts) |
+| 제공자별 생성 요청과 응답 | [공통 전송](server/models/providers.ts), [형식별 모듈](server/models/generation), [오류 처리](server/models/providerErrors.ts) |
 | 대화 생성, 기억 검색, 모델 연결 | [server/chat](server/chat), [server/memory](server/memory), [server/embeddings](server/embeddings), [server/models](server/models) |
 | 저장, 보안, 작품과 미디어 | [server/storage](server/storage), [server/security](server/security), [server/works](server/works), [server/media](server/media) |
 

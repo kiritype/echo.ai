@@ -1,0 +1,82 @@
+.sv-panel {
+  border: 0;
+  margin: 0;
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+.sv-compare {
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.sv-panel .sv-compare {
+  padding: 0;
+}
+.sv-compare table {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+}
+.sv-compare :is(th, td) {
+  padding: 6px 3px;
+  text-align: end;
+  border-bottom: 1px solid var(--line);
+}
+.sv-compare thead {
+  color: var(--muted);
+  font-size: 12px;
+}
+.sv-compare th:first-child {
+  width: 40%;
+  text-align: start;
+}
+.sv-compare td:last-child {
+  color: var(--sp-ink);
+  font-weight: 650;
+}
+.sv-panel .sp-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.sv-panel label:not(.sp-toggle) {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+.sv-group {
+  border-left: 2px solid var(--line);
+  padding-left: 10px;
+}
+.sv-panel :is(input:not([type='checkbox']), select, textarea) {
+  min-width: 0;
+  width: 100%;
+}
+.sv-panel .sp-section summary > small {
+  max-width: 48%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.sv-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(112px, 100%), 1fr));
+  gap: 10px;
+}
+.sv-reading {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 14px;
+}
+.sv-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.sv-actions button {
+  font-size: 13px;
+  padding: 6px 9px;
+  min-height: 34px;
+}

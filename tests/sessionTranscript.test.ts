@@ -189,6 +189,8 @@ test('remote Markdown slots are per saved answer, never raw URLs, and respect ro
   ])
   assert.equal([...sources.values()].filter((s) => s.path).length, 2)
   assert.doesNotMatch(JSON.stringify([messages, [...sources]]), /private|media.invalid/)
+  room.prefs.showMessageImages = false
+  assert.deepEqual(transcript(room, bot, flatMarkup).sources, sources)
   room.prefs.externalImages = false
   const disabled = transcript(room, bot, flatMarkup)
   assert.ok([...disabled.sources.values()].every((s) => s.external && s.reason && !s.path))

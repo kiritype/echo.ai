@@ -409,6 +409,24 @@
   margin-left: auto;
   color: var(--muted);
 }
+.pick-current {
+  display: grid;
+  gap: 3px;
+  border-radius: 10px;
+  padding: 10px 12px;
+  background: var(--soft);
+  overflow-wrap: anywhere;
+}
+.pick-current small {
+  color: var(--muted);
+}
+.pick-quick .row {
+  flex-wrap: wrap;
+}
+.pick-quick .manage-favorites {
+  white-space: normal;
+  min-height: 38px;
+}
 .pick-shortlist {
   display: grid;
   gap: 4px;

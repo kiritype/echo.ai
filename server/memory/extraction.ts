@@ -31,6 +31,7 @@ export type RecordingChunk = TurnChunk & { discoveries?: { name: string; role: s
 
 type SummaryOptions = RecordingPrefs & {
   openingNames?: NameRange[]
+  resolvedInputs?: ReadonlyMap<number, string>
   summaryLength: number
   summaryGuide: string
   outputLimit?: number
@@ -81,6 +82,7 @@ export function extractionPrompt(
   {
     summaryLength,
     openingNames,
+    resolvedInputs,
     summaryGuide,
     outputLimit = Infinity,
     memoryPrompt = defaultPrompts.memoryPrompt,
@@ -149,6 +151,8 @@ export function extractionPrompt(
     const pair = messages[index].role === 'user' && messages[index + 1]?.role === 'assistant'
     if (pair && data.pairCount >= maxPairs) break
     const batch = messages.slice(index, index + (pair ? 2 : 1)).map(({ role, content }) => {
+      const sent = role === 'user' ? resolvedInputs?.get(index) : undefined
+      if (sent !== undefined) return { role, content: narrative(sent) }
       const frozen = index === 0 && !pair && role === 'assistant' ? openingNames : undefined
       const { source, restore } = maskNames(content, { title: bot.title, userName }, frozen)
       return { role, content: restore(narrative(source)) }
