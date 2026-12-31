@@ -334,6 +334,16 @@ ${pictureGuides(page, index)}
 </body></html>`
 }
 const output = pages.map(renderPage)
+// Workers serves index.html at / and other chapters without the .html suffix.
+const urls = pages.map(
+  ({ file, slug }) => 'https://echoai.cftm.net/' + (file === 'index.html' ? '' : encodeURIComponent(slug)),
+)
+if (new Set(urls).size !== pages.length) throw Error('목차에 중복된 사이트맵 주소가 있습니다.')
+const sitemap = `<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+${urls.map((url) => `  <url><loc>${escape(url)}</loc></url>`).join('\n')}
+</urlset>
+`
 await mkdir(join(out, 'images'), { recursive: true })
 const assets = [
   ['manual.css', 'manual.css'],
@@ -348,6 +358,7 @@ const assets = [
 const expected = new Set([
   'images',
   'search-data.js',
+  'sitemap.xml',
   ...pages.map((p) => p.file),
   ...assets.map(([, file]) => file),
 ])
@@ -371,6 +382,7 @@ for (const [path, name] of assets) await copyFile(join(dir, path), join(out, nam
 for (const name of images.keys()) await copyFile(join(dir, 'images', name), join(out, 'images', name))
 await writeFile(join(out, 'search-data.js'), 'window.manualSections=' + JSON.stringify(search))
 for (const [index, page] of pages.entries()) await writeFile(join(out, page.file), output[index])
+await writeFile(join(out, 'sitemap.xml'), sitemap)
 console.log(
   'Echo 설명서 · 문서 ' +
     pages.length +
